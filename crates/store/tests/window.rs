@@ -111,6 +111,7 @@ fn turn(
         steers: Vec::new(),
         output: String::new(),
         tools: Vec::new(),
+        tool_count: 0,
         usage,
         started_at: start,
         ended_at: end,

@@ -276,6 +276,8 @@ async fn inspect_on_agent_idle_records_material_and_retires_inspector() {
         steers: vec![],
         output: "## Findings\n- Missing error code on timeout path".into(),
         tools: vec![],
+
+        tool_count: 0,
         usage: TokenUsage::default(),
         started_at: now,
         ended_at: Some(now),

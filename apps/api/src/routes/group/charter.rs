@@ -188,8 +188,10 @@ pub(crate) async fn prompt(
         rev: group.bylaws_rev,
         leader_name: leader_agent.as_ref().map(|a| a.name.as_str()),
     };
+    let is_secretary = !group.is_child() && db.get_secretary_config()?.group_id == Some(group.id);
     let l_tags = vec![SYSTEM_LEADER.to_string()];
     let w_tags = vec![SYSTEM_WORKER.to_string()];
+    let d_tags = vec![SYSTEM_WORKER.to_string(), "secretary:deputy".to_string()];
     let leader_prompt = workshop_core::compose_system_prompt(&workshop_core::PromptInput {
         harness: leader_agent
             .as_ref()
@@ -208,6 +210,7 @@ pub(crate) async fn prompt(
             .as_ref()
             .map(|a| a.tags.as_slice())
             .unwrap_or(&l_tags),
+        is_secretary,
         charter: &charter,
         group: Some(workshop_core::PromptGroup {
             title: pg.title,
@@ -219,17 +222,45 @@ pub(crate) async fn prompt(
         role_notes: &l_refs,
         seat_context: leader_agent.as_ref().and_then(|a| a.context.as_deref()),
     });
+    let deputy_prompt = is_secretary.then(|| {
+        workshop_core::compose_system_prompt(&workshop_core::PromptInput {
+            harness: HarnessKind::Codex,
+            group_id: group.id,
+            agent_id: AgentId(uuid::Uuid::nil()),
+            agent_name: "Deputy",
+            tags: &d_tags,
+            is_secretary: true,
+            charter: &charter,
+            group: Some(workshop_core::PromptGroup {
+                title: pg.title,
+                scope: pg.scope,
+                bylaws: pg.bylaws,
+                rev: pg.rev,
+                leader_name: pg.leader_name,
+            }),
+            role_notes: &w_refs,
+            seat_context: None,
+        })
+    });
     let worker_prompt = workshop_core::compose_system_prompt(&workshop_core::PromptInput {
         harness: HarnessKind::Codex,
         group_id: group.id,
         agent_id: AgentId(uuid::Uuid::nil()),
         agent_name: "Worker",
         tags: &w_tags,
+        is_secretary,
         charter: &charter,
         group: Some(pg),
         role_notes: &w_refs,
         seat_context: None,
     });
+    let mut prompts = json!({
+        "leader": leader_prompt,
+        "worker": worker_prompt,
+    });
+    if let Some(deputy) = deputy_prompt {
+        prompts["deputy"] = json!(deputy);
+    }
     let mut out = json!({
         "group_id": group.id,
         "group_title": group.title,
@@ -237,10 +268,7 @@ pub(crate) async fn prompt(
         "bylaws": group.goal,
         "bylaws_rev": group.bylaws_rev,
         "charter": charter,
-        "prompts": {
-            "leader": leader_prompt,
-            "worker": worker_prompt,
-        },
+        "prompts": prompts,
         "agents": sync.agents,
         "sync": {
             "in_sync": sync.in_sync,
@@ -251,6 +279,7 @@ pub(crate) async fn prompt(
     if let Some(role) = q.role.as_deref() {
         let selected = match role {
             "leader" => out["prompts"]["leader"].clone(),
+            "deputy" if is_secretary => out["prompts"]["deputy"].clone(),
             "worker" => out["prompts"]["worker"].clone(),
             _ => return Err(StatusCode::BAD_REQUEST.into()),
         };

@@ -23,6 +23,7 @@ pub async fn get(State(app): State<App>, mode: Mode, Query(query): Query<Snapsho
     if !matches!(mode, Mode::Operator) {
         mode.secretary_member(&db)?;
     }
+    let step_budget = db.non_leaf_step_budget()?;
     let groups = db.list_groups()?;
     let selected = query.group.as_deref().and_then(|key| {
         key.parse::<GroupId>().ok().or_else(|| {
@@ -70,6 +71,6 @@ pub async fn get(State(app): State<App>, mode: Mode, Query(query): Query<Snapsho
     drop(db);
     let Json(quota) = crate::routes::dashboard::quota::show(app).await?;
     Ok(Json(
-        json!({"seats":seats,"tasks":tasks,"unread":unread,"pending_interactions":pending_interactions,"pending_dispatches":pending_dispatches,"quota":quota["quota"]}),
+        json!({"seats":seats,"tasks":tasks,"unread":unread,"pending_interactions":pending_interactions,"pending_dispatches":pending_dispatches,"non_leaf_step_budget":step_budget,"quota":quota["quota"]}),
     ))
 }

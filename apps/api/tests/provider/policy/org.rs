@@ -330,3 +330,94 @@ async fn p72_secretary_deputy_rebind_scope() {
         .await;
     assert_eq!(forbidden.0, 403, "{}", forbidden.1);
 }
+
+#[tokio::test]
+async fn p74_group_prompt_roles_and_dedup() {
+    let env = setup_env();
+    let secretary = group(&env, "Prompt Secretary").await;
+    let sec_id = text(&secretary, "/group/id");
+    let sec_tok = text(&secretary, "/lease_token");
+    env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
+        .await;
+    let l1 = group(&env, "Prompt L1").await;
+    let l1_id = text(&l1, "/group/id");
+    let l1_tok = text(&l1, "/lease_token");
+
+    let sec_prompt = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{sec_id}/prompt"),
+                &sec_tok,
+            ),
+            200,
+        )
+        .await;
+    let chief = sec_prompt["prompts"]["leader"].as_str().unwrap();
+    let deputy = sec_prompt["prompts"]["deputy"].as_str().unwrap();
+    let sec_worker = sec_prompt["prompts"]["worker"].as_str().unwrap();
+    assert!(chief.contains("role: Secretary Chief"));
+    assert_eq!(chief.matches("<= 5 tool calls").count(), 1);
+    assert!(!chief.contains("[Secretary Boundary]"));
+    assert!(deputy.contains("role: Secretary Deputy"));
+    assert!(!deputy.contains("role: Worker"));
+    assert!(!deputy.contains("workshop task submit"));
+    assert_eq!(deputy.matches("<= 5 tool calls").count(), 1);
+    assert_eq!(deputy.matches("workshop secretary dispatch").count(), 1);
+    assert!(!deputy.contains("[Secretary Boundary]"));
+    assert!(sec_worker.contains("role: Leaf Worker"));
+    assert!(sec_worker.contains("workshop task submit"));
+    assert!(!sec_worker.contains("workshop secretary dispatch"));
+    let deputy_only = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{sec_id}/prompt?role=deputy"),
+                &sec_tok,
+            ),
+            200,
+        )
+        .await;
+    assert_eq!(deputy_only["role"], "deputy");
+    assert!(
+        deputy_only["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("role: Secretary Deputy")
+    );
+
+    let l1_prompt = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{l1_id}/prompt"),
+                &l1_tok,
+            ),
+            200,
+        )
+        .await;
+    let leader = l1_prompt["prompts"]["leader"].as_str().unwrap();
+    let worker = l1_prompt["prompts"]["worker"].as_str().unwrap();
+    assert!(l1_prompt["prompts"].get("deputy").is_none());
+    assert!(leader.contains("role: Group Leader"));
+    assert!(leader.contains("workshop task verify --settle"));
+    assert!(!leader.contains("role: Secretary Chief"));
+    assert!(!leader.contains("<= 5 tool calls"));
+    assert!(!leader.contains("[Secretary Boundary]"));
+    assert!(worker.contains("role: Leaf Worker"));
+    assert!(worker.contains("workshop task submit"));
+    assert!(!worker.contains("workshop secretary dispatch"));
+    assert!(!worker.contains("[Secretary Boundary]"));
+    let (bad_status, _) = env
+        .send_raw(authed(
+            &env,
+            Method::GET,
+            &format!("groups/{l1_id}/prompt?role=deputy"),
+            &l1_tok,
+        ))
+        .await;
+    assert_eq!(bad_status, 400);
+}

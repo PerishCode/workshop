@@ -232,9 +232,6 @@ pub async fn create(
     let inherited_template = input
         .template_id
         .or_else(|| inherited.and_then(|a| a.template_id));
-    let inherited_provider = input
-        .provider_id
-        .or_else(|| inherited.and_then(|a| a.provider_id));
     let inherited_context = match (input.context, fork_context) {
         (Some(context), Some(marker)) => Some(format!("{context}\n{marker}")),
         (Some(context), None) => Some(context),
@@ -253,34 +250,38 @@ pub async fn create(
     } else {
         input.cwd.clone()
     };
-    let leader_name = crate::routes::agent::routing::leader_name(input.leader_name);
     let mut leader = {
         let db = app.db.lock().await;
-        let sanitized = if sanitize_fork {
-            db.find_template("agy-neon-standard")?
-                .or(db.find_template("agy-standard")?)
-                .map(|template| (Some(template.id), Some(template.model)))
-                .unwrap_or((None, Some("gemini-4-neon-high".into())))
+        let (tpl_override, harness_override, model_override) = routing::leader_template(
+            &db,
+            source.is_some(),
+            sanitize_fork,
+            input.template_id,
+            input.template.as_deref(),
+            input.model.as_deref(),
+            input.harness,
+        )?;
+        let use_override = sanitize_fork || tpl_override.is_some() || model_override.is_some();
+        let template_id = if use_override {
+            tpl_override
         } else {
-            (inherited_template, inherited.map(|a| a.model.clone()))
+            inherited_template
         };
-        let model = if sanitize_fork {
-            sanitized.1
+        let model = if use_override {
+            model_override
         } else {
             input.model.or_else(|| inherited.map(|a| a.model.clone()))
         };
-        let harness = input.harness.or_else(|| {
-            (!sanitize_fork)
+        let harness = input.harness.or(harness_override).or_else(|| {
+            (!use_override)
                 .then(|| inherited.map(|a| a.harness))
                 .flatten()
         });
-        let tier = input.tier.or_else(|| {
-            (!sanitize_fork)
-                .then(|| inherited.map(|a| a.tier))
-                .flatten()
-        });
+        let tier = input
+            .tier
+            .or_else(|| (!use_override).then(|| inherited.map(|a| a.tier)).flatten());
         let effort = input.effort.or_else(|| {
-            (!sanitize_fork)
+            (!use_override)
                 .then(|| inherited.map(|a| a.effort))
                 .flatten()
         });
@@ -288,12 +289,12 @@ pub async fn create(
             &db,
             group_id,
             agents::AgentSpec {
-                name: leader_name,
+                name: crate::routes::agent::routing::leader_name(input.leader_name),
                 system_tag: SYSTEM_LEADER,
                 tags: input.tags,
-                template_id: sanitized.0,
-                template: if sanitize_fork { None } else { input.template },
-                provider_id: inherited_provider,
+                template_id,
+                template: if use_override { None } else { input.template },
+                provider_id: routing::provider_id(input.provider_id, inherited),
                 provider: input.provider,
                 harness,
                 tier,

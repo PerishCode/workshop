@@ -16,21 +16,35 @@ pub(super) fn recipient(
     }
     validate(db, task.group_id, &task.material_ids)?;
     let group = group::ensure_active(db, task.group_id)?;
-    let mut matches = db
+    let active = db
         .list_agents(task.group_id)?
         .into_iter()
         .filter(|a| !a.is_retired() && a.active_lease.is_some())
-        .filter(|a| match key {
-            None => Some(a.id) == group.leader_agent_id,
-            Some(raw) => raw.parse::<AgentId>().map_or_else(
+        .collect::<Vec<_>>();
+    let target = if let Some(raw) = key {
+        let mut matches = active.into_iter().filter(|a| {
+            raw.parse::<AgentId>().map_or_else(
                 |_| a.name.eq_ignore_ascii_case(raw.trim_start_matches('@')),
                 |id| id == a.id,
-            ),
+            )
         });
-    let target = matches.next().ok_or(StatusCode::CONFLICT)?;
-    if matches.next().is_some() {
-        return Err(StatusCode::CONFLICT.into());
-    }
+        let target = matches.next().ok_or(StatusCode::CONFLICT)?;
+        if matches.next().is_some() {
+            return Err(StatusCode::CONFLICT.into());
+        }
+        target
+    } else {
+        let issuer = task
+            .issuer_agent_id
+            .and_then(|id| active.iter().find(|agent| agent.id == id).cloned());
+        let leader = group
+            .leader_agent_id
+            .and_then(|id| active.iter().find(|agent| agent.id == id).cloned());
+        issuer
+            .or(leader)
+            .or_else(|| active.iter().find(|agent| agent.is_leader()).cloned())
+            .ok_or(StatusCode::CONFLICT)?
+    };
     Ok(Some(target))
 }
 

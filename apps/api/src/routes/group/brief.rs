@@ -90,7 +90,7 @@ pub(super) fn show(
         .items
         .iter()
         .map(|t| {
-            json!({"id":t.id,"agent_id":t.agent_id,"state":t.state,"origin":t.origin,"prompt":line(&t.prompt, 160),"output_chars":t.output.chars().count(),"tool_count":t.tools.len(),"started_at":stamp(t.started_at),"ended_at":t.ended_at.map(stamp)})
+            json!({"id":t.id,"agent_id":t.agent_id,"state":t.state,"origin":t.origin,"prompt":line(&t.prompt, 160),"output_chars":t.output.chars().count(),"tool_count":t.effective_tool_count(),"started_at":stamp(t.started_at),"ended_at":t.ended_at.map(stamp)})
         })
         .collect();
     let sync = charter::group_sync(db, &group, db.get_charter()?.rev)?;

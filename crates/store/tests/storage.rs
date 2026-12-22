@@ -252,6 +252,7 @@ fn metrics() {
             tool: "shell".into(),
             detail: "cargo test".into(),
         }],
+        tool_count: 0,
         usage: TokenUsage::default(),
         started_at: start,
         ended_at: None,

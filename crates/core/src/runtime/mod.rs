@@ -257,6 +257,8 @@ pub struct Turn {
     pub output: String,
     #[serde(default)]
     pub tools: Vec<ToolTrace>,
+    #[serde(default)]
+    pub tool_count: u64,
     pub usage: TokenUsage,
     #[serde(with = "time::serde::rfc3339")]
     pub started_at: time::OffsetDateTime,
@@ -265,6 +267,12 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ops_summary: Option<TurnOpsSummary>,
     pub error: Option<String>,
+}
+
+impl Turn {
+    pub fn effective_tool_count(&self) -> u64 {
+        self.tool_count.max(self.tools.len() as u64)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -291,6 +299,8 @@ struct TurnWire {
     output: String,
     #[serde(default)]
     tools: Vec<ToolTrace>,
+    #[serde(default)]
+    tool_count: u64,
     usage: TokenUsage,
     #[serde(with = "time::serde::rfc3339")]
     started_at: time::OffsetDateTime,
@@ -327,6 +337,7 @@ impl<'de> serde::Deserialize<'de> for Turn {
             steers: w.steers,
             output: w.output,
             tools: w.tools,
+            tool_count: w.tool_count,
             usage: w.usage,
             started_at: w.started_at,
             ended_at: w.ended_at,

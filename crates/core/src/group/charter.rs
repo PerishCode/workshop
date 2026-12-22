@@ -25,7 +25,7 @@ impl Default for Charter {
 pub const SECRETARY_BOUNDARY: &str = "Secretary boundary (coordinate only, never execute): (1) Read summaries/snapshots and delegate deep log or source inspection to zero-subscription `workshop scout`; (2) Decide within authority and dispatch 100% of operational fixes, cluster/config changes, scripts, and implementation to L1 execution groups via `workshop secretary dispatch` without writing multi-hundred-line code specs; (3) Hard turn budget: <= 5 tool calls per turn (read -> decide -> dispatch -> stop immediately).";
 
 pub fn default_charter_body() -> &'static str {
-    "Treat the primary repository as read-only. Execute changes only in the assigned isolated worktree and clean it up when done. Coordinate strictly through the workshop CLI. Do not use harness-native subagent, swarm, workflow, timer, checklist, or interactive-question tools. Proceed directly on clear net-positive work. Escalate only resource blockers, unassessable risks, or suspected local-optimum drift through `workshop interact create --route hierarchical`. Stay within your group’s scope and bylaws, and never step into sibling groups’ active files or domains. Secretary seats coordinate only: delegate deep inspection to `workshop scout`, dispatch execution to L1 groups, never run operational fixes or write long code specs directly, and keep turns within <= 5 tool calls. Verify work before submitting or settling tasks, attach compact materials, and keep worktrees and retired sessions clean."
+    "1. Identity & Live Org: Every participant carries an Identity Tag (`<name>#<kind>`): human principal `hanyuanxi#human` (default display/mention: `hanyuanxi`), agent seats `<seat>#agent`. Always query live organization, hierarchy, and seat state via `workshop org` / `workshop identity` instead of static memory.\n2. Tree Intelligence & Two-Hop Delegation: Non-leaf decision makers (Secretary Chief, Secretary Deputies, Group Leaders) use high-reasoning models strictly for risk judgment, boundary definition, routing, and verification—never run multi-step leaf commands, operational scripts, or deep code scans inline. Group Leaders across all groups delegate leaf execution by complexity: read-only scouting/polling to `workshop scout` (`pi-light`), bounded tasks to `light` or `standard` workers.\n3. Workspace Hygiene: Keep primary repository checkouts read-only. Execute code changes solely in isolated `workshop workspace` worktrees and clean them up upon settlement. Never intrude on sibling domains or run unscoped `$HOME` scans.\n4. Native Coordination & Escalation: Route all coordination through `workshop` CLI (never harness-native subagent/timer/question tools). Proceed directly on clear net-positive work; escalate blockers or unassessable risks step-by-step up the tree (`Worker -> Group Leader -> Secretary -> hanyuanxi`) via `workshop interact create --route hierarchical`, checking target `last_human_at` before overriding fresh human decisions.\n5. Evidence & Outbound Redlines: Verify work before submitting or settling; pass large bodies via `Material` (`--from-material`). Never expose plaintext secrets; external channel publishing belongs exclusively to the Secretary Chief (default active channel bot)."
 }
 
 fn clean(raw: &str, max: usize, required: bool, name: &str) -> Result<Option<String>, String> {
@@ -66,10 +66,56 @@ pub struct PromptInput<'a> {
     pub agent_id: AgentId,
     pub agent_name: &'a str,
     pub tags: &'a [String],
+    pub is_secretary: bool,
     pub charter: &'a Charter,
     pub group: Option<PromptGroup<'a>>,
     pub role_notes: &'a [&'a str],
     pub seat_context: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptRole {
+    SecretaryChief,
+    SecretaryDeputy,
+    GroupLeader,
+    LeafWorker,
+}
+
+impl PromptRole {
+    fn resolve(is_secretary: bool, tags: &[String]) -> Self {
+        let has_leader = tags.iter().any(|tag| tag == SYSTEM_LEADER);
+        let has_deputy = tags.iter().any(|tag| tag == "secretary:deputy");
+        let has_secretary_tag = tags.iter().any(|tag| tag.starts_with("secretary:"));
+        if is_secretary && has_leader {
+            Self::SecretaryChief
+        } else if has_deputy || (is_secretary && has_secretary_tag && !has_leader) {
+            Self::SecretaryDeputy
+        } else if has_leader {
+            Self::GroupLeader
+        } else {
+            Self::LeafWorker
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::SecretaryChief => "Secretary Chief",
+            Self::SecretaryDeputy => "Secretary Deputy",
+            Self::GroupLeader => "Group Leader",
+            Self::LeafWorker => "Leaf Worker",
+        }
+    }
+
+    fn workflow(self, leader_name: &str) -> String {
+        match self {
+            Self::SecretaryChief => "Coordinate via workshop CLI (`workshop secretary snapshot|radar|dispatch|dispatches`, `workshop group wake|hint`, `workshop interact`, `workshop board read --unread --ack`).\nDelegate deep log/source inspection to `workshop scout`, check target `last_human_at` before interrupting L1 leaders, and prefer `when_idle` with `auto_deliver`.\nCoordinate only (<= 5 tool calls per turn: read -> decide -> dispatch -> stop); never execute operational fixes or write multi-hundred-line code specs inline.\nExternal channel publishing belongs exclusively to the Secretary Chief (default active channel bot).".into(),
+            Self::SecretaryDeputy => "Coordinate within your assigned domain via workshop CLI (`workshop secretary snapshot|radar|dispatch|dispatches`, `workshop board read --unread --ack`).\nDelegate deep log/source inspection to `workshop scout`; dispatch execution to L1 groups via `workshop secretary dispatch` and manage non-leader seats with `rebind`.\nCoordinate only (<= 5 tool calls per turn: read -> decide -> dispatch -> stop); never execute operational fixes or write multi-hundred-line code specs inline.\nEscalate cross-domain, human, and external channel publishing decisions to the Secretary Chief.".into(),
+            Self::GroupLeader => "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack` and delegate read-only inspection to `workshop scout`.\nOrchestrate workers with `workshop agent {list,spawn,tag,rebind,cancel,stop}` and assign work via `workshop task create --assignee <name> --wake`.\nVerify and settle deliverables via `workshop task verify --settle`, and escalate only blocking or risky decisions via `workshop interact create --route hierarchical`.".into(),
+            Self::LeafWorker => format!(
+                "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack` and publish artifacts with `workshop material create`.\nDeliver assignments via `workshop task submit --wake` + `workshop board post --mention {leader_name} --wake`.\nWhen blocked, escalate to {leader_name} via `workshop board post --mention {leader_name} --wake` or `workshop interact create --route hierarchical` and end your turn."
+            ),
+        }
+    }
 }
 
 pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
@@ -78,11 +124,7 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
     } else {
         &input.tags.join(", ")
     };
-    let role = if input.tags.iter().any(|tag| tag == SYSTEM_LEADER) {
-        "Leader"
-    } else {
-        "Worker"
-    };
+    let role = PromptRole::resolve(input.is_secretary, input.tags);
     let boundary = match input.harness {
         HarnessKind::Codex => "",
         HarnessKind::Antigravity => {
@@ -97,13 +139,7 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
         .as_ref()
         .and_then(|group| group.leader_name)
         .unwrap_or("Leader");
-    let workflow = if role == "Leader" {
-        "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack`, orchestrate workers with `workshop agent {list,spawn,tag,rebind,cancel,stop}`, assign work via `workshop task create --assignee <name> --wake`, verify & settle deliverables via `workshop task verify --settle`, and escalate only blocking/risky decisions via `workshop interact create --route hierarchical`.".to_string()
-    } else {
-        format!(
-            "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack`, publish artifacts with `workshop material create`, and deliver assignments via `workshop task submit` + `workshop board post --mention {leader_name} --wake`. When blocked, escalate to your Leader via `workshop board post --mention {leader_name} --wake` or `workshop interact create --route hierarchical` and end your turn."
-        )
-    };
+    let workflow = role.workflow(leader_name);
     let seat = IdentityTag::agent(input.agent_name).canonical();
     let mut out = format!(
         "[Workshop Charter · rev {}]\nWorkshop runtime: group {}, agent {} ({}; role: {}; tags: {}). Identity: seat {}, principal: {} (default display: {}). Use `workshop org` / `workshop identity` for live organization & seat topology. Preconfigured WORKSHOP_* env vars (group, agent, auth, workspace) supply default flags.{}\n{}\n\n{}",
@@ -111,7 +147,7 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
         input.group_id,
         input.agent_id,
         input.agent_name,
-        role,
+        role.label(),
         labels,
         seat,
         HUMAN_TAG,
@@ -120,10 +156,6 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
         workflow,
         input.charter.body.trim()
     );
-    if input.tags.iter().any(|tag| tag.starts_with("secretary:")) {
-        out.push_str("\n\n[Secretary Boundary]\n");
-        out.push_str(SECRETARY_BOUNDARY);
-    }
     for note in input
         .role_notes
         .iter()
@@ -162,38 +194,81 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn secretary_tag_injects_boundary_guardrail() {
+    fn render(is_secretary: bool, tags: &[&str], name: &str, harness: HarnessKind) -> String {
         let charter = Charter::default();
-        assert!(charter.body.contains("<= 5 tool calls"));
-        let tags = vec!["secretary:deputy".to_string()];
-        let prompt = compose_system_prompt(&PromptInput {
-            harness: HarnessKind::Antigravity,
+        let owned: Vec<String> = tags.iter().map(|t| (*t).to_string()).collect();
+        compose_system_prompt(&PromptInput {
+            harness,
             group_id: GroupId::new(),
             agent_id: AgentId::new(),
-            agent_name: "deputy",
-            tags: &tags,
+            agent_name: name,
+            tags: &owned,
+            is_secretary,
             charter: &charter,
             group: None,
             role_notes: &[],
             seat_context: None,
-        });
-        assert!(prompt.contains("[Secretary Boundary]"));
-        assert!(prompt.contains("<= 5 tool calls per turn"));
-        assert!(prompt.contains("workshop scout"));
+        })
+    }
 
-        let worker_tags = vec!["system:worker".to_string()];
-        let worker_prompt = compose_system_prompt(&PromptInput {
-            harness: HarnessKind::Codex,
-            group_id: GroupId::new(),
-            agent_id: AgentId::new(),
-            agent_name: "worker",
-            tags: &worker_tags,
-            charter: &charter,
-            group: None,
-            role_notes: &[],
-            seat_context: None,
-        });
-        assert!(!worker_prompt.contains("[Secretary Boundary]"));
+    #[test]
+    fn default_charter_has_five_axioms_within_limit() {
+        let body = default_charter_body();
+        assert!(body.chars().count() <= CHARTER_MAX_CHARS);
+        for axiom in [
+            "1. Identity & Live Org:",
+            "2. Tree Intelligence & Two-Hop Delegation:",
+            "3. Workspace Hygiene:",
+            "4. Native Coordination & Escalation:",
+            "5. Evidence & Outbound Redlines:",
+        ] {
+            assert!(body.contains(axiom), "missing axiom: {axiom}");
+        }
+        assert!(body.contains("workshop interact create --route hierarchical"));
+        assert!(body.contains("default active channel bot"));
+    }
+
+    #[test]
+    fn prompt_roles_are_orthogonal_and_deduplicated() {
+        let chief = render(true, &[SYSTEM_LEADER], "chief", HarnessKind::Antigravity);
+        assert!(chief.contains("role: Secretary Chief"));
+        assert!(chief.contains("workshop secretary snapshot|radar|dispatch|dispatches"));
+        assert!(chief.contains("last_human_at"));
+        assert_eq!(chief.matches("<= 5 tool calls").count(), 1);
+        assert!(!chief.contains("[Secretary Boundary]"));
+        assert!(!chief.contains("workshop task submit"));
+
+        for (is_sec, tags) in [
+            (false, &[SYSTEM_WORKER, "secretary:deputy"][..]),
+            (true, &[SYSTEM_WORKER, "secretary:deputy"][..]),
+            (true, &[SYSTEM_WORKER, "secretary:ops"][..]),
+        ] {
+            let deputy = render(is_sec, tags, "deputy", HarnessKind::Antigravity);
+            assert!(deputy.contains("role: Secretary Deputy"));
+            assert!(!deputy.contains("role: Worker"));
+            assert!(!deputy.contains("workshop task submit"));
+            assert_eq!(deputy.matches("<= 5 tool calls").count(), 1);
+            assert_eq!(deputy.matches("workshop secretary dispatch").count(), 1);
+            assert!(deputy.contains("workshop scout"));
+            assert!(!deputy.contains("[Secretary Boundary]"));
+        }
+
+        let leader = render(false, &[SYSTEM_LEADER], "leader", HarnessKind::Codex);
+        assert!(leader.contains("role: Group Leader"));
+        assert!(leader.contains("workshop task verify --settle"));
+        assert!(!leader.contains("role: Secretary Chief"));
+        assert!(!leader.contains("role: Secretary Deputy"));
+        assert!(!leader.contains("workshop secretary dispatch"));
+        assert!(!leader.contains("<= 5 tool calls"));
+        assert!(!leader.contains("[Secretary Boundary]"));
+
+        for is_sec in [false, true] {
+            let worker = render(is_sec, &[SYSTEM_WORKER], "worker", HarnessKind::Codex);
+            assert!(worker.contains("role: Leaf Worker"));
+            assert!(worker.contains("workshop task submit --wake"));
+            assert!(!worker.contains("workshop secretary dispatch"));
+            assert!(!worker.contains("<= 5 tool calls"));
+            assert!(!worker.contains("[Secretary Boundary]"));
+        }
     }
 }

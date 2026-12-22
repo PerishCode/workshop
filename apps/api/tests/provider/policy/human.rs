@@ -61,6 +61,7 @@ async fn p71b_human_decision_hint_covers_prompt_and_steer_in_interact_and_snapsh
             steers: Vec::new(),
             output: String::new(),
             tools: Vec::new(),
+            tool_count: 0,
             usage: TokenUsage::default(),
             started_at: prompt_at,
             ended_at: Some(prompt_at),
@@ -173,4 +174,186 @@ async fn p71b_human_decision_hint_covers_prompt_and_steer_in_interact_and_snapsh
         row2["latest_human_decision"]["excerpt"],
         "Steer update: execute now with canary first"
     );
+}
+
+fn submitted_post(show: &Value, id: TaskId) -> &Value {
+    let key = id.to_string();
+    show["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| {
+            p["system_event"] == "task_submitted" && p["body"].as_str().unwrap_or("").contains(&key)
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn p73_task_submit_wakes_issuer_snapshot_budget_and_tree_routing() {
+    let env = setup_env();
+    let cfg = json!({"harness": "codex", "model": "gpt-5.4"});
+    let mut sec_body = cfg.clone();
+    sec_body["title"] = json!("SecretaryP73");
+    let sec = env.post("groups", sec_body, 201).await;
+    let sec_gid = text(&sec, "/group/id");
+    let sec_leader_id = text(&sec, "/leader/id");
+    let sec_tok = text(&sec, "/lease_token");
+    env.patch("settings/secretary", json!({"group_id": sec_gid}), 200)
+        .await;
+
+    let deputy = env
+        .post(
+            &format!("groups/{sec_gid}/agents"),
+            json!({"name": "Deputy", "tags": ["secretary:deputy"], "harness": "codex", "model": "gpt-5.4"}),
+            201,
+        )
+        .await;
+    let deputy_id = text(&deputy, "/agent/id");
+    let deputy_lease: LeaseId = text(&deputy, "/lease/id").parse().unwrap();
+    let worker = env
+        .post(
+            &format!("groups/{sec_gid}/agents"),
+            json!({"name": "Scout", "harness": "codex", "model": "gpt-5.4"}),
+            201,
+        )
+        .await;
+    let worker_id = text(&worker, "/agent/id");
+    let worker_tok = text(&worker, "/lease_token");
+
+    let t1 = env
+        .post(
+            &format!("groups/{sec_gid}/tasks"),
+            json!({"title": "Check logs", "summary": "audit", "kind": "investigate", "assignee_agent_id": worker_id}),
+            201,
+        )
+        .await;
+    let t1_id: TaskId = text(&t1, "/task/id").parse().unwrap();
+    {
+        let db = Store::open(&env.state.join("workshop.db")).unwrap();
+        let mut task = db.get_task(t1_id).unwrap().unwrap();
+        task.issuer_agent_id = Some(deputy_id.parse().unwrap());
+        db.update_task(&task).unwrap();
+    }
+    env.send(
+        authed(
+            &env,
+            Method::POST,
+            &format!("groups/{sec_gid}/tasks/{t1_id}/transition"),
+            &worker_tok,
+        )
+        .json(&json!({"action": "submit", "wake": true, "verdict": "done"})),
+        200,
+    )
+    .await;
+    let show = env
+        .send(env.client.get(format!("{}/groups/{sec_gid}", env.api)), 200)
+        .await;
+    let p1 = submitted_post(&show, t1_id);
+    assert_eq!(p1["woke_agent_ids"], json!([deputy_id]));
+
+    env.post(
+        &format!("groups/{sec_gid}/agents/{deputy_id}/retire"),
+        json!({}),
+        200,
+    )
+    .await;
+    let t2 = env
+        .post(
+            &format!("groups/{sec_gid}/tasks"),
+            json!({"title": "Fallback check", "summary": "audit", "kind": "investigate", "assignee_agent_id": worker_id}),
+            201,
+        )
+        .await;
+    let t2_id: TaskId = text(&t2, "/task/id").parse().unwrap();
+    {
+        let db = Store::open(&env.state.join("workshop.db")).unwrap();
+        let mut task = db.get_task(t2_id).unwrap().unwrap();
+        task.issuer_agent_id = Some(deputy_id.parse().unwrap());
+        db.update_task(&task).unwrap();
+    }
+    env.send(
+        authed(
+            &env,
+            Method::POST,
+            &format!("groups/{sec_gid}/tasks/{t2_id}/transition"),
+            &worker_tok,
+        )
+        .json(&json!({"action": "submit", "wake": true, "verdict": "done2"})),
+        200,
+    )
+    .await;
+    let show2 = env
+        .send(env.client.get(format!("{}/groups/{sec_gid}", env.api)), 200)
+        .await;
+    let p2 = submitted_post(&show2, t2_id);
+    assert_eq!(p2["woke_agent_ids"], json!([sec_leader_id]));
+
+    let now = OffsetDateTime::now_utc();
+    {
+        let db = Store::open(&env.state.join("workshop.db")).unwrap();
+        db.create_turn(&Turn {
+            id: TurnId::new(),
+            group_id: sec_gid.parse().unwrap(),
+            agent_id: deputy_id.parse().unwrap(),
+            lease_id: deputy_lease,
+            template_id: None,
+            harness: HarnessKind::Codex,
+            model: "gpt-5.4".into(),
+            state: TurnState::Completed,
+            origin: TurnOrigin::Human,
+            source_label: None,
+            source_ref: None,
+            prompt: "heavy".into(),
+            steers: Vec::new(),
+            output: String::new(),
+            tools: Vec::new(),
+            tool_count: 72,
+            usage: TokenUsage::default(),
+            started_at: now,
+            ended_at: Some(now),
+            ops_summary: None,
+            error: None,
+        })
+        .unwrap();
+    }
+    let snap = env
+        .send(
+            authed(&env, Method::GET, "secretary/snapshot", &sec_tok),
+            200,
+        )
+        .await;
+    let budget = &snap["non_leaf_step_budget"];
+    assert_eq!(budget["window"], "24h");
+    assert!(budget["total_turns"].as_u64().unwrap() >= 1);
+    assert!(budget["over_5_turns"].as_u64().unwrap() >= 1);
+    assert!(budget["over_10_turns"].as_u64().unwrap() >= 1);
+    assert_eq!(budget["max_tool_count"], 72);
+
+    env.post(
+        "templates",
+        json!({"name": "agy-neon-standard", "harness": "antigravity", "tier": "standard", "model": "gemini-4-neon-high", "effort": "high"}),
+        201,
+    )
+    .await;
+    let auto_group = env
+        .post("groups", json!({"title": "AutoLeader"}), 201)
+        .await;
+    assert_eq!(auto_group["leader"]["model"], "gemini-4-neon-high");
+    let auto_gid = text(&auto_group, "/group/id");
+    let leaf_code = env
+        .post(
+            &format!("groups/{auto_gid}/agents"),
+            json!({"name": "Coder", "task_kind": "implement"}),
+            201,
+        )
+        .await;
+    assert_ne!(leaf_code["agent"]["model"], "gemini-4-neon-high");
+    let leaf_read = env
+        .post(
+            &format!("groups/{auto_gid}/agents"),
+            json!({"name": "Reader", "task_kind": "investigate"}),
+            201,
+        )
+        .await;
+    assert_eq!(leaf_read["agent"]["tier"], "light");
 }

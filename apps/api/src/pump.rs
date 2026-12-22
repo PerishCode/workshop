@@ -1,4 +1,8 @@
-use crate::{bridge::log::log_line, *};
+use crate::{
+    bridge::{RuntimeBridge, log::log_line},
+    routes::agent::routing,
+    *,
+};
 use std::collections::HashMap;
 use tokio::sync::{broadcast::error::RecvError, mpsc, watch};
 use workshop_runtime::RuntimeEvent as Event;
@@ -60,13 +64,18 @@ pub(crate) async fn process(app: &App, event: Event) -> Option<(AgentId, bool)> 
         Event::Exited { .. } | Event::Heartbeat { .. } => None,
     };
     let mut db = app.db.lock().await;
-    match apply(app, &mut db, event) {
-        Ok(outcome) => outcome,
+    let result = match apply(app, &mut db, event) {
+        Ok(result) => result,
         Err(error) => {
             log_line("pump", &format!("runtime event failed: {}", error.1));
-            None
+            ApplyResult::default()
         }
+    };
+    drop(db);
+    if let Some((agent, reminder)) = result.steer {
+        let _ = app.bridge.prompt(&agent, reminder, true).await;
     }
+    result.ready
 }
 fn event_lease(event: &Event) -> Option<LeaseId> {
     match event {
@@ -240,6 +249,7 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
                 steers: Vec::new(),
                 output: String::new(),
                 tools: Vec::new(),
+                tool_count: 0,
                 usage: TokenUsage::default(),
                 started_at: now,
                 ended_at,
@@ -262,7 +272,13 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
     Ok(turn)
 }
 
-fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>> {
+#[derive(Default)]
+struct ApplyResult {
+    ready: Option<(AgentId, bool)>,
+    steer: Option<(Agent, String)>,
+}
+
+fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
     let id = match &event {
         Event::TurnState { lease_id, .. }
         | Event::Delta { lease_id, .. }
@@ -275,7 +291,7 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>
             stderr,
         } => {
             if app.bridge.take_migrating(*lease_id) {
-                return Ok(None);
+                return Ok(ApplyResult::default());
             }
             if let Some(hosts) = app.bridge.hosts()
                 && hosts.untrack_draining(*agent_id)
@@ -288,16 +304,17 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>
             } else {
                 retire_with_error(app, db, *lease_id, !stderr.is_empty(), Some(stderr))?;
             }
-            return Ok(None);
+            return Ok(ApplyResult::default());
         }
-        Event::Heartbeat { .. } => return Ok(None),
+        Event::Heartbeat { .. } => return Ok(ApplyResult::default()),
     };
     let Some(lease) = db.get_lease(id)?.filter(|l| l.active) else {
-        return Ok(None);
+        return Ok(ApplyResult::default());
     };
     app.inbox.touch(lease.agent_id);
     let group = Some(lease.group_id);
     let mut ready = None;
+    let mut steer = None;
     let payload = match event {
         Event::TurnState {
             agent_id,
@@ -308,7 +325,7 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>
                 .get_agent(agent_id)?
                 .filter(|a| a.active_lease == Some(lease_id))
             else {
-                return Ok(None);
+                return Ok(ApplyResult::default());
             };
             agent.turn_state = state;
             db.update_agent(&agent)?;
@@ -329,11 +346,13 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>
         }
         Event::Tool { lease_id, item } => {
             let Some((tool, detail)) = summarize_tool(&item) else {
-                return Ok(None);
+                return Ok(ApplyResult::default());
             };
-            if !record_tool(db, lease_id, &tool, &detail)? {
-                return Ok(None);
+            let (recorded, item) = routing::record_tool(db, lease_id, &tool, &detail)?;
+            if !recorded {
+                return Ok(ApplyResult::default());
             }
+            steer = item;
             EventPayload::ToolActivity {
                 lease_id,
                 tool,
@@ -355,44 +374,18 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<Option<(AgentId, bool)>
             }
         }
         Event::DelegationBlocked { lease_id, tool } => {
-            record_tool(db, lease_id, &tool, "delegation_blocked")?;
+            let (_, item) = routing::record_tool(db, lease_id, &tool, "delegation_blocked")?;
+            steer = item;
             EventPayload::ToolActivity {
                 lease_id,
                 tool,
                 detail: "delegation_blocked".into(),
             }
         }
-        Event::Heartbeat { .. } | Event::Exited { .. } => return Ok(None),
+        Event::Heartbeat { .. } | Event::Exited { .. } => return Ok(ApplyResult::default()),
     };
     app.emit(db, group, payload)?;
-    Ok(ready)
-}
-
-fn record_tool(db: &Store, lease_id: LeaseId, tool: &str, detail: &str) -> Api<bool> {
-    let target = match db.open_turn(lease_id)? {
-        Some(turn) => Some(turn),
-        None => db.latest_turn(lease_id)?,
-    };
-    let Some(mut turn) = target else {
-        return Ok(true);
-    };
-    if turn
-        .tools
-        .last()
-        .is_some_and(|last| last.tool == tool && last.detail == detail)
-    {
-        return Ok(false);
-    }
-    if turn.tools.len() >= 64 {
-        let excess = turn.tools.len() - 63;
-        turn.tools.drain(0..excess);
-    }
-    turn.tools.push(ToolTrace {
-        tool: tool.to_string(),
-        detail: detail.to_string(),
-    });
-    db.update_turn(&turn)?;
-    Ok(true)
+    Ok(ApplyResult { ready, steer })
 }
 
 fn merge_turn_usage(

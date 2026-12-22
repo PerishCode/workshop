@@ -351,26 +351,25 @@ pub(crate) async fn bind_resume(app: &App, mut a: Agent, thread_ref: Option<Stri
         .get_feedback_config()?
         .group_id
         .is_some_and(|gid| gid != a.group_id);
-    let hierarchy = match db.get_group(a.group_id)? {
-        Some(group) if group.is_child() => {
-            let parent_id = group.parent_group_id.ok_or(StatusCode::NOT_FOUND)?;
-            let parent = db.get_group(parent_id)?.ok_or(StatusCode::NOT_FOUND)?;
-            if a.is_leader() {
-                l2_hint(parent, parent_id)
-            } else {
-                crate::bridge::HierarchyHint::None
-            }
-        }
-        Some(group) if a.is_leader() => {
-            if db.get_secretary_config()?.group_id == Some(group.id) {
-                crate::bridge::HierarchyHint::Secretary
-            } else {
-                crate::bridge::HierarchyHint::L1Leader
-            }
-        }
-        _ => crate::bridge::HierarchyHint::None,
-    };
     let group = db.get_group(a.group_id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let is_secretary = !group.is_child() && db.get_secretary_config()?.group_id == Some(group.id);
+    let hierarchy = if group.is_child() {
+        let parent_id = group.parent_group_id.ok_or(StatusCode::NOT_FOUND)?;
+        let parent = db.get_group(parent_id)?.ok_or(StatusCode::NOT_FOUND)?;
+        if a.is_leader() {
+            l2_hint(parent, parent_id)
+        } else {
+            crate::bridge::HierarchyHint::None
+        }
+    } else if a.is_leader() {
+        if is_secretary {
+            crate::bridge::HierarchyHint::Secretary
+        } else {
+            crate::bridge::HierarchyHint::L1Leader
+        }
+    } else {
+        crate::bridge::HierarchyHint::None
+    };
     let leader_name = group
         .leader_agent_id
         .and_then(|id| db.get_agent(id).ok().flatten())
@@ -385,6 +384,7 @@ pub(crate) async fn bind_resume(app: &App, mut a: Agent, thread_ref: Option<Stri
         agent_id: a.id,
         agent_name: &a.name,
         tags: &a.tags,
+        is_secretary,
         charter: &charter,
         group: Some(workshop_core::PromptGroup {
             title: &group.title,

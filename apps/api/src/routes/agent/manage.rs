@@ -301,6 +301,7 @@ fn record_prompt(
         steers: Vec::new(),
         output: String::new(),
         tools: Vec::new(),
+        tool_count: 0,
         usage: TokenUsage::default(),
         started_at: Clock::now_utc(),
         ended_at: None,

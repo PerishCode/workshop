@@ -110,6 +110,7 @@ pub fn build_primer(
         agent_id,
         agent_name,
         tags,
+        is_secretary: false,
         charter: &workshop_core::Charter::default(),
         group: None,
         role_notes: &[],

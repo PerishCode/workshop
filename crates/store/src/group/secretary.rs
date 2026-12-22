@@ -38,6 +38,57 @@ fn steer_note(turn: &Turn, steer: &TurnSteer, agent_name: Option<String>) -> Hum
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NonLeafStepBudget {
+    pub window: &'static str,
+    pub total_turns: u64,
+    pub over_5_turns: u64,
+    pub over_10_turns: u64,
+    pub over_5_rate: f64,
+    pub over_10_rate: f64,
+    pub max_tool_count: u64,
+}
+
+impl Store {
+    pub fn non_leaf_step_budget(&self) -> Result<NonLeafStepBudget> {
+        let cutoff = OffsetDateTime::now_utc() - time::Duration::hours(24);
+        let mut agents = Vec::new();
+        for group in self.list_groups()? {
+            agents.extend(self.list_agents(group.id)?);
+        }
+        let turns = self.list_turns(None)?;
+        let mut counts = Vec::new();
+        for turn in turns.into_iter().filter(|turn| turn.started_at >= cutoff) {
+            let Some(agent) = agents.iter().find(|agent| agent.id == turn.agent_id) else {
+                continue;
+            };
+            if agent.is_leader() || agent.tags.iter().any(|tag| tag == "secretary:deputy") {
+                counts.push(turn.effective_tool_count());
+            }
+        }
+        let total = counts.len() as u64;
+        let over_5 = counts.iter().filter(|count| **count > 5).count() as u64;
+        let over_10 = counts.iter().filter(|count| **count > 10).count() as u64;
+        Ok(NonLeafStepBudget {
+            window: "24h",
+            total_turns: total,
+            over_5_turns: over_5,
+            over_10_turns: over_10,
+            over_5_rate: rate(over_5, total),
+            over_10_rate: rate(over_10, total),
+            max_tool_count: counts.into_iter().max().unwrap_or(0),
+        })
+    }
+}
+
+fn rate(value: u64, total: u64) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        value as f64 / total as f64
+    }
+}
+
 impl Store {
     pub fn get_secretary_config(&self) -> Result<SecretaryConfig> {
         Ok(one(
@@ -308,6 +359,7 @@ mod tests {
             }],
             output: String::new(),
             tools: Vec::new(),
+            tool_count: 0,
             usage: TokenUsage::default(),
             started_at: turn_at,
             ended_at: Some(steer_at),

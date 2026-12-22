@@ -64,6 +64,8 @@ fn make_turn(group_id: GroupId, agent_id: AgentId, lease_id: LeaseId, idx: usize
         steers: vec![],
         output: format!("output-{idx}"),
         tools: vec![],
+
+        tool_count: 0,
         usage: TokenUsage::default(),
         started_at: now,
         ended_at: Some(now),
