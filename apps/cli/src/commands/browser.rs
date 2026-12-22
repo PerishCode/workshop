@@ -1,0 +1,235 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{io::Write, process::Stdio};
+
+#[derive(Subcommand)]
+pub enum Browser {
+    Setup {
+        #[arg(long, alias = "print")]
+        no_open: bool,
+    },
+    Status,
+    Tabs {
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Dom {
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long)]
+        max_chars: Option<usize>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Console {
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Network {
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Screenshot {
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Reload {
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+    Navigate {
+        #[arg(long)]
+        url: String,
+        #[arg(long, alias = "tab-id")]
+        tab: Option<i64>,
+        #[arg(long, alias = "timeout")]
+        timeout_ms: Option<u64>,
+    },
+}
+
+fn payload(
+    command: &str,
+    tab: Option<i64>,
+    url: Option<&str>,
+    selector: Option<&str>,
+    max_chars: Option<usize>,
+    timeout_ms: Option<u64>,
+) -> Value {
+    let mut body = serde_json::Map::new();
+    body.insert("command".into(), json!(command));
+    if let Some(id) = tab {
+        body.insert("tab_id".into(), json!(id));
+    }
+    if let Some(target) = url {
+        body.insert("url".into(), json!(target));
+    }
+    if let Some(sel) = selector {
+        body.insert("selector".into(), json!(sel));
+    }
+    if let Some(limit) = max_chars {
+        body.insert("max_chars".into(), json!(limit));
+    }
+    if let Some(ms) = timeout_ms {
+        body.insert("timeout_ms".into(), json!(ms));
+    }
+    Value::Object(body)
+}
+
+fn save_screenshot(reply: Value, out: &Path) -> Result {
+    let raw = reply["data"]["data_base64"]
+        .as_str()
+        .ok_or("missing screenshot data_base64")?;
+    let encoded = raw
+        .split_once(";base64,")
+        .map(|(_, rest)| rest)
+        .unwrap_or(raw);
+    let bytes = STANDARD.decode(encoded.trim())?;
+    if let Some(parent) = out.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out, &bytes)?;
+    let mime = reply["data"]["mime"].as_str().unwrap_or("image/png");
+    Ok(json!({
+        "ok": true,
+        "path": out,
+        "bytes": bytes.len(),
+        "mime": mime,
+    }))
+}
+
+fn copy_clipboard(text: &str) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let Ok(mut child) = Command::new("/usr/bin/pbcopy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take()
+        && stdin.write_all(text.as_bytes()).is_err()
+    {
+        return false;
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
+
+fn write_bootstrap(ext_dir: &Path, api_url: &str) -> Result<String> {
+    let clean = api_url.trim().trim_end_matches('/').to_string();
+    let target = ext_dir.join("bootstrap.json");
+    let body = serde_json::to_string_pretty(&json!({ "apiUrl": clean }))? + "\n";
+    fs::write(&target, body)?;
+    Ok(clean)
+}
+
+pub fn setup(dir: &Path, api_url: &str, no_open: bool) -> Result {
+    let ext_dir = dir.join("embeds").join("chrome");
+    if !ext_dir.join("manifest.json").is_file() {
+        return Err(format!(
+            "chrome extension not installed at {}; run pnpm -C tools/install start",
+            ext_dir.display()
+        )
+        .into());
+    }
+    let clean_url = write_bootstrap(&ext_dir, api_url)?;
+    let path_str = ext_dir.to_string_lossy().to_string();
+    let mut clipboard = false;
+    let mut revealed = false;
+    if !no_open && cfg!(target_os = "macos") {
+        clipboard = copy_clipboard(&path_str);
+        revealed = Command::new("/usr/bin/open")
+            .args(["-R", &path_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        let _ = Command::new("/usr/bin/open")
+            .args(["-a", "Google Chrome", "chrome://extensions"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(json!({
+        "extension_dir": path_str,
+        "api_url": clean_url,
+        "clipboard": clipboard,
+        "revealed": revealed,
+        "hint": "Drag the highlighted chrome folder directly onto chrome://extensions (Developer mode), or click Load Unpacked and press Cmd+Shift+G, Cmd+V, Enter.",
+    }))
+}
+
+pub async fn execute(c: &Client, b: &Browser) -> Result {
+    match b {
+        Browser::Setup { .. } => Err("browser setup must run locally".into()),
+        Browser::Status => c.get("browser/status").await,
+        Browser::Tabs { timeout_ms } => {
+            let body = payload("tabs", None, None, None, None, *timeout_ms);
+            c.post("browser/command", body).await
+        }
+        Browser::Dom {
+            tab,
+            selector,
+            max_chars,
+            timeout_ms,
+        } => {
+            let body = payload(
+                "dom",
+                *tab,
+                None,
+                selector.as_deref(),
+                *max_chars,
+                *timeout_ms,
+            );
+            c.post("browser/command", body).await
+        }
+        Browser::Console { tab, timeout_ms } => {
+            let body = payload("console", *tab, None, None, None, *timeout_ms);
+            c.post("browser/command", body).await
+        }
+        Browser::Network { tab, timeout_ms } => {
+            let body = payload("network", *tab, None, None, None, *timeout_ms);
+            c.post("browser/command", body).await
+        }
+        Browser::Screenshot {
+            tab,
+            out,
+            timeout_ms,
+        } => {
+            let body = payload("screenshot", *tab, None, None, None, *timeout_ms);
+            let reply = c.post("browser/command", body).await?;
+            match out {
+                Some(path) => save_screenshot(reply, path),
+                None => Ok(reply),
+            }
+        }
+        Browser::Reload { tab, timeout_ms } => {
+            let body = payload("reload", *tab, None, None, None, *timeout_ms);
+            c.post("browser/command", body).await
+        }
+        Browser::Navigate {
+            url,
+            tab,
+            timeout_ms,
+        } => {
+            let body = payload("navigate", *tab, Some(url), None, None, *timeout_ms);
+            c.post("browser/command", body).await
+        }
+    }
+}

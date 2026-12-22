@@ -1,0 +1,26 @@
+[package]
+name = "workshop"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+workshop-core.workspace = true
+workshop-tls.workspace = true
+workshop-workspace.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+time.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+rustls.workspace = true
+tempfile.workspace = true
+tokio-rustls.workspace = true

@@ -1,0 +1,262 @@
+import type { Usage } from "./types";
+
+export interface Stalledturn {
+  "turn_id": string;
+  "group_id": string;
+  "agent_id": string;
+  "agent_name": string;
+  role: string;
+  "elapsed_ms": number;
+  "tool_count": number;
+}
+
+export interface Turnstreak {
+  category: string;
+  ops: number;
+  "serial_waves": number;
+  "duration_ms": number;
+}
+
+export interface Turnopssummary {
+  "total_ops": number;
+  "edit_ops": number;
+  streaks: Turnstreak[];
+}
+
+export interface Fleet {
+  "total_groups": number;
+  "active_groups": number;
+  "total_agents": number;
+  "streaming_agents": number;
+  "error_agents": number;
+  "live_leases"?: number;
+  "active_agents"?: number;
+  "retired_agents"?: number;
+  "inbox_timeouts"?: number;
+  "stalled_turns"?: Stalledturn[];
+}
+
+export interface Bucket {
+  key: string;
+  label: string;
+  turns: number;
+  usage: Usage;
+  "duration_ms": number;
+  "completed_turns"?: number;
+  "ended_turns"?: number;
+  "success_rate"?: number;
+  "billable_tokens"?: number;
+  "settled_tasks"?: number;
+  "first_pass_tasks"?: number;
+  "repair_tasks"?: number;
+  "wasted_tokens"?: number;
+}
+
+export interface Usagemetrics {
+  total: Usage;
+  "cache_hit_rate": number;
+  turns: number;
+  "by_harness": Bucket[];
+  "by_model": Bucket[];
+  "by_group": Bucket[];
+  "by_role"?: Bucket[];
+  "by_tier"?: Bucket[];
+  "by_lane"?: Bucket[];
+  "by_lane_tier"?: Bucket[];
+  "by_provider"?: Bucket[];
+  "avg_tokens_per_step"?: number;
+  "uncached_input"?: number;
+  "billable_tokens"?: number;
+  "max_context_tokens"?: number;
+  "p90_tokens_per_step"?: number;
+}
+
+export interface Efficiency {
+  "avg_turn_ms": number;
+  "total_active_ms": number;
+  "avg_task_cycle_ms": number;
+  "tokens_per_settled_task": number;
+  "wall_clock_busy_ms"?: number;
+  "effective_concurrency"?: number;
+  "single_thread_ratio"?: number;
+  "avg_exec_ms"?: number;
+  "avg_settle_lag_ms"?: number;
+  "p90_task_cycle_ms"?: number;
+  "leader_direct_edits"?: number;
+  "total_edits"?: number;
+  "leader_edit_ratio"?: number;
+}
+
+export interface Quality {
+  "total_tasks": number;
+  "open_tasks": number;
+  "settled_tasks": number;
+  "first_pass_rate": number;
+  "total_repairs": number;
+  "failed_turns": number;
+  "limited_turns": number;
+  "cancelled_turns": number;
+  "unknown_turns"?: number;
+  "completed_turns"?: number;
+  "wasted_ms"?: number;
+  "wasted_time_ratio"?: number;
+  "wasted_tokens"?: number;
+}
+
+export interface Streakbucket {
+  bucket: string;
+  streaks: number;
+  ops: number;
+  "duration_ms": number;
+  "ops_ratio": number;
+  "duration_ratio": number;
+}
+
+export interface Categorystats {
+  category: string;
+  ops: number;
+  "duration_ms": number;
+  "streak_ge3_ops": number;
+  "streak_ge3_ops_ratio": number;
+  "streak_ge3_duration_ms": number;
+  "streak_ge3_duration_ratio": number;
+  "avg_serial_waves": number;
+}
+
+export interface Topstreak {
+  "turn_id": string;
+  "group_id": string;
+  "agent_id": string;
+  "agent_name": string;
+  category: string;
+  ops: number;
+  "serial_waves": number;
+  "duration_ms": number;
+}
+
+export interface Operationsmetrics {
+  "total_ops": number;
+  "total_streaks": number;
+  "total_duration_ms": number;
+  "ge4_ops_ratio": number;
+  "ge4_duration_ratio": number;
+  "avg_serial_waves": number;
+  "serial_streak_ops_ratio": number;
+  buckets: Streakbucket[];
+  "by_category": Categorystats[];
+  "top_streaks": Topstreak[];
+}
+
+export type Dashboardwindow = "24h" | "7d" | "30d" | "all";
+
+export type Quotastatus = "ok" | "stale" | "error" | "unavailable";
+
+export interface Quotabucket {
+  id: string;
+  label: string;
+  window: string;
+  "remaining_pct": number;
+  "used_pct": number;
+  "reset_at"?: string | null;
+  detail?: string | null;
+}
+
+export interface Quotaprovider {
+  id: string;
+  label: string;
+  status: Quotastatus;
+  plan?: string | null;
+  buckets: Quotabucket[];
+  error?: string | null;
+  "updated_at": string;
+}
+
+export interface Quotasnapshot {
+  providers: Quotaprovider[];
+  "refreshed_at"?: string | null;
+  refreshing: boolean;
+}
+
+export interface Slowhumanturn {
+  "turn_id": string;
+  "group_id": string;
+  "agent_id": string;
+  "agent_name": string;
+  "duration_ms": number;
+  "tool_calls": number;
+  "started_at": string;
+}
+
+export interface Humanturnlatency {
+  "sample_count": number;
+  "p50_ms": number;
+  "p90_ms": number;
+  "max_ms": number;
+  "threshold_ms": number;
+  "slow_count": number;
+  "slow_turns": Slowhumanturn[];
+}
+
+export interface Leaderstreakalert {
+  "turn_id": string;
+  "group_id": string;
+  "agent_id": string;
+  "tool_calls": number;
+  "read_calls": number;
+  "duration_ms": number;
+  "started_at": string;
+}
+
+export interface Leadertoolstreakalerts {
+  "tool_budget": number;
+  "over_budget_turns": number;
+  "read_heavy_turns": number;
+  recent: Leaderstreakalert[];
+}
+
+export interface Compactrecoveryoverhead {
+  "compact_count": number;
+  "recovery_read_calls": number;
+  "total_read_calls": number;
+  "recovery_read_ratio": number;
+}
+
+export interface Canarycohort {
+  groups: number;
+  "settled_tasks": number;
+  "first_pass_tasks": number;
+  "first_pass_rate": number;
+  "repair_tasks": number;
+  "repair_rate": number;
+  "avg_duration_ms": number;
+  "avg_billable_per_task": number;
+  "billable_tokens": number;
+}
+
+export interface Canarycomparison {
+  canary: Canarycohort;
+  control: Canarycohort;
+}
+
+export interface Tieralert {
+  kind: string;
+  "group_id": string;
+  "group_title": string;
+  "agent_id"?: string | null;
+  "agent_name"?: string | null;
+  detail: string;
+}
+
+export interface Dashboard {
+  window?: Dashboardwindow;
+  fleet: Fleet;
+  usage: Usagemetrics;
+  efficiency: Efficiency;
+  quality: Quality;
+  operations?: Operationsmetrics;
+  "human_turn_latency"?: Humanturnlatency;
+  "leader_tool_streak_alerts"?: Leadertoolstreakalerts;
+  "compact_recovery_overhead"?: Compactrecoveryoverhead;
+  "canary_comparison"?: Canarycomparison;
+  "tier_overprovisioning_alerts"?: Tieralert[];
+}

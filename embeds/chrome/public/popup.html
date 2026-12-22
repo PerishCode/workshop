@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Workshop Bridge</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="top">
+        <div class="brand">
+          <svg class="mark" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+            <rect x="1" y="1" width="30" height="30" rx="7.5" fill="#171411" stroke="#3a3128" stroke-width="1.5" />
+            <path
+              d="M7.5 10L11.2 22.5L16 15.8L20.8 22.5L24.5 10"
+              fill="none"
+              stroke="#f4ead9"
+              stroke-width="2.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path d="M16 7.2L18.5 9.7L16 12.2L13.5 9.7Z" fill="#eb8a44" />
+          </svg>
+          <h1 class="title">Workshop Bridge</h1>
+        </div>
+        <span id="badge" class="badge" data-state="disconnected">Disconnected</span>
+      </header>
+      <p id="detail" class="detail">Connects automatically to local workshopd.</p>
+      <form id="form" class="form">
+        <label class="field">
+          <span>Daemon URL</span>
+          <input id="url" type="url" required placeholder="https://workshop.perish">
+        </label>
+        <label class="field">
+          <span>Token (optional)</span>
+          <input id="token" type="password" autocomplete="off" placeholder="Leave empty for local workshopd">
+        </label>
+        <div class="actions">
+          <button type="submit" class="primary">Save &amp; Connect</button>
+          <button id="reconnect" type="button" class="secondary">Reconnect</button>
+        </div>
+      </form>
+      <footer class="meta">
+        <span id="tabs">0 tabs</span>
+        <span id="version">v0.1.0</span>
+      </footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

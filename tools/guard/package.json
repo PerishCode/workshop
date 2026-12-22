@@ -1,0 +1,24 @@
+{
+  "name": "@workshop/guard",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "guard": "bin/guard.mjs"
+  },
+  "scripts": {
+    "postinstall": "tsc -p tsconfig.json && git config core.hooksPath .githooks",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.tests.json"
+  },
+  "dependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@workshop/template": "workspace:*",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@workshop/metatool": "workspace:*",
+    "vitest": "5.0.5"
+  }
+}

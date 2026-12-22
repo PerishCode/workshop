@@ -1,0 +1,381 @@
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use tempfile::TempDir;
+use workshop_workspace::{cleanup::Progress, *};
+fn git(path: &Path, args: &[&str]) -> String {
+    let mut cmd = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    let output = cmd
+        .current_dir(path)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+fn setup() -> (TempDir, OpenRequest) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let origin = dir.join("origin");
+    git(&dir, &["init", "-b", "main", "origin"]);
+    fs::write(origin.join(".gitignore"), "target/\ndist/\n.next/\n").unwrap();
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-m", "initial"]);
+    git(&dir, &["clone", "origin", "primary"]);
+    (
+        tmp,
+        OpenRequest {
+            repo_root: dir.join("primary"),
+            projects_root: Some(dir),
+            item: "DEV-1".into(),
+            branch: "topic".into(),
+            target: "project".into(),
+            ..Default::default()
+        },
+    )
+}
+fn close(c: &Checkout) -> FinishRequest {
+    FinishRequest {
+        session_id: c.ticket.session_id,
+        root: c.ticket.root.clone(),
+        item: c.ticket.item.clone(),
+        dry_run: false,
+    }
+}
+#[test]
+fn diagnosis() {
+    let (_tmp, req) = setup();
+    let repo = &req.repo_root;
+    let initial = doctor(repo).unwrap();
+    assert!(initial.clean && !initial.stale);
+    assert_eq!(initial.default_branch.as_deref(), Some("main"));
+    fs::write(repo.join("untracked"), "local").unwrap();
+    assert!(doctor(repo).unwrap().dirty);
+    git(repo, &["switch", "--detach"]);
+    assert!(doctor(repo).unwrap().detached);
+    let origin = repo.parent().unwrap().join("origin");
+    git(&origin, &["commit", "--allow-empty", "-m", "advance"]);
+    assert!(doctor_live(repo).unwrap().stale);
+    assert_eq!(doctor(repo).unwrap().head_sha, initial.head_sha);
+}
+#[test]
+fn lifecycle() {
+    let (_tmp, mut req) = setup();
+    let root = req
+        .projects_root
+        .as_ref()
+        .unwrap()
+        .join(".worktrees/DEV-1/project");
+    fs::create_dir_all(&root).unwrap();
+    assert!(open(req.clone()).is_err());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    let c = open(req.clone()).unwrap();
+    let ticket = &c.ticket;
+    assert_eq!(
+        ticket
+            .gitdir
+            .join("workshop.json")
+            .metadata()
+            .unwrap()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(check(&root).unwrap().ticket, *ticket);
+    assert!(open(req.clone()).is_err());
+    let mut reuse = req.clone();
+    reuse.session_id = Some(ticket.session_id);
+    assert!(open(reuse.clone()).is_err());
+    reuse.resume = Some(c.head_sha.clone());
+    assert!(open(reuse).unwrap().reused);
+    let lock = ticket.gitdir.join("workshop.lock");
+    fs::write(&lock, "busy").unwrap();
+    assert!(check(&root).is_err());
+    fs::remove_file(lock).unwrap();
+    let file = root.join("new");
+    fs::write(&file, "local").unwrap();
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "new"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let mut dry = close(&c);
+    dry.dry_run = true;
+    assert_eq!(finish(dry).unwrap().outcome, FinishOutcome::Ready);
+    assert!(root.exists());
+    let done = finish(close(&c)).unwrap();
+    assert_eq!(done.outcome, FinishOutcome::Removed, "{done:?}");
+    assert!(!root.parent().unwrap().exists());
+    assert_eq!(git(&req.repo_root, &["rev-parse", &done.reference]), head);
+    req.resume = Some(c.head_sha);
+    assert!(open(req.clone()).is_err());
+    req.resume = Some(head);
+    let resumed = open(req.clone()).unwrap();
+    git(&root, &["switch", "--detach"]);
+    git(&root, &["commit", "--allow-empty", "-m", "detached"]);
+    let done = finish(close(&resumed)).unwrap();
+    assert_eq!(done.outcome, FinishOutcome::Removed);
+    assert_eq!(
+        git(&req.repo_root, &["rev-parse", &done.reference]),
+        done.head_sha
+    );
+}
+fn request(root: &Path) -> PlanRequest {
+    PlanRequest {
+        root: root.into(),
+        targets: vec!["target".into()],
+        reason: "regenerated by cargo".into(),
+        ..Default::default()
+    }
+}
+fn isolated(name: &str) -> Option<PathBuf> {
+    if std::env::var_os("WORKSHOP_TEST_CHILD").is_some() {
+        return Some(std::env::var_os("WORKSHOP_CLEANUP_STATE").unwrap().into());
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("WORKSHOP_TEST_CHILD", "1")
+            .env(
+                "WORKSHOP_CLEANUP_STATE",
+                tmp.path().canonicalize().unwrap().join("state")
+            )
+            .status()
+            .unwrap()
+            .success()
+    );
+    None
+}
+#[test]
+fn cleanup() {
+    let Some(dir) = isolated("cleanup") else {
+        return;
+    };
+    let (_tmp, req) = setup();
+    let c = open(req).unwrap();
+    let root = &c.ticket.root;
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("binary"), "generated").unwrap();
+    assert_eq!(
+        scan(root, ScanOptions::default()).unwrap().paths,
+        vec![PathBuf::from("target")]
+    );
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    let p = plan(request(root)).unwrap();
+    let file = dir.join(format!("{}.json", p.id));
+    assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
+    assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+    let report = apply(p.id).unwrap();
+    assert!(report.complete && report.preserved);
+    assert_eq!(report.rows[0].status, Progress::Deleted, "{report:?}");
+    assert!(!target.exists() && !root.join(format!(".cleanup-{}-0", p.id)).exists());
+    assert!(apply(p.id).is_err());
+    assert!(retire(p.id).is_err());
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Removed);
+    let evidence = dir.join(format!("{}.report.json", p.id));
+    let bytes = fs::read(&evidence).unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    invalid["rows"][0]["recovery"] = "unresolved".into();
+    fs::write(&evidence, invalid.to_string()).unwrap();
+    assert!(retire(p.id).is_err());
+    fs::write(&evidence, bytes).unwrap();
+    retire(p.id).unwrap();
+    assert!(!file.exists());
+}
+#[test]
+fn safety() {
+    let Some(_) = isolated("safety") else { return };
+    let (_tmp, req) = setup();
+    let c = open(req).unwrap();
+    let root = &c.ticket.root;
+    let target = root.join("target");
+    fs::create_dir_all(target.join("child")).unwrap();
+    let file = target.join("material");
+    fs::write(&file, "cache").unwrap();
+    let handle = fs::File::open(&file).unwrap();
+    assert!(plan(request(root)).is_err());
+    drop(handle);
+    for path in [".git", "target/../target", "target/c*", "/", "target/child"] {
+        let mut r = request(root);
+        r.targets.push(path.into());
+        assert!(plan(r).is_err());
+    }
+    let other = target.join("other");
+    symlink(&file, &other).unwrap();
+    assert!(plan(request(root)).is_err());
+    fs::remove_file(&other).unwrap();
+    fs::hard_link(&file, &other).unwrap();
+    assert!(plan(request(root)).is_err());
+    fs::remove_file(other).unwrap();
+    let p = plan(request(root)).unwrap();
+    fs::write(&file, "changed").unwrap();
+    assert_eq!(apply(p.id).unwrap().rows[0].status, Progress::Skipped);
+    assert!(file.exists());
+    fs::create_dir(root.join("dist")).unwrap();
+    let mut r = request(root);
+    r.retained.push("dist".into());
+    let p = plan(r).unwrap();
+    fs::write(root.join("dist/log"), "evidence").unwrap();
+    assert!(!apply(p.id).unwrap().preserved);
+    assert!(file.exists());
+}
+
+#[test]
+fn blockers() {
+    let (_tmp, req) = setup();
+    let c = open(req).unwrap();
+    let root = &c.ticket.root;
+    let marker = c.ticket.gitdir.join("MERGE_HEAD");
+    fs::write(&marker, &c.head_sha).unwrap();
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    fs::remove_file(marker).unwrap();
+    let handle = fs::File::open(root.join(".gitignore")).unwrap();
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    drop(handle);
+    fs::write(root.join(".gitignore"), "changed").unwrap();
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    git(root, &["stash", "push"]);
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Retained);
+    git(root, &["stash", "drop"]);
+    assert_eq!(finish(close(&c)).unwrap().outcome, FinishOutcome::Removed);
+}
+
+#[test]
+fn baselines() {
+    let (_tmp, mut req) = setup();
+    let repo = &req.repo_root;
+    let origin = repo.parent().unwrap().join("origin");
+    let c1 = git(repo, &["rev-parse", "HEAD"]);
+    let equal = open(req.clone()).unwrap();
+    assert_eq!(equal.head_sha, c1);
+    assert_eq!(equal.ticket.base, c1);
+    assert_eq!(equal.ticket.upstream.head, c1);
+    assert_eq!(
+        finish(close(&equal)).unwrap().outcome,
+        FinishOutcome::Removed
+    );
+    git(repo, &["branch", "-D", "topic"]);
+
+    git(repo, &["commit", "--allow-empty", "-m", "local-ahead"]);
+    let c2 = git(repo, &["rev-parse", "HEAD"]);
+    req.branch = "topic-local".into();
+    let ahead = open(req.clone()).unwrap();
+    assert_eq!(ahead.head_sha, c2);
+    assert_eq!(ahead.ticket.base, c2);
+    assert_eq!(ahead.ticket.upstream.head, c1);
+    assert_eq!(check(&ahead.ticket.root).unwrap().head_sha, c2);
+    assert_eq!(
+        finish(close(&ahead)).unwrap().outcome,
+        FinishOutcome::Removed
+    );
+
+    git(&origin, &["commit", "--allow-empty", "-m", "origin-c2"]);
+    git(&origin, &["commit", "--allow-empty", "-m", "origin-c3"]);
+    let c3 = git(&origin, &["rev-parse", "HEAD"]);
+    git(repo, &["reset", "--hard", &c1]);
+    req.branch = "topic-origin".into();
+    let behind = open(req.clone()).unwrap();
+    assert_eq!(behind.head_sha, c3);
+    assert_eq!(behind.ticket.base, c3);
+    assert_eq!(behind.ticket.upstream.head, c3);
+    assert_eq!(git(repo, &["rev-parse", "refs/heads/main"]), c1);
+    assert_eq!(
+        finish(close(&behind)).unwrap().outcome,
+        FinishOutcome::Removed
+    );
+
+    git(repo, &["commit", "--allow-empty", "-m", "diverge-local"]);
+    req.branch = "topic-diverged".into();
+    assert!(open(req.clone()).is_err());
+
+    let local = repo.parent().unwrap().join("local");
+    git(repo.parent().unwrap(), &["init", "-b", "main", "local"]);
+    fs::write(local.join("README"), "local\n").unwrap();
+    git(&local, &["add", "."]);
+    git(&local, &["commit", "-m", "init"]);
+    let local_head = git(&local, &["rev-parse", "HEAD"]);
+    let standalone = open(OpenRequest {
+        repo_root: local,
+        projects_root: req.projects_root,
+        item: "DEV-2".into(),
+        target: "standalone".into(),
+        branch: "topic-standalone".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(standalone.head_sha, local_head);
+    assert_eq!(standalone.ticket.base, local_head);
+    assert_eq!(standalone.ticket.upstream.branch, "main");
+    assert_eq!(standalone.ticket.upstream.head, local_head);
+    assert_eq!(check(&standalone.ticket.root).unwrap().head_sha, local_head);
+    assert_eq!(
+        finish(close(&standalone)).unwrap().outcome,
+        FinishOutcome::Removed
+    );
+}
+#[test]
+fn flat_worktree_lifecycle() {
+    let hash = branch_hash("workshop/f5/demo");
+    assert_eq!(hash.len(), 12);
+    assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    assert_eq!(hash, branch_hash("workshop/f5/demo"));
+
+    let (tmp, req) = setup();
+    let dir = tmp.path().canonicalize().unwrap();
+    let group_root = dir.join("groups").join("g123").join("worktrees");
+    let opened = open(OpenRequest {
+        repo_root: req.repo_root.clone(),
+        worktrees_root: Some(group_root.clone()),
+        branch: "workshop/f5/demo".into(),
+        flat: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(opened.ticket.root, group_root.join(&hash));
+    assert_eq!(opened.ticket.target, hash);
+    assert_eq!(opened.ticket.item, "worktree");
+    assert!(opened.ticket.flat);
+    assert_eq!(opened.ticket.owned_parent, None);
+    assert_eq!(check(&opened.ticket.root).unwrap().ticket.flat, true);
+    assert_eq!(unmerged_commits(&opened.ticket.root, "main").unwrap(), 0);
+
+    git(
+        &opened.ticket.root,
+        &["commit", "--allow-empty", "-m", "flat-work"],
+    );
+    assert_eq!(unmerged_commits(&opened.ticket.root, "main").unwrap(), 1);
+    fs::create_dir(opened.ticket.root.join("target")).unwrap();
+    let hits = scan(&opened.ticket.root, ScanOptions::default()).unwrap();
+    assert_eq!(hits.paths, vec![PathBuf::from("target")]);
+    fs::remove_dir(opened.ticket.root.join("target")).unwrap();
+
+    assert_eq!(
+        finish(close(&opened)).unwrap().outcome,
+        FinishOutcome::Removed
+    );
+    assert!(group_root.is_dir());
+    assert!(!opened.ticket.root.exists());
+}

@@ -1,0 +1,158 @@
+use crate::*;
+use time::OffsetDateTime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind {
+    Feishu,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelMode {
+    IngressOnly,
+    IngressAndDelivery,
+    Paused,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelStatus {
+    Disconnected,
+    Connecting,
+    Connected,
+    Degraded,
+    Paused,
+    Retired,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryPolicy {
+    Disabled,
+    SecretaryOnly,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Channel {
+    pub id: ChannelId,
+    pub name: String,
+    pub kind: ChannelKind,
+    pub mode: ChannelMode,
+    pub status: ChannelStatus,
+    pub delivery_policy: DeliveryPolicy,
+    pub app_id: Option<String>,
+    pub bot_open_id: Option<String>,
+    pub admin_open_id: Option<String>,
+    pub has_credentials: bool,
+    pub credential_hint: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_event_at: Option<OffsetDateTime>,
+    pub last_error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub retired_at: Option<OffsetDateTime>,
+}
+impl Channel {
+    pub fn is_retired(&self) -> bool {
+        self.retired_at.is_some() || self.status == ChannelStatus::Retired
+    }
+    pub fn allows_ack_onit(&self) -> bool {
+        self.mode != ChannelMode::IngressOnly && self.delivery_policy != DeliveryPolicy::Disabled
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFilter {
+    Any,
+    P2p,
+    Group,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedMode {
+    PostAndWake,
+    PostOnly,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelRoute {
+    pub id: RouteId,
+    pub channel_id: ChannelId,
+    pub chat_filter: ChatFilter,
+    pub chat_ids: Vec<String>,
+    pub sender_ids: Vec<String>,
+    pub require_mention: bool,
+    pub target_group_id: GroupId,
+    pub feed_mode: FeedMode,
+    pub ack_onit: bool,
+    #[serde(default)]
+    pub allow_wake: bool,
+    pub enabled: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IngressMention {
+    pub key: String,
+    pub name: String,
+    pub open_id: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IngressEvent {
+    pub id: IngressId,
+    pub channel_id: ChannelId,
+    pub external_id: String,
+    pub chat_id: String,
+    pub chat_type: String,
+    pub root_id: Option<String>,
+    pub anchor_key: String,
+    pub sender_id: String,
+    pub sender_name: Option<String>,
+    pub sender_type: String,
+    pub mentions: Vec<IngressMention>,
+    pub mentioned_bot: bool,
+    pub text: String,
+    pub raw_event_type: String,
+    pub matched_route_ids: Vec<RouteId>,
+    pub posted_group_ids: Vec<GroupId>,
+    #[serde(default)]
+    pub status: IngressStatus,
+    #[serde(default)]
+    pub disposition_reason: Option<String>,
+    #[serde(default)]
+    pub matched_rule_id: Option<RuleId>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryStatus {
+    Pending,
+    Applied,
+    FailedTerminal,
+    Unknown,
+    Cancelled,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelDelivery {
+    pub id: DeliveryId,
+    pub channel_id: ChannelId,
+    pub idempotency_key: String,
+    pub status: DeliveryStatus,
+    pub data: serde_json::Value,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelProjection {
+    pub id: ProjectionId,
+    pub channel_id: ChannelId,
+    pub data: serde_json::Value,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}

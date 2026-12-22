@@ -1,0 +1,70 @@
+{
+  "version": 3,
+  "files": {
+    "allowed": [
+      "guard.json",
+      "skills/{pkg}/SKILL.md",
+      "skills/{pkg}/references/**/*.md",
+      "tools/{pkg}/**",
+      "packages/{pkg}/**",
+      "embeds/{pkg}/**"
+    ],
+    "required": ["guard.json", "skills/{pkg}/SKILL.md", "tools/{pkg}/bin/{pkg}.mjs"],
+    "forbidden": ["skills/{pkg}/references/**/SKILL.md"]
+  },
+  "limits": {
+    "markdown": 200,
+    "code": 500,
+    "indent": 4,
+    "children": 10,
+    "depth": 4
+  },
+  "names": {
+    "value": "^[a-z][a-z0-9]*$",
+    "type": "^[A-Z][a-z0-9]*$"
+  },
+  "dependencies": "^(workspace:\\*|\\d+\\.\\d+\\.\\d+)$",
+  "layers": {
+    "rust": {
+      "^apps/(api|cli)$": "^crates/[^/]+$",
+      "^crates/core$": "(?!)",
+      "^crates/[^/]+$": "^crates/core$"
+    },
+    "web": {
+      "^apps/web$": "^@workshop/(components|client|chart)$",
+      "^packages/(components|client|chart)$": "^@workshop/(?!(components|client|chart|web)$).+$",
+      "^embeds/chrome$": "^@workshop/client$"
+    }
+  },
+  "hints": {
+    "structure": ["fix structure"],
+    "comment": ["fix comment"],
+    "identifier": ["fix identifier"],
+    "file-name": ["fix file-name"],
+    "file-length": ["fix file-length"],
+    "directory-size": ["fix directory-size"],
+    "path-depth": ["fix path-depth"],
+    "markdown-length": ["fix markdown-length"],
+    "markdown-link": ["fix markdown-link"],
+    "skill-orphan": ["fix skill-orphan"],
+    "skill-frontmatter": ["fix skill-frontmatter"],
+    "tests-import": ["fix tests-import"],
+    "tests-alias": ["fix tests-alias"],
+    "package-program": ["fix package-program"],
+    "dependency-version": ["fix dependency-version"],
+    "skill-binding": ["fix skill-binding"],
+    "skill-script": ["fix skill-script"],
+    "rust-shape": ["Rust 模块用小写单词，按职责拆分文件与目录"],
+    "rust-comments": ["用 Rust 类型、命名和测试表达意图"],
+    "rust-layers": ["应用只依赖库，基础设施只依赖 core"],
+    "web-style": ["样式放在 UI 层"],
+    "web-html": ["页面只组合 Svelte 组件"],
+    "web-layers": ["按 guard.json 的分层引用工作区包"],
+    "bone-isolation": ["bone 不读取 CSS 自定义属性"],
+    "ui-tokens": ["use semantic tokens from tokens.scss instead of hex literals"],
+    "ui-root": ["do not mutate html font-size; use explicit density tokens"],
+    "ui-rooms": ["register every ui component in packages/components/src/ui/index.ts ROOMS"],
+    "indent": ["fix indent"],
+    "format": ["fix format"]
+  }
+}

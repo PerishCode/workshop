@@ -1,0 +1,7 @@
+packages:
+  - tools/*
+  - packages/*
+  - apps/web
+  - embeds/*
+allowBuilds:
+  "@parcel/watcher": false

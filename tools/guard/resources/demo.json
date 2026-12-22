@@ -1,0 +1,8 @@
+{
+  "package.json": "{}",
+  "tsconfig.json": "{}",
+  "tsconfig.tests.json": "{\"compilerOptions\": {\"allowJs\": true, \"paths\": {\"@/*\": [\"./src/*\"]}}}",
+  "bin/demo.mjs": "",
+  "src/index.ts": "export const value = 1;\n",
+  "tests/index.test.ts": "import { value } from \"@/index\";\n"
+}

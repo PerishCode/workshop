@@ -1,0 +1,27 @@
+{
+  "name": "@workshop/components",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.scss": "./src/token/tokens.scss"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.tests.json"
+  },
+  "dependencies": {
+    "@workshop/icon": "workspace:*",
+    "@workshop/interact": "workspace:*",
+    "svelte": "5.57.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5",
+    "vite": "8.3.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "svelte-check": "4.7.6",
+    "sass": "1.105.0"
+  }
+}

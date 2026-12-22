@@ -1,0 +1,67 @@
+const tones = ["dark", "light"] as const;
+const systems = ["folio"] as const;
+export type Tone = (typeof tones)[number];
+export type System = (typeof systems)[number];
+const atoms = [
+  "--control",
+  "--pill",
+  "--rim",
+  "--seam",
+  "--ring",
+  "--hover",
+  "--select",
+  "--lift",
+  "--danger",
+  "--ground",
+  "--code",
+  "--well",
+  "--onwell",
+  "--wellmuted",
+  "--welledge",
+  "--display",
+  "--surface",
+  "--panel",
+  "--deck",
+  "--accent",
+  "--ink",
+  "--muted",
+  "--bright",
+  "--ondeck",
+  "--onaccent",
+  "--warn",
+  "--flush",
+  "--ok",
+  "--onok",
+  "--edge",
+  "--font",
+  "--mono",
+  "--size",
+  "--small",
+  "--large",
+  "--lead",
+  "--gap",
+  "--pad",
+  "--radius",
+  "--row",
+  "--compact",
+  "--bar",
+  "--stroke",
+  "--shadow",
+  "--scrim",
+  "--sheen",
+  "--glint",
+  "--glow",
+  "--shade",
+  "--zbase",
+  "--zabove",
+  "--zmenu",
+  "--ztoast",
+  "--zmodal",
+  "--motion",
+] as const;
+
+export function stylesheet() {
+  return new URL("./tokens.scss", import.meta.url);
+}
+
+export { tones as TONES, systems as SYSTEMS, atoms as ATOMS };

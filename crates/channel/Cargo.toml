@@ -1,0 +1,27 @@
+[package]
+name = "workshop-channel"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+workshop-core.workspace = true
+base64.workspace = true
+fs2.workspace = true
+futures-util = "0.3"
+hex.workspace = true
+prost = "0.13.5"
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-tungstenite = { version = "0.26.2", default-features = false, features = ["rustls-tls-native-roots", "connect"] }
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#12100e">
+    <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("workshop.theme");
+        var theme = raw === "system" || raw === "light" || raw === "dark" ? raw : "dark";
+        var light = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches;
+        var tone = theme === "system" ? (light ? "light" : "dark") : theme;
+        var ground = tone === "light" ? "#f4eee3" : "#12100e";
+        var color = tone === "light" ? "#f5f2eb" : "#12100e";
+        var root = document.documentElement;
+        root.dataset.theme = tone;
+        root.dataset.tone = tone;
+        root.style.colorScheme = tone;
+        root.style.backgroundColor = ground;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", color);
+      } catch {}
+    })();
+    </script>
+    <style>
+    html,
+    body {
+      margin: 0;
+      background: #12100e;
+      color: #f4ead9;
+    }
+    html[data-tone="light"],
+    html[data-tone="light"] body {
+      background: #f4eee3;
+      color: #221b15;
+    }
+    .boot {
+      --bootground: #12100e;
+      --bootpanel: #171411;
+      --bootedge: color-mix(in srgb, #f4ead9 10%, transparent);
+      --bootink: #f4ead9;
+      --bootmuted: #b5a48f;
+      --bootaccent: #eb8a44;
+      box-sizing: border-box;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      padding: 1.5rem;
+      background: var(--bootground);
+      color: var(--bootink);
+      font:
+        0.75rem / 1.5 -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        system-ui,
+        sans-serif;
+      text-align: center;
+      -webkit-font-smoothing: antialiased;
+    }
+    html[data-tone="light"] .boot {
+      --bootground: #f4eee3;
+      --bootpanel: #ebe2d2;
+      --bootedge: color-mix(in srgb, #221b15 12%, transparent);
+      --bootink: #221b15;
+      --bootmuted: #5d4e40;
+      --bootaccent: #a83c17;
+    }
+    .bootmark {
+      width: 2rem;
+      height: 2rem;
+      flex: none;
+    }
+    .boottrack {
+      position: relative;
+      width: 8.5rem;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--bootedge);
+      overflow: hidden;
+    }
+    .bootbar {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 42%;
+      border-radius: 999px;
+      background: var(--bootaccent);
+      animation: bootsweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .boottitle {
+      margin: 0;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--bootink);
+    }
+    .bootlabel {
+      margin: 0;
+      font-size: 0.68rem;
+      color: var(--bootmuted);
+    }
+    @keyframes bootsweep {
+      0% {
+        transform: translateX(-110%);
+      }
+      50% {
+        transform: translateX(130%);
+      }
+      100% {
+        transform: translateX(250%);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bootbar {
+        animation: none;
+        width: 50%;
+        left: 25%;
+      }
+    }
+    </style>
+    <meta name="apple-mobile-web-app-title" content="Workshop">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="/icon32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <title>Workshop</title>
+  </head>
+  <body>
+    <div id="app">
+      <main class="boot" role="status" aria-live="polite" aria-label="Loading workspace">
+        <svg class="bootmark" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect
+            x="1"
+            y="1"
+            width="30"
+            height="30"
+            rx="7.5"
+            fill="var(--bootpanel)"
+            stroke="var(--bootedge)"
+            stroke-width="1.5"
+          ></rect>
+          <path
+            d="M7.5 10L11.2 22.5L16 15.8L20.8 22.5L24.5 10"
+            fill="none"
+            stroke="var(--bootink)"
+            stroke-width="2.75"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M16 7.2L18.5 9.7L16 12.2L13.5 9.7Z" fill="var(--bootaccent)"></path>
+        </svg>
+        <div class="boottrack" aria-hidden="true"><span class="bootbar"></span></div>
+        <p class="boottitle">Workshop</p>
+        <p class="bootlabel">Loading workspace…</p>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "workshop",
+  "private": true,
+  "scripts": {
+    "guard": "node tools/guard/bin/guard.mjs",
+    "format": "cargo fmt --all && pnpm -C tools/guard exec biome format --config-path=../.. --write ../.."
+  }
+}

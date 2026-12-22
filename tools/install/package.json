@@ -1,0 +1,22 @@
+{
+  "name": "@workshop/install",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "install": "bin/install.mjs"
+  },
+  "scripts": {
+    "postinstall": "tsc -p tsconfig.json",
+    "start": "node bin/install.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.tests.json"
+  },
+  "dependencies": {
+    "@workshop/template": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  }
+}

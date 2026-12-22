@@ -1,0 +1,205 @@
+<script lang="ts">
+import { Chart, Dashgrid, Panel } from "@workshop/chart";
+import type { Dashboard } from "@workshop/client";
+import { Empty, Line, Stack, Tag, Text } from "@workshop/components";
+import { duration, percent, tokens } from "../lib/format";
+import Trackmix from "../views/group/Trackmix.svelte";
+import {
+  efficiencyoption,
+  groupoption,
+  hasusage,
+  reliabilityoption,
+  reliabilitytone,
+  spendoption,
+  streakchart,
+  streaktone,
+  tokenoption,
+  topstreaks,
+} from "../views/group/charts";
+
+let {
+  dashboard,
+  scope = "",
+  opengroup,
+  openagent,
+}: {
+  dashboard: Dashboard;
+  scope?: string;
+  opengroup?: (id: string) => void;
+  openagent?: (groupid: string, agentid: string) => void;
+} = $props();
+
+let active = $derived(hasusage(dashboard));
+let tokentag = $derived(
+  tokens(dashboard.usage.total.total) + " · " + percent(dashboard.usage.cache_hit_rate) + " cache",
+);
+let spendtag = $derived(
+  dashboard.usage.turns + " turns · " + tokens(dashboard.efficiency.tokens_per_settled_task) + "/task",
+);
+let streaktag = $derived((dashboard.operations?.total_ops ?? 0) + " ops");
+let qualitytag = $derived(percent(dashboard.quality.first_pass_rate) + " first-pass");
+let efftag = $derived(
+  "Avg " + duration(dashboard.efficiency.avg_turn_ms) + " · Cycle " + duration(dashboard.efficiency.avg_task_cycle_ms),
+);
+let grouptag = $derived(dashboard.usage.by_group.length + " groups");
+let highlights = $derived(topstreaks(dashboard));
+let hasops = $derived((dashboard.operations?.total_ops ?? 0) > 0);
+let hasquality = $derived(dashboard.usage.by_harness.length > 0 || dashboard.quality.total_tasks > 0);
+let hasgroups = $derived(dashboard.usage.by_group.length > 0);
+let haseff = $derived(dashboard.usage.turns > 0 || dashboard.efficiency.total_active_ms > 0);
+let hasmetrics = $derived(Boolean(dashboard.usage.turns || dashboard.fleet.total_groups));
+</script>
+
+{#snippet streakhighlights()}
+  <Line flow="fold" gap="0.3rem">
+    {#each highlights as row, index (row.turn_id + "-" + index)}
+      <Tag tone={streaktone(row.ops)}>
+        {row.agent_name} · {row.category} {row.ops} ops ({row.serial_waves}w · {duration(row.duration_ms)})
+      </Tag>
+    {:else}
+      <Text kind="muted">No multi-op streaks recorded yet.</Text>
+    {/each}
+  </Line>
+{/snippet}
+
+{#snippet qualitymeta()}
+  <Line flow="fold" gap="0.3rem">
+    <Tag tone="ok">{dashboard.quality.settled_tasks}/{dashboard.quality.total_tasks} settled</Tag>
+    <Tag tone="accent">{dashboard.quality.open_tasks} open</Tag>
+    <Tag tone={dashboard.quality.failed_turns ? "danger" : "neutral"}>{dashboard.quality.failed_turns} failed</Tag>
+    <Tag tone={dashboard.quality.limited_turns ? "warn" : "neutral"}>{dashboard.quality.limited_turns} limited</Tag>
+    <Tag>{dashboard.quality.cancelled_turns} cancelled</Tag>
+    <Tag tone={(dashboard.quality.unknown_turns ?? 0) ? "warn" : "neutral"}>
+      {dashboard.quality.unknown_turns ?? 0} unknown
+    </Tag>
+    <Tag tone={(dashboard.quality.wasted_tokens ?? 0) ? "warn" : "neutral"}>
+      Wasted {tokens(dashboard.quality.wasted_tokens ?? 0)}
+    </Tag>
+  </Line>
+{/snippet}
+
+{#snippet efficiencymeta()}
+  <Line flow="fold" gap="0.3rem">
+    <Tag>Active {duration(dashboard.efficiency.total_active_ms)}</Tag>
+    <Tag tone="accent">{tokens(dashboard.efficiency.tokens_per_settled_task)} / settled</Tag>
+    <Tag>{dashboard.quality.total_repairs} repairs</Tag>
+  </Line>
+{/snippet}
+
+{#snippet streakpanel()}
+  <Panel
+    span={7}
+    title="Operation Streaks Distribution"
+    subtitle="Base vs 3+ serial streak operation counts by category"
+    badge={streaktag}
+    tone={(dashboard.operations?.ge4_ops_ratio ?? 0) >= 0.4 ? "warn" : "neutral"}
+  >
+    <Stack gap="0.45rem">
+      <Chart
+        option={streakchart(dashboard)}
+        height="13.5rem"
+        empty={!hasops}
+        emptytext="No operation streaks recorded yet"
+      />
+      {@render streakhighlights()}
+    </Stack>
+  </Panel>
+{/snippet}
+
+{#snippet qualitypanel()}
+  <Panel
+    span={5}
+    title="Reliability & Harness Success"
+    subtitle="Terminal outcomes and delivery settlement"
+    badge={qualitytag}
+    tone={reliabilitytone(dashboard)}
+  >
+    <Stack gap="0.45rem">
+      <Chart
+        option={dashboard.usage.by_harness.length ? reliabilityoption(dashboard) : efficiencyoption(dashboard)}
+        height="13.5rem"
+        empty={!hasquality}
+        emptytext="No harness runs or settled tasks yet"
+      />
+      {@render qualitymeta()}
+    </Stack>
+  </Panel>
+{/snippet}
+
+{#snippet grouppanel()}
+  <Panel span={6} title="Usage by Group" subtitle="Token consumption across active workspaces" badge={grouptag}>
+    <Chart
+      option={groupoption(dashboard)}
+      height="13.5rem"
+      empty={!hasgroups}
+      emptytext="No group token usage recorded yet"
+    />
+  </Panel>
+{/snippet}
+
+{#snippet efficiencypanel()}
+  <Panel
+    span={scope === "" ? 6 : 12}
+    title="Efficiency & Cost Governance"
+    subtitle="Active time, task cycle, concurrency and cache"
+    badge={efftag}
+    tone="ok"
+  >
+    <Stack gap="0.45rem">
+      <Chart
+        option={efficiencyoption(dashboard)}
+        height="13.5rem"
+        empty={!haseff}
+        emptytext="No efficiency telemetry yet"
+      />
+      {@render efficiencymeta()}
+    </Stack>
+  </Panel>
+{/snippet}
+
+{#snippet tokenpanel()}
+  <Panel
+    span={4}
+    title="Token Usage Mix"
+    subtitle="Deduplicated input, cached and output tokens"
+    badge={tokentag}
+    tone="accent"
+  >
+    <Chart option={tokenoption(dashboard)} height="14rem" empty={!active} emptytext="No token usage recorded yet" />
+  </Panel>
+{/snippet}
+
+{#snippet spendpanel()}
+  <Panel
+    span={8}
+    title="Usage by Harness & Model"
+    subtitle="Spend and turns across models and harnesses"
+    badge={spendtag}
+    tone="ok"
+  >
+    <Chart
+      option={spendoption(dashboard)}
+      height="14rem"
+      empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
+      emptytext="No harness or model turns recorded yet"
+    />
+  </Panel>
+{/snippet}
+
+{#if hasmetrics}
+  <Stack gap="0.9rem">
+    <Dashgrid>
+      {@render tokenpanel()}
+      {@render spendpanel()}
+      {@render streakpanel()}
+      {@render qualitypanel()}
+      {#if scope === ""}
+        {@render grouppanel()}
+      {/if}
+      {@render efficiencypanel()}
+    </Dashgrid>
+    <Trackmix {dashboard} {opengroup} {openagent} />
+  </Stack>
+{:else}
+  <Empty icon="sliders" title="No metrics yet" hint="Create a group and spawn an agent to record live telemetry." />
+{/if}

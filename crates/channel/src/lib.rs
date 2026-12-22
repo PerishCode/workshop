@@ -1,0 +1,147 @@
+pub mod admission;
+pub mod auth;
+pub mod card;
+mod client;
+pub mod delivery;
+mod driver;
+mod host;
+pub mod pbbp2;
+pub mod vault;
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use workshop_core::{
+    ChannelId, ChannelKind, ChannelStatus, CredentialHandle, HostRole, IngressMention,
+};
+
+pub const CHANNEL_PROTOCOL_VERSION: u32 = 2;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChannelError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("http: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("websocket: {0}")]
+    WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+    #[error("protocol: {0}")]
+    Protocol(String),
+    #[error("auth: {0}")]
+    Auth(String),
+    #[error("permission: {0}")]
+    Permission(String),
+    #[error("crypto: {0}")]
+    Crypto(String),
+    #[error("capability denied: {0}")]
+    CapabilityDenied(String),
+    #[error("secret projection forbidden: {0}")]
+    SecretProjectionForbidden(String),
+    #[error("unknown delivery outcome ({intent_id}): {reason}")]
+    UnknownOutcome { intent_id: String, reason: String },
+}
+
+pub type Result<T> = std::result::Result<T, ChannelError>;
+
+pub fn build_http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()?)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelRuntimeSpec {
+    pub channel_id: ChannelId,
+    pub name: String,
+    pub kind: ChannelKind,
+    pub api_base: Option<String>,
+    pub app_id: String,
+    pub bot_open_id: Option<String>,
+    pub credential: CredentialHandle,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RawIngress {
+    pub channel_id: ChannelId,
+    pub external_id: String,
+    pub chat_id: String,
+    pub chat_type: String,
+    pub root_id: Option<String>,
+    pub anchor_key: String,
+    pub sender_id: String,
+    pub sender_name: Option<String>,
+    pub sender_type: String,
+    pub mentions: Vec<IngressMention>,
+    pub mentioned_bot: bool,
+    pub text: String,
+    pub raw_event_type: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum HostEvent {
+    StatusChanged {
+        channel_id: ChannelId,
+        status: ChannelStatus,
+        error: Option<String>,
+    },
+    Ingress(RawIngress),
+    CardAction {
+        channel_id: ChannelId,
+        callback_id: String,
+        payload: serde_json::Value,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HostEnvelope {
+    pub seq: u64,
+    pub event: HostEvent,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelHostStatus {
+    pub role: HostRole,
+    pub pid: u32,
+    pub protocol_version: u32,
+    pub generation: u64,
+    pub connected_channels: usize,
+    pub last_seq: u64,
+}
+
+pub use admission::{
+    AdmissionDecision, AdmissionEngine, BreakerOutcome, StaticPayload, gate_action, gate_content,
+    gate_target, min_quota_pct, select_rule,
+};
+pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verify_peer_uid};
+pub use card::{
+    AlertCard, ButtonStyle, CallbackSignature, CardOption, FeishuCard, ParsedCardAction,
+    alert_fingerprint, assert_non_secret_schema, build_custom_card, build_interaction_card,
+    parse_alert, parse_card_callback, verify_and_parse_callback, verify_feishu_signature,
+};
+pub use client::{ChannelClient, DeliveryClient};
+pub use delivery::{
+    BrokerConfig, BrokerPolicy, CapabilityBroker, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW,
+    DeliveryAction, DeliveryCommand, DeliveryEngine, DeliveryJournal, DeliveryTransport,
+    FeishuCredentials, FeishuDelivery, ImReadCommand, ImReadQuery, MAX_BROKER_RESPONSE_BYTES,
+    MAX_DRIVE_BYTES, MediaKind, OfficeClient, OfficeCommand, ReconcileAction, TenantTokenCache,
+    TransportResult, default_broker_rules,
+};
+pub use driver::{ClientConfig, FeishuEvent, FragmentBuffer, Frame, Header, parse_event};
+pub use host::{
+    DeliveryHostRequest, DeliveryHostResponse, HostRequest, HostResponse, serve_delivery_host,
+    serve_delivery_host_with, serve_host, serve_ingress_host, serve_ingress_host_with,
+};
+pub use vault::{
+    BotSecret, ChannelVault, KeyProvider, MachineKeyProvider, MemoryKeyProvider, PrivateFile,
+    UserSecret, ensure_private_dir, verify_private_mode,
+};
+
+pub fn ready() -> bool {
+    true
+}
