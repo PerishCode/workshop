@@ -61,10 +61,7 @@ pub(super) fn admin(mode: &Mode, db: &Store) -> Api<()> {
     }
 }
 pub(super) fn outbound(mode: &Mode, db: &Store) -> Api<()> {
-    if matches!(mode, Mode::Operator)
-        || mode.secretary_leader(db)?.is_some()
-        || mode.secretary_envoy(db)?.is_some()
-    {
+    if matches!(mode, Mode::Operator) || mode.secretary_envoy(db)?.is_some() {
         Ok(())
     } else {
         Err(StatusCode::FORBIDDEN.into())

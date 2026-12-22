@@ -1,5 +1,6 @@
 use super::*;
 mod diagnostics;
+mod envoy;
 mod onboard;
 mod p89;
 use reqwest::Method;

@@ -79,8 +79,8 @@ pub async fn create(
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         if let Some(mut existing) = db.find_recent_draft_by_dedupe(id, key, &since)? {
-            let forced = input.force.unwrap_or(false)
-                && (matches!(mode, Mode::Operator) || mode.secretary_leader(&db)?.is_some());
+            let leader = mode.secretary_leader(&db).ok().flatten().is_some();
+            let forced = input.force.unwrap_or(false) && (matches!(mode, Mode::Operator) || leader);
             if existing.status == DraftStatus::Published && !forced {
                 return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, json!({"error":"draft blocked","code":"dedupe_cooldown","reason":"a recent draft was published"}).to_string()));
             }
@@ -162,7 +162,10 @@ pub async fn discard(
     let author = mode
         .secretary_member(&db)?
         .is_some_and(|(agent, _)| Some(agent.id) == draft.author_agent_id);
-    if !matches!(mode, Mode::Operator) && mode.secretary_leader(&db)?.is_none() && !author {
+    if !matches!(mode, Mode::Operator)
+        && mode.secretary_leader(&db).ok().flatten().is_none()
+        && !author
+    {
         return Err(StatusCode::FORBIDDEN.into());
     }
     draft.status = DraftStatus::Discarded;
@@ -178,10 +181,7 @@ pub async fn publish(
     Path((id, did)): Path<(ChannelId, ChannelDraftId)>,
 ) -> Api {
     let db = app.db.lock().await;
-    let leader = mode.secretary_leader(&db)?.is_some();
-    if !matches!(mode, Mode::Operator) && !leader && mode.secretary_envoy(&db)?.is_none() {
-        return Err(StatusCode::FORBIDDEN.into());
-    }
+    outbound(&mode, &db)?;
     let mut draft = db
         .get_channel_draft(did)?
         .filter(|value| value.channel_id == id)
@@ -200,9 +200,9 @@ pub async fn publish(
     let actor = if matches!(mode, Mode::Operator) {
         "Operator".into()
     } else {
-        mode.secretary_leader(&db)?
-            .map(|(agent, _)| agent.name)
-            .unwrap_or_else(|| "secretary_leader".into())
+        mode.secretary_envoy(&db)?
+            .map(|(_, agent)| agent.name)
+            .unwrap_or_else(|| "secretary_envoy".into())
     };
     drop(db);
     let action = match draft.target.clone() {
