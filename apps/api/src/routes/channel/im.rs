@@ -41,7 +41,7 @@ pub async fn deliver(
         ));
     }
     let db = app.db.lock().await;
-    admin(&mode, &db)?;
+    outbound(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if c.is_retired() || c.status == ChannelStatus::Paused {
         return Err(StatusCode::FORBIDDEN.into());

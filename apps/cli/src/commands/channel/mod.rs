@@ -126,6 +126,8 @@ pub enum Channel {
         bot_open_id: Option<String>,
         #[arg(long)]
         admin_open_id: Option<String>,
+        #[arg(long)]
+        alert_agent: Option<String>,
     },
     Onboard {
         #[command(flatten)]
@@ -170,6 +172,8 @@ pub enum Channel {
         bot_open_id: Option<String>,
         #[arg(long)]
         admin_open_id: Option<String>,
+        #[arg(long)]
+        alert_agent: Option<String>,
     },
     #[command(subcommand)]
     Im(Im),
@@ -284,6 +288,7 @@ fn create_body(
     app_id: Option<&str>,
     bot_open_id: Option<&str>,
     admin_open_id: Option<&str>,
+    alert_agent: Option<&str>,
 ) -> Value {
     let mut body = Map::new();
     body.insert("name".into(), json!(name));
@@ -298,6 +303,9 @@ fn create_body(
     }
     if let Some(v) = admin_open_id {
         body.insert("admin_open_id".into(), json!(v));
+    }
+    if let Some(v) = alert_agent {
+        body.insert("alert_agent".into(), json!(v));
     }
     Value::Object(body)
 }
@@ -328,6 +336,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             app_id,
             bot_open_id,
             admin_open_id,
+            alert_agent,
         } => {
             let body = create_body(
                 name,
@@ -337,6 +346,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
                 app_id.as_deref(),
                 bot_open_id.as_deref(),
                 admin_open_id.as_deref(),
+                alert_agent.as_deref(),
             );
             c.post("channels", body).await
         }
@@ -377,6 +387,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             app_id,
             bot_open_id,
             admin_open_id,
+            alert_agent,
         } => {
             let id = resolve_target(c, target).await?;
             let mut b = Map::new();
@@ -394,6 +405,9 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             }
             if let Some(v) = admin_open_id {
                 b.insert("admin_open_id".into(), json!(v));
+            }
+            if let Some(v) = alert_agent {
+                b.insert("alert_agent".into(), json!(v));
             }
             c.patch(&format!("channels/{id}"), Value::Object(b)).await
         }

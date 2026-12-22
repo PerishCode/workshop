@@ -64,6 +64,10 @@ pub async fn create(
 ) -> Api<(StatusCode, Json<Value>)> {
     let db = app.db.lock().await;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    if channel.delivery_policy == DeliveryPolicy::SecretaryOnly {
+        outbound(&mode, &db)?;
+    }
     let (group, agent, label) = active(&mode, &db)?;
     let human =
         input.user_access_token.is_some() || input.identity_mode.as_deref() == Some("human");
@@ -175,7 +179,7 @@ pub async fn publish(
 ) -> Api {
     let db = app.db.lock().await;
     let leader = mode.secretary_leader(&db)?.is_some();
-    if !matches!(mode, Mode::Operator) && !leader {
+    if !matches!(mode, Mode::Operator) && !leader && mode.secretary_envoy(&db)?.is_none() {
         return Err(StatusCode::FORBIDDEN.into());
     }
     let mut draft = db

@@ -1,4 +1,5 @@
 mod broker;
+pub mod cage;
 mod client;
 mod engine;
 mod im;

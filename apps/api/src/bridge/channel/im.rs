@@ -1,6 +1,7 @@
 use super::{DeliveryHost, vault};
 use crate::{Api, App, Failure};
 use time::OffsetDateTime;
+use workshop_channel::delivery::cage::Ironcage;
 use workshop_channel::{BotSecret, DeliveryAction, DeliveryCommand, ImReadCommand, ImReadQuery};
 use workshop_core::{Channel, ChannelDelivery, DeliveryId, DeliveryStatus};
 
@@ -76,6 +77,32 @@ pub async fn deliver(
         let db = app.db.lock().await;
         let _ = db.create_channel_delivery(&record)?;
     }
+    if let Err(violation) = Ironcage::global().check(&action) {
+        update_record(
+            app,
+            channel.id,
+            &record.idempotency_key,
+            DeliveryStatus::FailedTerminal,
+            None,
+        )
+        .await;
+        let _ = super::notify::dispatch_alert(
+            app,
+            super::notify::ChannelAlert {
+                channel_id: channel.id,
+                channel_name: channel.name.clone(),
+                alert_agent_id: channel.alert_agent_id,
+                category: "iron_cage".into(),
+                severity: super::notify::AlertSeverity::High,
+                summary: "delivery blocked".into(),
+                detail: violation.reason.into(),
+                force_leader_fallback: violation.force_leader_fallback,
+            },
+        )
+        .await;
+        let body = serde_json::json!({"error":"delivery blocked","code":violation.code,"reason":violation.reason}).to_string();
+        return Err(Failure(axum::http::StatusCode::UNPROCESSABLE_ENTITY, body));
+    }
     let credential = credentials(app, channel).await?;
     let host = DeliveryHost::connect(&app.config.dir).await.map_err(|_| {
         Failure(
@@ -115,6 +142,31 @@ pub async fn deliver(
                 axum::http::StatusCode::CONFLICT,
                 format!("unknown outcome {intent_id}: {reason}"),
             ))
+        }
+        Err(workshop_channel::ChannelError::CapabilityDenied(reason)) => {
+            update_record(
+                app,
+                channel.id,
+                &record.idempotency_key,
+                DeliveryStatus::FailedTerminal,
+                None,
+            )
+            .await;
+            let alert = super::notify::ChannelAlert {
+                channel_id: channel.id,
+                channel_name: channel.name.clone(),
+                alert_agent_id: channel.alert_agent_id,
+                category: "iron_cage".into(),
+                severity: super::notify::AlertSeverity::High,
+                summary: "delivery blocked".into(),
+                detail: reason.clone(),
+                force_leader_fallback: reason == "credential_leak",
+            };
+            let _ = super::notify::dispatch_alert(app, alert).await;
+            let body = format!(
+                "{{\"error\":\"delivery blocked\",\"code\":\"iron_cage\",\"reason\":\"{reason}\"}}"
+            );
+            Err(Failure(axum::http::StatusCode::UNPROCESSABLE_ENTITY, body))
         }
         Err(err) => Err(Failure(axum::http::StatusCode::CONFLICT, err.to_string())),
     }

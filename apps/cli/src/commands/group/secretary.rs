@@ -33,8 +33,8 @@ pub enum Secretary {
         body: Option<String>,
         #[arg(long, conflicts_with = "body")]
         body_file: Option<PathBuf>,
-        #[arg(long,conflicts_with_all=["body","body_file"])]
-        from_material: Option<String>,
+        #[arg(long)]
+        from_material: Vec<String>,
         #[arg(long, default_value = "when_idle")]
         trigger: String,
         #[arg(long)]
@@ -142,19 +142,24 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(to);
+            let first_material = from_material.first().map(String::as_str);
             let body = resolve_text_or_material(
                 c,
                 source,
                 body.as_deref(),
                 body_file.as_deref(),
-                from_material.as_deref(),
+                first_material,
                 "body",
             )
             .await?;
             if *review && trigger == "immediate" {
                 return Err("immediate dispatch cannot be held for review".into());
             }
-            let mut value = json!({"target_group_id":to,"summary":summary,"body":body,"trigger":trigger,"auto_deliver":*auto_deliver || !*review,"wake_target":*wake || !*no_wake});
+            let material_ids = from_material
+                .iter()
+                .filter_map(|value| value.parse::<Uuid>().ok())
+                .collect::<Vec<_>>();
+            let mut value = json!({"target_group_id":to,"summary":summary,"body":body,"material_ids":material_ids,"trigger":trigger,"auto_deliver":*auto_deliver || !*review,"wake_target":*wake || !*no_wake});
             if let Some(v) = after {
                 apply_after(&mut value, v);
             }

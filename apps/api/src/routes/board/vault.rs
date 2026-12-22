@@ -315,6 +315,7 @@ pub(crate) fn run_action(
                 created_at: now,
                 updated_at: now,
                 retired_at: None,
+                alert_agent_id: None,
             });
             channel.app_id = Some(app_id.clone());
             channel.bot_open_id = text(payload, "bot_open_id").or(channel.bot_open_id);

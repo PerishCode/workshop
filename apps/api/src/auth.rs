@@ -5,7 +5,6 @@ use axum::{
     middleware::Next,
 };
 use sha2::{Digest, Sha256};
-
 pub fn random() -> String {
     hex::encode(rand::random::<[u8; 32]>())
 }
@@ -183,7 +182,6 @@ impl Mode {
         }
         Ok(Some(agent))
     }
-
     pub fn secretary_leader(&self, db: &Store) -> Api<Option<(Agent, Group)>> {
         let Some(lease) = self.lease(db)? else {
             return Ok(None);
@@ -200,7 +198,6 @@ impl Mode {
         }
         Ok(Some((agent, group)))
     }
-
     pub fn secretary_executive(&self, db: &Store) -> Api<Option<(Lease, Agent)>> {
         let Some(lease) = self.lease(db)? else {
             return Ok(None);
@@ -220,7 +217,25 @@ impl Mode {
         }
         Ok(Some((lease, agent)))
     }
-
+    pub fn secretary_envoy(&self, db: &Store) -> Api<Option<(Lease, Agent)>> {
+        let Some(lease) = self.lease(db)? else {
+            return Ok(None);
+        };
+        let group_id = db
+            .get_secretary_config()?
+            .group_id
+            .ok_or(StatusCode::FORBIDDEN)?;
+        if lease.group_id != group_id {
+            return Err(StatusCode::FORBIDDEN.into());
+        }
+        let agent = db.get_agent(lease.agent_id)?.ok_or(StatusCode::FORBIDDEN)?;
+        if agent.is_retired()
+            || (!agent.is_leader() && !agent.tags.iter().any(|tag| tag == "secretary:envoy"))
+        {
+            return Err(StatusCode::FORBIDDEN.into());
+        }
+        Ok(Some((lease, agent)))
+    }
     pub fn secretary_member(&self, db: &Store) -> Api<Option<(Agent, Group)>> {
         let Some(lease) = self.lease(db)? else {
             return Ok(None);
@@ -239,7 +254,6 @@ impl Mode {
             .ok_or(StatusCode::FORBIDDEN)?;
         Ok(Some((agent, group)))
     }
-
     pub fn is_secretary_reader_for_l1(&self, db: &Store, target: &Group) -> Api<bool> {
         if target.is_child() || target.is_retired() {
             return Ok(false);
@@ -249,7 +263,6 @@ impl Mode {
         }
         Ok(self.secretary_member(db).is_ok())
     }
-
     pub fn read_scope(&self, db: &Store, id: GroupId) -> Api<Option<Lease>> {
         let Some(lease) = self.lease(db)? else {
             db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -261,7 +274,6 @@ impl Mode {
         }
         self.scope_or_parent_leader(db, id)
     }
-
     pub fn is_secretary_for_l1(&self, db: &Store, target: &Group) -> Api<bool> {
         if target.is_child() {
             return Ok(false);
@@ -279,7 +291,6 @@ impl Mode {
         let group = db.get_group(group_id)?.ok_or(StatusCode::NOT_FOUND)?;
         Ok(agent.is_leader() && !agent.is_retired() && !group.is_retired())
     }
-
     pub fn l1_leader(&self, db: &Store) -> Api<Option<(Agent, Group)>> {
         let Some(lease) = self.lease(db)? else {
             return Ok(None);
@@ -300,7 +311,6 @@ impl Mode {
         }
         Ok(Some((agent, group)))
     }
-
     pub fn scope_or_parent_leader(&self, db: &Store, id: GroupId) -> Api<Option<Lease>> {
         let Some(lease) = self.lease(db)? else {
             db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -325,7 +335,6 @@ impl Mode {
         }
         Err(StatusCode::FORBIDDEN.into())
     }
-
     pub fn operator_or_parent_leader(&self, db: &Store, id: GroupId) -> Api<Option<Agent>> {
         let Some(lease) = self.lease(db)? else {
             db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -345,7 +354,6 @@ impl Mode {
         }
         Ok(Some(agent))
     }
-
     pub fn operator_or_parent_or_secretary_l1_non_self(
         &self,
         db: &Store,
@@ -367,7 +375,6 @@ impl Mode {
         }
         self.operator_or_parent_leader(db, id)
     }
-
     pub fn operator_or_leader_or_secretary_l1(
         &self,
         db: &Store,
@@ -387,7 +394,6 @@ impl Mode {
         }
         Err(StatusCode::FORBIDDEN.into())
     }
-
     pub fn operator_or_leader_or_parent_or_secretary_l1(
         &self,
         db: &Store,
@@ -406,7 +412,6 @@ impl Mode {
         }
         self.operator_or_leader_or_parent(db, id)
     }
-
     pub fn operator_or_leader_or_parent(&self, db: &Store, id: GroupId) -> Api<Option<Lease>> {
         let Some(lease) = self.lease(db)? else {
             db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;

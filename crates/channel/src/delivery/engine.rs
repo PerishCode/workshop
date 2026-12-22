@@ -134,6 +134,9 @@ impl DeliveryEngine {
     }
 
     pub async fn dispatch(&self, command: &DeliveryCommand) -> Result<DeliveryIntent> {
+        if let Err(reason) = super::cage::check_content(&command.action) {
+            return Err(ChannelError::CapabilityDenied(reason));
+        }
         if command.idempotency_key.trim().is_empty() {
             return Err(ChannelError::Protocol("idempotency_key required".into()));
         }

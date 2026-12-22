@@ -1,6 +1,7 @@
 pub(crate) mod admission;
 pub(crate) mod alert;
 pub(crate) mod im;
+pub(crate) mod notify;
 pub(crate) mod office;
 pub mod pump;
 pub(crate) mod vault;

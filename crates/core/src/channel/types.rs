@@ -51,6 +51,8 @@ pub struct Channel {
     pub updated_at: OffsetDateTime,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub retired_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub alert_agent_id: Option<AgentId>,
 }
 impl Channel {
     pub fn is_retired(&self) -> bool {
@@ -86,6 +88,8 @@ pub struct ChannelRoute {
     pub ack_onit: bool,
     #[serde(default)]
     pub allow_wake: bool,
+    #[serde(default)]
+    pub target_agent_id: Option<AgentId>,
     pub enabled: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,

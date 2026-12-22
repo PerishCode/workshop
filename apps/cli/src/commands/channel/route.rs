@@ -65,6 +65,8 @@ pub enum Route {
         allow_wake: bool,
         #[arg(long)]
         disabled: bool,
+        #[arg(long)]
+        target_agent: Option<String>,
     },
     Update {
         #[command(flatten)]
@@ -93,6 +95,8 @@ pub enum Route {
         allow_wake: Option<bool>,
         #[arg(long)]
         enabled: Option<bool>,
+        #[arg(long)]
+        target_agent: Option<String>,
     },
     Remove {
         #[command(flatten)]
@@ -112,6 +116,7 @@ fn add_body(
     ack_onit: bool,
     allow_wake: bool,
     disabled: bool,
+    target_agent: Option<&str>,
 ) -> Value {
     let mut body = Map::new();
     body.insert("target_group_id".into(), json!(target_group_id));
@@ -139,6 +144,9 @@ fn add_body(
     if disabled {
         body.insert("enabled".into(), json!(false));
     }
+    if let Some(value) = target_agent {
+        body.insert("target_agent".into(), json!(value));
+    }
     Value::Object(body)
 }
 
@@ -154,6 +162,7 @@ fn update_body(
     ack_onit: Option<bool>,
     allow_wake: Option<bool>,
     enabled: Option<bool>,
+    target_agent: Option<&str>,
 ) -> Value {
     let mut body = Map::new();
     if let Some(gid) = target_group_id {
@@ -187,6 +196,9 @@ fn update_body(
     if let Some(v) = enabled {
         body.insert("enabled".into(), json!(v));
     }
+    if let Some(value) = target_agent {
+        body.insert("target_agent".into(), json!(value));
+    }
     Value::Object(body)
 }
 
@@ -207,6 +219,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             ack_onit,
             allow_wake,
             disabled,
+            target_agent,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = group::resolve_group(c, group).await?;
@@ -220,6 +233,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *ack_onit,
                 *allow_wake,
                 *disabled,
+                target_agent.as_deref(),
             );
             c.post(&format!("channels/{id}/routes"), body).await
         }
@@ -237,6 +251,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             ack_onit,
             allow_wake,
             enabled,
+            target_agent,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = match group.as_deref() {
@@ -255,6 +270,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *ack_onit,
                 *allow_wake,
                 *enabled,
+                target_agent.as_deref(),
             );
             c.patch(&format!("channels/{id}/routes/{route}"), body)
                 .await

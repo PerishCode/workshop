@@ -100,13 +100,45 @@ pub(crate) async fn record_error(app: &App, id: ChannelId, status: ChannelStatus
     if db.save_channel(&channel).is_ok() {
         let _ = app.emit(&db, None, EventPayload::ChannelChanged(channel));
     }
+    drop(db);
+    let channel = {
+        let db = app.db.lock().await;
+        db.get_channel(id).ok().flatten()
+    };
+    if let Some(channel) = channel {
+        let _ = super::notify::dispatch_alert(
+            app,
+            super::notify::ChannelAlert {
+                channel_id: id,
+                channel_name: channel.name,
+                alert_agent_id: channel.alert_agent_id,
+                category: "channel_error".into(),
+                severity: super::notify::AlertSeverity::High,
+                summary: "channel error".into(),
+                detail: "channel delivery or connection failed".into(),
+                force_leader_fallback: false,
+            },
+        )
+        .await;
+    }
 }
 
-fn wake_targets(db: &Store, group_id: GroupId, wake: bool) -> Api<Vec<AgentId>> {
+fn wake_targets(
+    db: &Store,
+    group_id: GroupId,
+    wake: bool,
+    preferred: Option<AgentId>,
+) -> Api<Vec<AgentId>> {
     if !wake {
         return Ok(Vec::new());
     }
     let agents = db.list_agents(group_id)?;
+    if let Some(agent) = agents
+        .iter()
+        .find(|a| Some(a.id) == preferred && !a.is_retired() && a.active_lease.is_some())
+    {
+        return Ok(vec![agent.id]);
+    }
     let leader = db
         .get_group(group_id)?
         .and_then(|g| g.leader_agent_id)
@@ -134,7 +166,11 @@ fn dispatch_to_groups(
     }
     for (group_id, wake) in groups {
         let body = workshop_core::format_board_body(event);
-        let targets = wake_targets(db, group_id, wake)?;
+        let preferred = routes
+            .iter()
+            .find(|route| route.target_group_id == group_id)
+            .and_then(|route| route.target_agent_id);
+        let targets = wake_targets(db, group_id, wake, preferred)?;
         let post = db.append_post(Post {
             id: PostId::new(),
             seq: 0,

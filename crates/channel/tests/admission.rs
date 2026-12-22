@@ -58,6 +58,7 @@ fn mk_route(channel_id: ChannelId, allow_wake: bool) -> ChannelRoute {
         feed_mode: FeedMode::PostAndWake,
         ack_onit: false,
         allow_wake,
+        target_agent_id: None,
         enabled: true,
         created_at: now,
         updated_at: now,
