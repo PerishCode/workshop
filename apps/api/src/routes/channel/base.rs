@@ -37,6 +37,10 @@ pub struct RouteInput {
     pub enabled: Option<bool>,
     pub target_agent_id: Option<String>,
     pub target_agent: Option<String>,
+    pub burst_window_ms: Option<u64>,
+    pub context_limit: Option<usize>,
+    pub signal_patterns: Option<Vec<String>>,
+    pub signal_cooldown_secs: Option<u64>,
 }
 #[derive(Deserialize, Default)]
 pub struct IngressQuery {

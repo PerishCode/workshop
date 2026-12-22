@@ -123,6 +123,8 @@ fn cli_retire_list_and_history() {
             "codex",
             "--model",
             "mock",
+            "--task-kind",
+            "implement",
         ],
     );
     let w1_id = w1["agent"]["id"].as_str().unwrap();
@@ -186,6 +188,8 @@ fn cli_retire_list_and_history() {
             "codex",
             "--model",
             "mock",
+            "--task-kind",
+            "implement",
         ],
     );
     let w2_id = w2["agent"]["id"].as_str().unwrap();

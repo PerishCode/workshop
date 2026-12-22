@@ -91,3 +91,36 @@ async fn secretary_envoy_passes_channel_draft_gate() {
     let deputy_deliver = env.send_raw(env.client.post(format!("{}/channels/{channel_id}/deliver", env.api)).bearer_auth(&deputy_token).json(&json!({"idempotency_key":"deputy-key","action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_1","msg_type":"text","content":"hello"}}))).await;
     assert_eq!(deputy_deliver.0, 403);
 }
+
+#[tokio::test]
+async fn phase2_routes_and_ack_onit_gate() {
+    let env = setup_env();
+    let group = env
+        .post(
+            "groups",
+            json!({"title":"Phase2","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let group_id = text(&group, "/group/id");
+    let agent_id = text(&group, "/leader/id");
+    let channel = env.post("channels", json!({"name":"phase2","mode":"ingress_and_delivery","delivery_policy":"secretary_only"}), 201).await;
+    let channel_id = text(&channel, "/channel/id");
+    let route = env.post(&format!("channels/{channel_id}/routes"), json!({"target_group_id":group_id,"target_agent_id":agent_id,"feed_mode":"buffer_only","ack_onit":true,"allow_wake":true,"burst_window_ms":3500,"context_limit":15,"signal_patterns":["default"],"signal_cooldown_secs":600}), 201).await;
+    assert_eq!(route["route"]["feed_mode"], "buffer_only");
+    assert_eq!(route["route"]["ack_onit"], true);
+    let shown = env
+        .send(
+            env.client.get(format!("{}/channels/{channel_id}", env.api)),
+            200,
+        )
+        .await;
+    let saved = &shown["routes"][0];
+    assert_eq!(saved["burst_window_ms"], 3500);
+    assert_eq!(saved["context_limit"], 15);
+    assert_eq!(saved["signal_patterns"][0], "default");
+    assert_eq!(saved["signal_cooldown_secs"], 600);
+    assert_eq!(saved["target_agent_id"], agent_id);
+    let route2 = env.post(&format!("channels/{channel_id}/routes"), json!({"target_group_id":group_id,"target_agent_id":agent_id,"feed_mode":"post_and_wake","ack_onit":false,"allow_wake":true}), 201).await;
+    assert_eq!(route2["route"]["ack_onit"], false);
+}

@@ -1,19 +1,15 @@
 use super::Host;
 use crate::*;
-use std::collections::HashMap;
 use tokio::sync::watch;
 use workshop_channel::{
     AdmissionDecision, BotSecret, ChannelRuntimeSpec, HostEnvelope, HostEvent, min_quota_pct,
 };
-
-fn active_ids(agents: Vec<Agent>) -> Vec<AgentId> {
-    agents
-        .into_iter()
-        .filter(|a| !a.is_retired() && a.active_lease.is_some())
-        .map(|a| a.id)
-        .collect()
+pub(crate) fn should_ack_onit(channel: &Channel, routes: &[ChannelRoute]) -> bool {
+    channel.allows_ack_onit()
+        && routes
+            .iter()
+            .any(|route| route.feed_mode == FeedMode::PostAndWake && route.ack_onit)
 }
-
 fn decision_label(decision: &AdmissionDecision) -> &'static str {
     match decision {
         AdmissionDecision::StaticReply { .. } => "static_reply",
@@ -24,13 +20,11 @@ fn decision_label(decision: &AdmissionDecision) -> &'static str {
         AdmissionDecision::AllowWake { .. } => "allow_wake",
     }
 }
-
 async fn step(app: &App, item: HostEnvelope) {
     if let Err(err) = handle(app, item).await {
         bridge::log::log_line("channel", &format!("pump error: {err:?}"));
     }
 }
-
 pub async fn run(app: App, mut host: Host, mut stop: watch::Receiver<bool>) {
     loop {
         let item = tokio::select! {
@@ -44,7 +38,6 @@ pub async fn run(app: App, mut host: Host, mut stop: watch::Receiver<bool>) {
         step(&app, item).await;
     }
 }
-
 async fn handle(app: &App, item: HostEnvelope) -> Api<()> {
     let _ = std::fs::write(app.config.dir.join("channel.seq"), item.seq.to_string());
     match item.event {
@@ -57,7 +50,6 @@ async fn handle(app: &App, item: HostEnvelope) -> Api<()> {
         HostEvent::CardAction { .. } => Ok(()),
     }
 }
-
 async fn status_changed(
     app: &App,
     id: ChannelId,
@@ -83,7 +75,6 @@ async fn status_changed(
     db.save_channel(&channel)?;
     app.emit(&db, None, EventPayload::ChannelChanged(channel))
 }
-
 pub(crate) async fn record_error(app: &App, id: ChannelId, status: ChannelStatus, message: String) {
     let clean = workshop_channel::sanitize_error(&message);
     bridge::log::log_line(
@@ -122,90 +113,6 @@ pub(crate) async fn record_error(app: &App, id: ChannelId, status: ChannelStatus
         .await;
     }
 }
-
-fn wake_targets(
-    db: &Store,
-    group_id: GroupId,
-    wake: bool,
-    preferred: Option<AgentId>,
-) -> Api<Vec<AgentId>> {
-    if !wake {
-        return Ok(Vec::new());
-    }
-    let agents = db.list_agents(group_id)?;
-    if let Some(agent) = agents
-        .iter()
-        .find(|a| Some(a.id) == preferred && !a.is_retired() && a.active_lease.is_some())
-    {
-        return Ok(vec![agent.id]);
-    }
-    let leader = db
-        .get_group(group_id)?
-        .and_then(|g| g.leader_agent_id)
-        .and_then(|id| agents.iter().find(|a| a.id == id))
-        .filter(|a| !a.is_retired() && a.active_lease.is_some())
-        .map(|a| a.id);
-    Ok(leader.map_or_else(|| active_ids(agents), |id| vec![id]))
-}
-
-fn dispatch_to_groups(
-    app: &App,
-    db: &mut Store,
-    channel: &Channel,
-    event: &mut IngressEvent,
-    routes: &[ChannelRoute],
-) -> Api<()> {
-    let mut groups = HashMap::new();
-    for route in routes.iter().filter(|r| r.allow_wake) {
-        groups
-            .entry(route.target_group_id)
-            .or_insert(route.feed_mode == FeedMode::PostAndWake);
-        if route.feed_mode == FeedMode::PostAndWake {
-            groups.insert(route.target_group_id, true);
-        }
-    }
-    for (group_id, wake) in groups {
-        let body = workshop_core::format_board_body(event);
-        let preferred = routes
-            .iter()
-            .find(|route| route.target_group_id == group_id)
-            .and_then(|route| route.target_agent_id);
-        let targets = wake_targets(db, group_id, wake, preferred)?;
-        let post = db.append_post(Post {
-            id: PostId::new(),
-            seq: 0,
-            group_id,
-            author_agent_id: None,
-            author_label: format!("Channel · {}", channel.name),
-            origin: PostOrigin::System,
-            system_event: Some("channel_ingress".into()),
-            body,
-            mentions: Vec::new(),
-            woke_agent_ids: targets.clone(),
-            material_ids: Vec::new(),
-            created_at: Clock::now_utc(),
-        })?;
-        event.posted_group_ids.push(group_id);
-        app.emit(db, Some(group_id), EventPayload::PostCreated(post.clone()))?;
-        for agent_id in targets {
-            let queued = inbox::Item {
-                group_id,
-                seq: post.seq,
-                author: post.author_label.clone(),
-                body: post.body.clone(),
-                queued_at: std::time::Instant::now(),
-                task: None,
-            };
-            app.inbox.enqueue(agent_id, queued, Vec::new());
-            let owned = app.clone();
-            tokio::spawn(async move {
-                inbox::flush(&owned, agent_id).await;
-            });
-        }
-    }
-    Ok(())
-}
-
 async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     if raw.sender_type == "bot" {
         return Ok(());
@@ -237,6 +144,7 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             status: IngressStatus::Recorded,
             disposition_reason: None,
             matched_rule_id: None,
+            ack_reaction_id: None,
             created_at: Clock::now_utc(),
         };
         if !db.record_ingress(&event)? {
@@ -257,12 +165,50 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             .into_iter()
             .filter(|r| r.matches(&event))
             .collect::<Vec<_>>();
+        db.append_buffer(&event)?;
         event.matched_route_ids = routes.iter().map(|r| r.id).collect();
         let rules = db.list_channel_rules(channel.id)?;
         let breaker = db.channel_breaker_or_default(channel.id)?;
         (channel, event, routes, rules, breaker)
     };
-    let (mut channel, mut event, routes, rules, breaker) = prepared;
+    let (mut channel, mut event, mut routes, rules, breaker) = prepared;
+    for route in routes
+        .iter_mut()
+        .filter(|route| route.feed_mode == FeedMode::BufferOnly)
+    {
+        if workshop_channel::admission::signal::allowed(
+            &channel.id.to_string(),
+            &event.chat_id,
+            &route.signal_patterns,
+            &event.text,
+            route.signal_cooldown_secs.unwrap_or(600),
+        ) {
+            route.feed_mode = FeedMode::PostAndWake;
+            event.disposition_reason = Some("signal_promoted".into());
+            if !event.text.starts_with("[Signal] ") {
+                event.text = format!("[Signal] {}", event.text);
+            }
+        }
+    }
+    if !routes.is_empty()
+        && routes
+            .iter()
+            .all(|route| route.feed_mode == FeedMode::BufferOnly)
+    {
+        event.status = IngressStatus::Handled0Token;
+        event.disposition_reason = Some("buffer_only".into());
+        let db = app.db.lock().await;
+        db.update_ingress(&event)?;
+        return Ok(());
+    }
+    if should_ack_onit(&channel, &routes) {
+        let owned = app.clone();
+        let channel_copy = channel.clone();
+        let event_copy = event.clone();
+        tokio::spawn(async move {
+            super::ack::trigger(&owned, &channel_copy, &event_copy).await;
+        });
+    }
     let engine = super::admission::engine(&app.config.dir);
     let decision = {
         let mut guard = engine.lock().await;
@@ -280,11 +226,11 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     event.matched_rule_id = decision.matched_rule_id();
     let static_payload = decision.static_payload();
     let label = decision_label(&decision);
+    if matches!(decision, AdmissionDecision::AllowWake { .. }) {
+        super::burst::dispatch(app, &channel, &mut event, &routes).await?;
+    }
     {
-        let mut db = app.db.lock().await;
-        if matches!(decision, AdmissionDecision::AllowWake { .. }) {
-            dispatch_to_groups(app, &mut db, &channel, &mut event, &routes)?;
-        }
+        let db = app.db.lock().await;
         db.update_ingress(&event)?;
         channel.last_event_at = Some(Clock::now_utc());
         channel.updated_at = Clock::now_utc();
@@ -297,7 +243,6 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     }
     Ok(())
 }
-
 fn build_runtime(
     dir: &std::path::Path,
     db: &Store,
@@ -343,7 +288,6 @@ fn build_runtime(
         enabled: channel.mode != ChannelMode::Paused && !channel.is_retired(),
     })
 }
-
 pub(crate) async fn sync_channel(app: &App, id: ChannelId) -> std::result::Result<(), String> {
     let channel = {
         let db = app.db.lock().await;
@@ -405,7 +349,6 @@ pub(crate) async fn sync_channel(app: &App, id: ChannelId) -> std::result::Resul
     }
     Ok(())
 }
-
 pub async fn sync(app: &App, host: &Host) -> Api<()> {
     let entries = {
         let db = app.db.lock().await;

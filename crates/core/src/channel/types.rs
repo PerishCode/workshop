@@ -74,6 +74,7 @@ pub enum ChatFilter {
 pub enum FeedMode {
     PostAndWake,
     PostOnly,
+    BufferOnly,
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelRoute {
@@ -90,6 +91,14 @@ pub struct ChannelRoute {
     pub allow_wake: bool,
     #[serde(default)]
     pub target_agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub burst_window_ms: Option<u64>,
+    #[serde(default)]
+    pub context_limit: Option<usize>,
+    #[serde(default)]
+    pub signal_patterns: Vec<String>,
+    #[serde(default)]
+    pub signal_cooldown_secs: Option<u64>,
     pub enabled: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -124,6 +133,8 @@ pub struct IngressEvent {
     pub status: IngressStatus,
     #[serde(default)]
     pub disposition_reason: Option<String>,
+    #[serde(default)]
+    pub ack_reaction_id: Option<String>,
     #[serde(default)]
     pub matched_rule_id: Option<RuleId>,
     #[serde(with = "time::serde::rfc3339")]

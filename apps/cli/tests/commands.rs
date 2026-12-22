@@ -145,6 +145,8 @@ fn cli_env_and_ergonomics() {
             "codex",
             "--model",
             "mock",
+            "--task-kind",
+            "implement",
         ],
         None,
     );

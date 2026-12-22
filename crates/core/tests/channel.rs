@@ -3,7 +3,7 @@ use workshop_core::{
     ActorKind, BreakerConfig, CapabilityScope, ChannelId, ChannelRoute, CircuitMode, CircuitState,
     CircuitStatus, DeliveryIntent, DeliveryOutcome, DeliveryReceipt, DeliveryStatus, HostRole,
     IngressEvent, IngressId, IngressMention, IngressStatus, RuleAction, RuleId, StaticRule,
-    escape_xml, format_board_body, format_board_body_named,
+    escape_xml, format_board_body, format_board_body_named, format_board_body_with_context,
 };
 
 fn sample_event(text: &str) -> IngressEvent {
@@ -31,9 +31,21 @@ fn sample_event(text: &str) -> IngressEvent {
         posted_group_ids: Vec::new(),
         status: IngressStatus::Recorded,
         disposition_reason: None,
+        ack_reaction_id: None,
         matched_rule_id: None,
         created_at: OffsetDateTime::now_utc(),
     }
+}
+#[test]
+fn context_escapes_xml() {
+    let event = sample_event("current");
+    let body =
+        format_board_body_with_context(&event, &[("old".into(), "a&b".into(), "<x>".into())], 15);
+    assert!(
+        body.contains("a&amp;b")
+            && body.contains("&lt;x&gt;")
+            && body.contains("context count=\"1\"")
+    );
 }
 
 #[test]

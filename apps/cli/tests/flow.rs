@@ -289,7 +289,7 @@ async fn dispatch_settle_push_and_auth_end_to_end() {
     assert_eq!(integrated["item"]["lane"], "done");
     assert_eq!(integrated["push"]["branch"], "main");
 
-    let w2 = env.run(None, &[], &format!("agent|spawn|--group|{gid}|--template|flow-worker|--name|w2|--repo-root|{repo_s}|--worktree|--branch|workshop/p2-w2|--item|P-2"));
+    let w2 = env.run(None, &[], &format!("agent|spawn|--group|{gid}|--template|flow-worker|--name|w2|--task-kind|implement|--repo-root|{repo_s}|--worktree|--branch|workshop/p2-w2|--item|P-2"));
     let w2_id = w2["agent"]["id"].as_str().unwrap();
     let w2_token = w2["lease_token"].as_str().unwrap();
     let wt2 = Path::new(w2["checkout"]["worktree_path"].as_str().unwrap());

@@ -27,6 +27,8 @@ pub enum Feed {
     PostAndWake,
     #[value(name = "post_only", alias = "post-only")]
     PostOnly,
+    #[value(name = "buffer_only", alias = "buffer-only")]
+    BufferOnly,
 }
 
 impl Feed {
@@ -34,6 +36,7 @@ impl Feed {
         match self {
             Self::PostAndWake => "post_and_wake",
             Self::PostOnly => "post_only",
+            Self::BufferOnly => "buffer_only",
         }
     }
 }
@@ -67,6 +70,14 @@ pub enum Route {
         disabled: bool,
         #[arg(long)]
         target_agent: Option<String>,
+        #[arg(long)]
+        burst_window_ms: Option<u64>,
+        #[arg(long)]
+        context_limit: Option<usize>,
+        #[arg(long = "signal-pattern")]
+        signal_patterns: Vec<String>,
+        #[arg(long)]
+        signal_cooldown_secs: Option<u64>,
     },
     Update {
         #[command(flatten)]
@@ -97,6 +108,14 @@ pub enum Route {
         enabled: Option<bool>,
         #[arg(long)]
         target_agent: Option<String>,
+        #[arg(long)]
+        burst_window_ms: Option<u64>,
+        #[arg(long)]
+        context_limit: Option<usize>,
+        #[arg(long = "signal-pattern")]
+        signal_patterns: Option<Vec<String>>,
+        #[arg(long)]
+        signal_cooldown_secs: Option<u64>,
     },
     Remove {
         #[command(flatten)]
@@ -117,6 +136,10 @@ fn add_body(
     allow_wake: bool,
     disabled: bool,
     target_agent: Option<&str>,
+    burst_window_ms: Option<u64>,
+    context_limit: Option<usize>,
+    signal_patterns: &[String],
+    signal_cooldown_secs: Option<u64>,
 ) -> Value {
     let mut body = Map::new();
     body.insert("target_group_id".into(), json!(target_group_id));
@@ -147,6 +170,18 @@ fn add_body(
     if let Some(value) = target_agent {
         body.insert("target_agent".into(), json!(value));
     }
+    if let Some(value) = burst_window_ms {
+        body.insert("burst_window_ms".into(), json!(value));
+    }
+    if let Some(value) = context_limit {
+        body.insert("context_limit".into(), json!(value));
+    }
+    if !signal_patterns.is_empty() {
+        body.insert("signal_patterns".into(), json!(signal_patterns));
+    }
+    if let Some(value) = signal_cooldown_secs {
+        body.insert("signal_cooldown_secs".into(), json!(value));
+    }
     Value::Object(body)
 }
 
@@ -163,6 +198,10 @@ fn update_body(
     allow_wake: Option<bool>,
     enabled: Option<bool>,
     target_agent: Option<&str>,
+    burst_window_ms: Option<u64>,
+    context_limit: Option<usize>,
+    signal_patterns: Option<&Vec<String>>,
+    signal_cooldown_secs: Option<u64>,
 ) -> Value {
     let mut body = Map::new();
     if let Some(gid) = target_group_id {
@@ -199,6 +238,18 @@ fn update_body(
     if let Some(value) = target_agent {
         body.insert("target_agent".into(), json!(value));
     }
+    if let Some(value) = burst_window_ms {
+        body.insert("burst_window_ms".into(), json!(value));
+    }
+    if let Some(value) = context_limit {
+        body.insert("context_limit".into(), json!(value));
+    }
+    if let Some(value) = signal_patterns {
+        body.insert("signal_patterns".into(), json!(value));
+    }
+    if let Some(value) = signal_cooldown_secs {
+        body.insert("signal_cooldown_secs".into(), json!(value));
+    }
     Value::Object(body)
 }
 
@@ -220,6 +271,10 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             allow_wake,
             disabled,
             target_agent,
+            burst_window_ms,
+            context_limit,
+            signal_patterns,
+            signal_cooldown_secs,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = group::resolve_group(c, group).await?;
@@ -234,6 +289,10 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *allow_wake,
                 *disabled,
                 target_agent.as_deref(),
+                *burst_window_ms,
+                *context_limit,
+                signal_patterns,
+                *signal_cooldown_secs,
             );
             c.post(&format!("channels/{id}/routes"), body).await
         }
@@ -252,6 +311,10 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             allow_wake,
             enabled,
             target_agent,
+            burst_window_ms,
+            context_limit,
+            signal_patterns,
+            signal_cooldown_secs,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = match group.as_deref() {
@@ -271,6 +334,10 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *allow_wake,
                 *enabled,
                 target_agent.as_deref(),
+                *burst_window_ms,
+                *context_limit,
+                signal_patterns.as_ref(),
+                *signal_cooldown_secs,
             );
             c.patch(&format!("channels/{id}/routes/{route}"), body)
                 .await

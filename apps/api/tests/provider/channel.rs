@@ -448,7 +448,7 @@ async fn channel_pump_enforces_zero_token_rules_quarantine_and_breaker() {
 
     env.patch(
         &format!("channels/{cid_str}/routes/{rid}"),
-        json!({"allow_wake": true, "feed_mode": "post_and_wake"}),
+        json!({"allow_wake": true, "feed_mode": "post_and_wake", "burst_window_ms": 0}),
         200,
     )
     .await;

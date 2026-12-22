@@ -13,6 +13,29 @@ fn secret(value: &serde_json::Value) -> Option<BotSecret> {
         verification_token: None,
     })
 }
+fn spawn_withdraw(app: &App, channel: &Channel, message_id: String) {
+    let owned = app.clone();
+    let channel_copy = channel.clone();
+    tokio::spawn(async move {
+        super::ack::withdraw(&owned, &channel_copy, &message_id).await;
+    });
+}
+fn spawn_withdraw_chat(app: &App, channel: &Channel, chat: String) {
+    let owned = app.clone();
+    let channel_copy = channel.clone();
+    tokio::spawn(async move {
+        super::ack::withdraw_chat(&owned, &channel_copy, &chat).await;
+    });
+}
+fn spawn_post_withdraw(app: &App, channel: &Channel, withdrawal: Option<(String, Option<String>)>) {
+    let Some((message_id, chat)) = withdrawal else {
+        return;
+    };
+    match chat {
+        Some(chat) => spawn_withdraw_chat(app, channel, chat),
+        None => spawn_withdraw(app, channel, message_id),
+    }
+}
 async fn credentials(app: &App, channel: &Channel) -> Api<workshop_core::CredentialHandle> {
     let db = app.db.lock().await;
     let (ct, nonce, _) = db.get_channel_secret(channel.id)?.ok_or(Failure(
@@ -116,6 +139,13 @@ pub async fn deliver(
         api_base: std::env::var("WORKSHOP_FEISHU_API_BASE").ok(),
         action,
     };
+    let withdrawal = match &command.action {
+        DeliveryAction::ReplyMessage { message_id, .. } => Some((message_id.clone(), None)),
+        DeliveryAction::SendMessage { receive_id, .. } => {
+            Some((String::new(), Some(receive_id.clone())))
+        }
+        _ => None,
+    };
     let result = host.client().execute(command).await;
     match result {
         Ok(intent) => {
@@ -127,6 +157,7 @@ pub async fn deliver(
                 Some(&intent.intent_id),
             )
             .await;
+            spawn_post_withdraw(app, channel, withdrawal);
             Ok(intent)
         }
         Err(workshop_channel::ChannelError::UnknownOutcome { intent_id, reason }) => {

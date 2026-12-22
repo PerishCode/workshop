@@ -50,6 +50,35 @@ pub fn format_board_body(event: &IngressEvent) -> String {
     )
 }
 
+pub fn format_board_body_with_context(
+    event: &IngressEvent,
+    context: &[(String, String, String)],
+    limit: usize,
+) -> String {
+    let base = format_board_body(event);
+    let items = context
+        .iter()
+        .filter(|(id, _, _)| id != &event.external_id)
+        .take(limit.min(15))
+        .map(|(_, sender, text)| {
+            format!(
+                "<item sender=\"{}\">{}</item>",
+                escape_xml(sender),
+                escape_xml(text)
+            )
+        })
+        .collect::<Vec<_>>();
+    if items.is_empty() {
+        return base;
+    }
+    format!(
+        "{}<context count=\"{}\">{}</context>",
+        base,
+        items.len(),
+        items.join("")
+    )
+}
+
 pub fn format_board_body_named(channel_name: &str, event: &IngressEvent) -> String {
     let sender = event.sender_name.as_deref().unwrap_or(&event.sender_id);
     let body = normalize_mentions(&event.text, &event.mentions);

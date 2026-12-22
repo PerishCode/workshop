@@ -32,6 +32,10 @@ fn route_value(id: RouteId, channel: ChannelId, r: RouteInput) -> ChannelRoute {
         ack_onit: r.ack_onit.unwrap_or(false),
         allow_wake,
         target_agent_id: None,
+        burst_window_ms: r.burst_window_ms,
+        context_limit: r.context_limit,
+        signal_patterns: r.signal_patterns.unwrap_or_default(),
+        signal_cooldown_secs: r.signal_cooldown_secs,
         enabled: r.enabled.unwrap_or(true),
         created_at: t,
         updated_at: t,
@@ -104,6 +108,18 @@ pub async fn update_route(
     }
     if let Some(value) = req.enabled {
         r.enabled = value;
+    }
+    if req.burst_window_ms.is_some() {
+        r.burst_window_ms = req.burst_window_ms;
+    }
+    if req.context_limit.is_some() {
+        r.context_limit = req.context_limit;
+    }
+    if let Some(value) = req.signal_patterns {
+        r.signal_patterns = value;
+    }
+    if req.signal_cooldown_secs.is_some() {
+        r.signal_cooldown_secs = req.signal_cooldown_secs;
     }
     if req.target_agent_id.is_some() || req.target_agent.is_some() {
         let raw = req

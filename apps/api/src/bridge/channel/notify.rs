@@ -21,6 +21,7 @@ pub struct ChannelAlert {
 }
 
 pub async fn dispatch_alert(app: &App, alert: ChannelAlert) -> Api<Vec<AgentId>> {
+    let _ = alert.channel_id;
     let mut db = app.db.lock().await;
     let secretary = db
         .get_secretary_config()?
