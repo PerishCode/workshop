@@ -19,6 +19,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let db = Connection::open(path)?;
         crate::schema::migrate(&db)?;
+        crate::group::template::sync(&db)?;
         Ok(Self(db))
     }
     pub(crate) fn atomic<T>(&mut self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

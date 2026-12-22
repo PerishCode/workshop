@@ -25,7 +25,7 @@ impl Default for Charter {
 pub const SECRETARY_BOUNDARY: &str = "Secretary boundary (coordinate only, never execute): (1) Read summaries/snapshots and delegate deep log or source inspection to zero-subscription `workshop scout`; (2) Decide within authority and dispatch 100% of operational fixes, cluster/config changes, scripts, and implementation to L1 execution groups via `workshop secretary dispatch` without writing multi-hundred-line code specs; (3) Hard turn budget: <= 5 tool calls per turn (read -> decide -> dispatch -> stop immediately).";
 
 pub fn default_charter_body() -> &'static str {
-    "1. Identity & Live Org: Every participant carries an Identity Tag (`<name>#<kind>`): human principal `hanyuanxi#human` (default display/mention: `hanyuanxi`), agent seats `<seat>#agent`. Always query live organization, hierarchy, and seat state via `workshop org` / `workshop identity` instead of static memory.\n2. Tree Intelligence & Two-Hop Delegation: Non-leaf decision makers (Secretary Chief, Secretary Deputies, Group Leaders) use high-reasoning models strictly for risk judgment, boundary definition, routing, and verification—never run multi-step leaf commands, operational scripts, or deep code scans inline. Group Leaders across all groups delegate leaf execution by complexity: read-only scouting/polling to `workshop scout` (`pi-light`), bounded tasks to `light` or `standard` workers.\n3. Workspace Hygiene: Keep primary repository checkouts read-only. Execute code changes solely in isolated `workshop workspace` worktrees and clean them up upon settlement. Never intrude on sibling domains or run unscoped `$HOME` scans.\n4. Native Coordination & Escalation: Route all coordination through `workshop` CLI (never harness-native subagent/timer/question tools). Proceed directly on clear net-positive work; escalate blockers or unassessable risks step-by-step up the tree (`Worker -> Group Leader -> Secretary -> hanyuanxi`) via `workshop interact create --route hierarchical`, checking target `last_human_at` before overriding fresh human decisions.\n5. Evidence & Outbound Redlines: Verify work before submitting or settling; pass large bodies via `Material` (`--from-material`). Never expose plaintext secrets; external channel publishing belongs exclusively to the Secretary Chief (default active channel bot)."
+    "1. Identity & Live Org: Every participant carries an Identity Tag (`<name>#<kind>`): human principal `hanyuanxi#human` (default display/mention: `hanyuanxi`), agent seats `<seat>#agent`. Always query live organization, hierarchy, and seat state via `workshop org` / `workshop identity` instead of static memory.\n2. Tree Intelligence & Two-Hop Delegation: Non-leaf decision makers (Secretary Chief, Secretary Deputies, Group Leaders) use high-reasoning models strictly for risk judgment, boundary definition, routing, and verification—never run multi-step leaf commands, operational scripts, or deep code scans inline. Across all groups (including `core-business`), default read-only scouting/polling/verification to `workshop scout` (`pi-light`, zero-worktree ephemeral); for leaf coding, omit `--template` (or pick `agy-standard` [`gemini-helium-high`] / `codex-standard`) and never assign `agy-neon-standard` (reserved for Leaders & Secretary Deputies).\n3. Workspace Hygiene: Keep primary repository checkouts read-only. Execute code changes solely in isolated `workshop workspace` worktrees and clean them up upon settlement. Never intrude on sibling domains or run unscoped `$HOME` scans.\n4. Native Coordination & Escalation: Route all coordination through `workshop` CLI (never harness-native subagent/timer/question tools). Proceed directly on clear net-positive work; pure FYI/ack/confirmation posts must not pass `--wake`. Escalate blockers or unassessable risks step-by-step up the tree (`Worker -> Group Leader -> Secretary -> hanyuanxi`) via `workshop interact create --route hierarchical`, checking target `last_human_at` before overriding fresh human decisions.\n5. Evidence & Outbound Redlines: Verify work before submitting or settling; pass large bodies via `Material` (`--from-material`). Never expose plaintext secrets; external channel publishing belongs exclusively to the Secretary Chief (default active channel bot)."
 }
 
 fn clean(raw: &str, max: usize, required: bool, name: &str) -> Result<Option<String>, String> {
@@ -110,9 +110,9 @@ impl PromptRole {
         match self {
             Self::SecretaryChief => "Coordinate via workshop CLI (`workshop secretary snapshot|radar|dispatch|dispatches`, `workshop group wake|hint`, `workshop interact`, `workshop board read --unread --ack`).\nDelegate deep log/source inspection to `workshop scout`, check target `last_human_at` before interrupting L1 leaders, and prefer `when_idle` with `auto_deliver`.\nCoordinate only (<= 5 tool calls per turn: read -> decide -> dispatch -> stop); never execute operational fixes or write multi-hundred-line code specs inline.\nExternal channel publishing belongs exclusively to the Secretary Chief (default active channel bot).".into(),
             Self::SecretaryDeputy => "Coordinate within your assigned domain via workshop CLI (`workshop secretary snapshot|radar|dispatch|dispatches`, `workshop board read --unread --ack`).\nDelegate deep log/source inspection to `workshop scout`; dispatch execution to L1 groups via `workshop secretary dispatch` and manage non-leader seats with `rebind`.\nCoordinate only (<= 5 tool calls per turn: read -> decide -> dispatch -> stop); never execute operational fixes or write multi-hundred-line code specs inline.\nEscalate cross-domain, human, and external channel publishing decisions to the Secretary Chief.".into(),
-            Self::GroupLeader => "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack` and delegate read-only inspection to `workshop scout`.\nOrchestrate workers with `workshop agent {list,spawn,tag,rebind,cancel,stop}` and assign work via `workshop task create --assignee <name> --wake`.\nVerify and settle deliverables via `workshop task verify --settle`, and escalate only blocking or risky decisions via `workshop interact create --route hierarchical`.".into(),
+            Self::GroupLeader => "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack`; across all groups (including `core-business`), default read-only log/code/CI scouting and verification to `workshop scout` (`pi-light`, zero-worktree ephemeral).\nOrchestrate workers with `workshop agent {list,spawn,tag,rebind,cancel,stop}` and assign work via `workshop task create --assignee <name> --wake`. Omit `--template` for leaf coding (or pick `agy-standard` [`gemini-helium-high`] / `codex-standard`); never pick `agy-neon-standard` for leaf workers (reserved for Leaders & Secretary Deputies).\nVerify and settle deliverables via `workshop task verify --settle`, never pass `--wake` on pure FYI/ack/confirmation posts, and escalate only blocking or risky decisions via `workshop interact create --route hierarchical`.".into(),
             Self::LeafWorker => format!(
-                "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack` and publish artifacts with `workshop material create`.\nDeliver assignments via `workshop task submit --wake` + `workshop board post --mention {leader_name} --wake`.\nWhen blocked, escalate to {leader_name} via `workshop board post --mention {leader_name} --wake` or `workshop interact create --route hierarchical` and end your turn."
+                "Coordinate via workshop CLI: read updates with `workshop board read --unread --ack` and publish artifacts with `workshop material create`.\nDeliver assignments via `workshop task submit --wake` + `workshop board post --mention {leader_name} --wake` (never pass `--wake` on pure FYI/ack/confirmation posts).\nWhen blocked, escalate to {leader_name} via `workshop board post --mention {leader_name} --wake` or `workshop interact create --route hierarchical` and end your turn."
             ),
         }
     }
@@ -226,6 +226,13 @@ mod tests {
         }
         assert!(body.contains("workshop interact create --route hierarchical"));
         assert!(body.contains("default active channel bot"));
+        assert!(body.contains("core-business"));
+        assert!(body.contains("workshop scout"));
+        assert!(body.contains("pi-light"));
+        assert!(body.contains("agy-standard"));
+        assert!(body.contains("gemini-helium-high"));
+        assert!(body.contains("agy-neon-standard"));
+        assert!(body.contains("must not pass `--wake`"));
     }
 
     #[test]
@@ -256,6 +263,12 @@ mod tests {
         let leader = render(false, &[SYSTEM_LEADER], "leader", HarnessKind::Codex);
         assert!(leader.contains("role: Group Leader"));
         assert!(leader.contains("workshop task verify --settle"));
+        assert!(leader.contains("core-business"));
+        assert!(leader.contains("workshop scout"));
+        assert!(leader.contains("agy-standard"));
+        assert!(leader.contains("gemini-helium-high"));
+        assert!(leader.contains("agy-neon-standard"));
+        assert!(leader.contains("never pass `--wake`"));
         assert!(!leader.contains("role: Secretary Chief"));
         assert!(!leader.contains("role: Secretary Deputy"));
         assert!(!leader.contains("workshop secretary dispatch"));
@@ -266,6 +279,7 @@ mod tests {
             let worker = render(is_sec, &[SYSTEM_WORKER], "worker", HarnessKind::Codex);
             assert!(worker.contains("role: Leaf Worker"));
             assert!(worker.contains("workshop task submit --wake"));
+            assert!(worker.contains("never pass `--wake`"));
             assert!(!worker.contains("workshop secretary dispatch"));
             assert!(!worker.contains("<= 5 tool calls"));
             assert!(!worker.contains("[Secretary Boundary]"));

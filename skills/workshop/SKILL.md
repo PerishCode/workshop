@@ -29,4 +29,9 @@ When a new action comes up mid-task, read its guide before acting and follow its
 - When an upstream or human decision or approval is needed, ALWAYS create a structured card with `workshop interact create --route hierarchical` (alias for `escalate`). NEVER use free-text `@operator` board mentions.
 - Escalate ONLY for: (1) resource blocks, (2) risks you cannot assess, or (3) suspected local incremental optimization (资源阻塞 / 无法判定的风险 / 疑似局部渐进优化).
 
-Groups opt into bounded light-canary routing with `workshop group update --label routing:light-canary`. Use `pi-light` for investigation and verification scouts, then make bounded edits with `codex-light`. Groups without this label and groups carrying `core-business` remain on the Standard tier.
+## Agent routing and board discipline
+
+- **Read-only scouting (all groups, including `core-business`)**: Default to `workshop scout` (`pi-light`, zero-worktree ephemeral) for read-only log, code, CI investigation, and verification.
+- **Leaf coding tier**: Omit `--template` by default (or explicitly pick `agy-standard` [`gemini-helium-high`] or `codex-standard`); ordinary leaf workers MUST NOT use `agy-neon-standard` (reserved for non-leaf Leaders and Secretary Deputies).
+- **Zero-noise board discipline**: Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`.
+- Optional `routing:light-canary` (`workshop group update --label routing:light-canary`) opts bounded edits into `codex-light` only; scouting uses `workshop scout` regardless of group labels.

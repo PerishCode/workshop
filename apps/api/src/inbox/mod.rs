@@ -6,6 +6,7 @@ use std::{
 };
 use tokio::sync::watch;
 
+mod coalesce;
 mod format;
 mod hint;
 pub mod inspect;
@@ -56,10 +57,18 @@ struct Overdue {
     silent_secs: u64,
 }
 
+struct Snapshot {
+    first_at: Instant,
+    last_at: Instant,
+    refs: Vec<(GroupId, i64)>,
+}
+
 #[derive(Default)]
 struct InboxState {
     queues: HashMap<AgentId, Queue>,
     activity: HashMap<AgentId, Instant>,
+    timers: HashMap<AgentId, u64>,
+    seq: u64,
 }
 
 #[derive(Default)]
@@ -82,6 +91,14 @@ impl Inbox {
             items: Vec::new(),
             reminded: false,
         });
+        if item.seq > 0
+            && entry
+                .items
+                .iter()
+                .any(|e| e.item.group_id == item.group_id && e.item.seq == item.seq)
+        {
+            return;
+        }
         entry.items.push(Entry { item, materials });
     }
 
@@ -96,6 +113,7 @@ impl Inbox {
     pub fn drain_all(&self) -> HashMap<AgentId, DrainedQueue> {
         let mut state = self.state.lock().unwrap();
         state.activity.clear();
+        state.timers.clear();
         let mut out = HashMap::new();
         for (id, queue) in state.queues.drain() {
             let items = format::into_handoff_items(queue.items);
@@ -134,10 +152,50 @@ impl Inbox {
         let mut state = self.state.lock().unwrap();
         state.queues.remove(&agent_id);
         state.activity.remove(&agent_id);
+        state.timers.remove(&agent_id);
+    }
+
+    fn snapshot(&self, agent_id: AgentId) -> Option<Snapshot> {
+        let state = self.state.lock().unwrap();
+        let queue = state.queues.get(&agent_id)?;
+        let first = queue.items.first()?;
+        let last = queue.items.last()?;
+        let refs = queue
+            .items
+            .iter()
+            .map(|e| (e.item.group_id, e.item.seq))
+            .collect();
+        Some(Snapshot {
+            first_at: first.item.queued_at,
+            last_at: last.item.queued_at,
+            refs,
+        })
+    }
+
+    fn arm_timer(&self, agent_id: AgentId) -> Option<u64> {
+        let mut state = self.state.lock().unwrap();
+        if state.timers.contains_key(&agent_id) {
+            return None;
+        }
+        state.seq = state.seq.wrapping_add(1).max(1);
+        let token = state.seq;
+        state.timers.insert(agent_id, token);
+        Some(token)
+    }
+
+    fn take_timer(&self, agent_id: AgentId, token: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.timers.get(&agent_id) != Some(&token) {
+            return false;
+        }
+        state.timers.remove(&agent_id);
+        true
     }
 
     fn take(&self, agent_id: AgentId) -> Option<(Vec<Entry>, bool)> {
-        let queue = self.state.lock().unwrap().queues.remove(&agent_id)?;
+        let mut state = self.state.lock().unwrap();
+        state.timers.remove(&agent_id);
+        let queue = state.queues.remove(&agent_id)?;
         if queue.items.is_empty() {
             return None;
         }
@@ -242,6 +300,10 @@ pub async fn settle_empty_queued(app: &App, agent_id: AgentId) {
 }
 
 pub async fn flush(app: &App, agent_id: AgentId) {
+    flush_window(app, agent_id, coalesce::window()).await;
+}
+
+pub(super) async fn flush_window(app: &App, agent_id: AgentId, window: Duration) {
     if app.upgrade.draining().await {
         return;
     }
@@ -249,7 +311,7 @@ pub async fn flush(app: &App, agent_id: AgentId) {
         settle_empty_queued(app, agent_id).await;
         return;
     }
-    let (group_id, cursor) = {
+    let (group_id, cursor, wait) = {
         let db = app.db.lock().await;
         let Ok(Some(agent)) = db.get_agent(agent_id) else {
             app.inbox.clear(agent_id);
@@ -262,8 +324,14 @@ pub async fn flush(app: &App, agent_id: AgentId) {
         if !idle(agent.turn_state) {
             return;
         }
-        (agent.group_id, db.get_cursor(agent_id).ok().flatten())
+        let cursor = db.get_cursor(agent_id).ok().flatten();
+        let wait = coalesce::wait(app, &db, &agent, cursor.as_ref(), window);
+        (agent.group_id, cursor, wait)
     };
+    if let Some(wait) = wait {
+        coalesce::schedule(app, agent_id, wait, window);
+        return;
+    }
     let Some((mut items, reminded)) = app.inbox.take(agent_id) else {
         return;
     };

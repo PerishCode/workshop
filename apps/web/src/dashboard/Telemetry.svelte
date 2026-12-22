@@ -7,6 +7,7 @@ import Trackmix from "../views/group/Trackmix.svelte";
 import {
   efficiencyoption,
   groupoption,
+  harnessrows,
   hasusage,
   reliabilityoption,
   reliabilitytone,
@@ -169,6 +170,16 @@ let hasmetrics = $derived(Boolean(dashboard.usage.turns || dashboard.fleet.total
   </Panel>
 {/snippet}
 
+{#snippet spendmeta()}
+  <Line flow="fold" gap="0.3rem">
+    {#each harnessrows(dashboard) as row (row.key)}
+      <Tag tone={row.key === "pi" ? "ok" : row.key === "codex" ? "accent" : "neutral"}>
+        {row.label} · {row.turns} turns · {tokens(row.usage.total)}
+      </Tag>
+    {/each}
+  </Line>
+{/snippet}
+
 {#snippet spendpanel()}
   <Panel
     span={8}
@@ -177,12 +188,17 @@ let hasmetrics = $derived(Boolean(dashboard.usage.turns || dashboard.fleet.total
     badge={spendtag}
     tone="ok"
   >
-    <Chart
-      option={spendoption(dashboard)}
-      height="14rem"
-      empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
-      emptytext="No harness or model turns recorded yet"
-    />
+    <Stack gap="0.45rem">
+      <Chart
+        option={spendoption(dashboard)}
+        height="14rem"
+        empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
+        emptytext="No harness or model turns recorded yet"
+      />
+      {#if dashboard.usage.by_harness.length}
+        {@render spendmeta()}
+      {/if}
+    </Stack>
   </Panel>
 {/snippet}
 

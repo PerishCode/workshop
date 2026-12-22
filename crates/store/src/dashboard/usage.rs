@@ -97,6 +97,33 @@ pub(super) fn provider_key(agent: Option<&Agent>, turn: Option<&Turn>) -> Option
     )
 }
 
+pub(super) fn sort_buckets(map: BTreeMap<String, UsageBucket>) -> Vec<UsageBucket> {
+    let mut rows: Vec<UsageBucket> = map.into_values().collect();
+    rows.sort_by(|a, b| {
+        b.usage
+            .total
+            .cmp(&a.usage.total)
+            .then_with(|| b.turns.cmp(&a.turns))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    rows
+}
+
+pub(super) fn resolve_task_turn<'a>(
+    task: &Task,
+    by_agent: &HashMap<AgentId, Vec<&'a Turn>>,
+    now: OffsetDateTime,
+) -> Option<&'a Turn> {
+    let turns = by_agent.get(&task.assignee_agent_id)?;
+    let start = task.started_at.unwrap_or(task.created_at);
+    let end = task.settled_at.unwrap_or(task.updated_at);
+    turns
+        .iter()
+        .copied()
+        .filter(|turn| turn.ended_at.unwrap_or(now) >= start && turn.started_at <= end)
+        .max_by_key(|turn| turn.started_at)
+}
+
 pub(super) fn lane_sort_key(bucket: &UsageBucket) -> (u8, u8) {
     let lane = if bucket.key.starts_with("subscription") {
         0

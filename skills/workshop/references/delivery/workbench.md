@@ -32,7 +32,7 @@ workshop task submit --task <id> --summary "<result>" --material <material-id>
 workshop board post --body "<handoff>" --mention Leader --wake
 ```
 
-When blocked, post `@Leader` with `--wake` (or assign a `decide` task to `Leader`) and end your turn.
+When blocked, post `@Leader` with `--wake` (or assign a `decide` task to `Leader`) and end your turn. Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`.
 
 ## Charter, bylaws and prompts
 
@@ -53,15 +53,16 @@ Sessions report `in-sync` when their injected Charter and Bylaws revisions match
 
 ## Leader loop and orchestration shortcuts
 
-Use `dispatch` and `settle` to replace multi-call spawn/assign/verify/cleanup waves:
+Use `dispatch` and `settle` to replace multi-call spawn/assign/verify/cleanup waves, and `workshop scout` (`pi-light`, zero-worktree ephemeral) for read-only investigation and verification across all groups including `core-business`:
 
 ```sh
-workshop dispatch --name <w> --template <tpl> --branch <br> --title "<t>" --item P-1
+workshop scout --help
+workshop dispatch --name <w> --branch <br> --title "<t>" --item P-1
 workshop settle --task <id> --verdict "<ok>" --item P-1 --verify-cmd "<cmd>" --retire <w> --remove-worktree <path> --push
 workshop workspace push [--repo-root <path>] [--branch <br>] [--remote origin] [--timeout 15]
 ```
 
-Lower-level primitives (`workshop agent spawn|rebind|stop`, `workshop task create|verify|reject|settle`, `workshop board post`) remain available for custom steps. Before retiring a worktree, follow [finishing](finishing.md) and give concurrent writers [owned worktrees](worktrees.md).
+Omit `--template` for leaf coding (or pick `agy-standard` [`gemini-helium-high`] / `codex-standard`); never assign `agy-neon-standard` to ordinary leaf workers. Lower-level primitives (`workshop agent spawn|rebind|stop`, `workshop task create|verify|reject|settle`, `workshop board post`) remain available for custom steps. Before retiring a worktree, follow [finishing](finishing.md) and give concurrent writers [owned worktrees](worktrees.md).
 
 ## Project, item, and checkout surface
 
@@ -164,4 +165,9 @@ workshop secretary inspections [--limit 10]
 
 Active L1 groups labeled `resident` or `inspect:auto` are periodically audited by an ephemeral read-only inspector inside the Secretary group (0-token eligibility gate: non-draining, interval elapsed — default `4h` / `WORKSHOP_INSPECT_INTERVAL_SECS`, no running inspection, new Turn/Task activity since last inspection, and live quota >= 25%). Completed findings are saved as `blindspot-inspection` Materials in the Secretary group and surfaced in `secretary pulse` (`recent_inspections`).
 
-For a bounded light-canary experiment, opt in the group with `workshop group update --label routing:light-canary`. Leave `--template` and `--model` unset for automatic task-kind routing. Investigation and verification use `pi-light` when available, while implementation and repair use `codex-light` when available. A `pi-light` scout should inspect one module, report findings, and hand off a bounded edit to the worker. Default groups and groups labeled `core-business` stay on Standard.
+### Agent routing and board discipline
+
+- **Read-only scouting (all groups, including `core-business`)**: Default to `workshop scout` (`pi-light`, zero-worktree ephemeral) for read-only log, code, CI investigation, and verification. Inspect a focused scope, report findings, and hand off bounded edits to a leaf worker.
+- **Leaf coding tier**: Omit `--template` by default (or explicitly pick `agy-standard` [`gemini-helium-high`] or `codex-standard`); ordinary leaf workers MUST NOT use `agy-neon-standard` (reserved for non-leaf Leaders and Secretary Deputies).
+- **Zero-noise board discipline**: Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
+- **Optional `routing:light-canary` label**: `workshop group update --label routing:light-canary` opts bounded implementation and repair tasks into `codex-light` when available; default groups and groups labeled `core-business` stay on Standard leaf coding templates while still defaulting read-only scouting to `workshop scout`.

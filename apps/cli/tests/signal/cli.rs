@@ -378,3 +378,60 @@ fn closed_stdout_exits_cleanly() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn agent_spawn_task_kind_normalizes_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, log) = spawn_http(dir.path());
+    for (raw, want) in [
+        ("investigate", "investigate"),
+        ("VERIFY", "verify"),
+        ("implement", "implement"),
+        ("Repair", "repair"),
+        ("DECIDE", "decide"),
+    ] {
+        run_ok(
+            dir.path(),
+            &origin,
+            &[],
+            &[
+                "agent",
+                "spawn",
+                "--group",
+                GA,
+                "--name",
+                "Worker",
+                "--task-kind",
+                raw,
+            ],
+        );
+        let (line, body) = last(&log);
+        assert_eq!(line, format!("POST /api/v1/groups/{GA}/agents"));
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["task_kind"], want);
+    }
+    run_ok(
+        dir.path(),
+        &origin,
+        &[],
+        &["agent", "spawn", "--group", GA, "--name", "Plain"],
+    );
+    let plain: Value = serde_json::from_str(&last(&log).1).unwrap();
+    assert!(plain.get("task_kind").is_none());
+    let bad = run_cmd(
+        dir.path(),
+        &origin,
+        &[],
+        &[
+            "agent",
+            "spawn",
+            "--group",
+            GA,
+            "--name",
+            "Bad",
+            "--task-kind",
+            "bogus",
+        ],
+    );
+    assert!(!bad.status.success());
+}

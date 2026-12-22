@@ -106,4 +106,330 @@ mod tests {
         assert_eq!(value.canary.avg_duration_ms, 0);
         assert_eq!(value.canary.avg_billable_per_task, 0);
     }
+
+    fn make_group(db: &Store, title: &str, now: OffsetDateTime) -> Group {
+        let group = Group {
+            id: GroupId::new(),
+            parent_group_id: None,
+            title: title.into(),
+            goal: None,
+            scope: None,
+            bylaws_rev: 0,
+            labels: Vec::new(),
+            leader_agent_id: None,
+            status: GroupStatus::Active,
+            sort_order: None,
+            retired_at: None,
+            retire_reason: None,
+            hint_muted: false,
+            hint_until_human: false,
+            hint_snoozed_until: None,
+            hint_interval_mins: None,
+            hint_consecutive: 0,
+            last_hint_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.create_group(&group).unwrap();
+        group
+    }
+
+    fn make_agent(
+        db: &Store,
+        group_id: GroupId,
+        harness: HarnessKind,
+        model: &str,
+        provider_id: Option<ProviderId>,
+        now: OffsetDateTime,
+    ) -> Agent {
+        let agent = Agent {
+            id: AgentId::new(),
+            group_id,
+            template_id: None,
+            provider_id,
+            name: model.into(),
+            tags: vec![SYSTEM_WORKER.into()],
+            harness,
+            tier: Tier::Standard,
+            model: model.into(),
+            effort: Effort::Medium,
+            context: None,
+            cwd: None,
+            repo_root: None,
+            base_branch: None,
+            worktree_path: None,
+            branch: None,
+            active_lease: None,
+            turn_state: TurnState::Completed,
+            created_at: now,
+            retired_at: None,
+            retire_reason: None,
+        };
+        db.create_agent(&agent).unwrap();
+        agent
+    }
+
+    fn make_turn(
+        db: &mut Store,
+        agent: &Agent,
+        generation: u64,
+        harness: HarnessKind,
+        model: &str,
+        usage: TokenUsage,
+        start: OffsetDateTime,
+        end: OffsetDateTime,
+    ) {
+        let lease = db
+            .issue_lease(Lease {
+                id: LeaseId::new(),
+                agent_id: agent.id,
+                group_id: agent.group_id,
+                generation,
+                harness,
+                model: model.into(),
+                token_hash: LeaseId::new().to_string(),
+                thread_ref: None,
+                charter_rev: 0,
+                bylaws_rev: 0,
+                active: false,
+                started_at: start,
+                ended_at: Some(end),
+            })
+            .unwrap();
+        let mut turn = sample_turn(harness, usage);
+        turn.group_id = agent.group_id;
+        turn.agent_id = agent.id;
+        turn.lease_id = lease.id;
+        turn.model = model.into();
+        turn.started_at = start;
+        turn.ended_at = Some(end);
+        turn.ops_summary = Some(TurnOpsSummary::default());
+        db.create_turn(&turn).unwrap();
+    }
+
+    fn make_task(db: &Store, agent: &Agent, start: OffsetDateTime, end: OffsetDateTime) {
+        let task = Task {
+            id: TaskId::new(),
+            group_id: agent.group_id,
+            kind: TaskKind::Implement,
+            assignee_agent_id: agent.id,
+            issuer_agent_id: None,
+            status: TaskStatus::Settled,
+            repair_budget: 1,
+            repair_count: 0,
+            title: "t".into(),
+            summary: None,
+            material_ids: Vec::new(),
+            verdict: None,
+            item_id: None,
+            parent_task_id: None,
+            phase: TaskPhase::Done,
+            progress: None,
+            status_note: None,
+            steps: Vec::new(),
+            started_at: Some(start),
+            submitted_at: Some(end),
+            settled_at: Some(end),
+            created_at: start,
+            updated_at: end,
+        };
+        db.0.execute("INSERT INTO tasks(data) VALUES (?)", [json(&task).unwrap()])
+            .unwrap();
+    }
+
+    fn tok(input: u64, cached: u64, output: u64) -> TokenUsage {
+        TokenUsage {
+            input,
+            cached,
+            output,
+            total: input + output,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dashboard_reports_all_three_tracks_sorted_by_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path().join("state")).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let group = make_group(&db, "Tracks", now);
+        let provider = Provider {
+            id: ProviderId::new(),
+            name: "deepseek".into(),
+            harness: HarnessKind::Pi,
+            base_url: "https://example.invalid/v1".into(),
+            wire_api: WireApi::Responses,
+            has_api_key: false,
+            api_key_hint: String::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        db.create_provider(&provider).unwrap();
+        let agy = make_agent(
+            &db,
+            group.id,
+            HarnessKind::Antigravity,
+            "gemini-4-neon-high",
+            None,
+            now,
+        );
+        let codex = make_agent(
+            &db,
+            group.id,
+            HarnessKind::Codex,
+            "gpt-6.3-astra",
+            None,
+            now,
+        );
+        let pi = make_agent(
+            &db,
+            group.id,
+            HarnessKind::Pi,
+            "deepseek-flash",
+            Some(provider.id),
+            now,
+        );
+        let start = now - time::Duration::minutes(10);
+        let end = start + time::Duration::minutes(1);
+        make_turn(
+            &mut db,
+            &agy,
+            1,
+            HarnessKind::Antigravity,
+            "gemini-4-neon-high",
+            tok(200, 100, 20),
+            start,
+            end,
+        );
+        make_turn(
+            &mut db,
+            &codex,
+            1,
+            HarnessKind::Codex,
+            "gpt-6.3-astra",
+            tok(1000, 900, 50),
+            start,
+            end,
+        );
+        make_turn(
+            &mut db,
+            &pi,
+            1,
+            HarnessKind::Pi,
+            "deepseek-flash",
+            tok(500, 400, 30),
+            start,
+            end,
+        );
+        let dash = db
+            .dashboard_in_window(Some(group.id), DashboardWindow::Hours24)
+            .unwrap();
+        let harnesses: Vec<&str> = dash
+            .usage
+            .by_harness
+            .iter()
+            .map(|b| b.key.as_str())
+            .collect();
+        assert_eq!(harnesses, ["antigravity", "codex", "pi"]);
+        let models: Vec<&str> = dash.usage.by_model.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(
+            models,
+            [
+                "codex:gpt-6.3-astra",
+                "pi:deepseek-flash",
+                "antigravity:gemini-4-neon-high"
+            ]
+        );
+        assert_eq!(dash.usage.by_lane.len(), 2);
+        assert_eq!(dash.usage.by_provider.len(), 1);
+        assert_eq!(dash.usage.by_provider[0].label, "deepseek");
+        assert_eq!(dash.usage.total.total, 1050 + 530 + 220);
+    }
+
+    #[test]
+    fn rebind_preserves_turn_and_task_harness_attribution() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path().join("state")).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let group = make_group(&db, "Rebind", now);
+        let provider = Provider {
+            id: ProviderId::new(),
+            name: "deepseek".into(),
+            harness: HarnessKind::Pi,
+            base_url: "https://example.invalid/v1".into(),
+            wire_api: WireApi::Responses,
+            has_api_key: false,
+            api_key_hint: String::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        db.create_provider(&provider).unwrap();
+        let agent = make_agent(
+            &db,
+            group.id,
+            HarnessKind::Codex,
+            "gpt-6.3-astra",
+            None,
+            now,
+        );
+        let first_start = now - time::Duration::hours(2);
+        let first_end = first_start + time::Duration::minutes(5);
+        make_turn(
+            &mut db,
+            &agent,
+            1,
+            HarnessKind::Codex,
+            "gpt-6.3-astra",
+            tok(900, 600, 40),
+            first_start,
+            first_end,
+        );
+        make_task(&db, &agent, first_start, first_end);
+        let mut agent = db.get_agent(agent.id).unwrap().unwrap();
+        agent.harness = HarnessKind::Pi;
+        agent.model = "deepseek-flash".into();
+        agent.provider_id = Some(provider.id);
+        db.update_agent(&agent).unwrap();
+        let second_start = now - time::Duration::minutes(10);
+        let second_end = second_start + time::Duration::minutes(2);
+        make_turn(
+            &mut db,
+            &agent,
+            2,
+            HarnessKind::Pi,
+            "deepseek-flash",
+            tok(300, 100, 20),
+            second_start,
+            second_end,
+        );
+        make_task(&db, &agent, second_start, second_end);
+        let dash = db
+            .dashboard_in_window(Some(group.id), DashboardWindow::Hours24)
+            .unwrap();
+        let codex = dash
+            .usage
+            .by_harness
+            .iter()
+            .find(|b| b.key == "codex")
+            .unwrap();
+        let pi = dash
+            .usage
+            .by_harness
+            .iter()
+            .find(|b| b.key == "pi")
+            .unwrap();
+        assert_eq!((codex.turns, codex.settled_tasks), (1, 1));
+        assert_eq!((pi.turns, pi.settled_tasks), (1, 1));
+        assert_eq!(dash.usage.by_provider[0].settled_tasks, 1);
+        let models: Vec<(&str, u64)> = dash
+            .usage
+            .by_model
+            .iter()
+            .map(|b| (b.key.as_str(), b.settled_tasks))
+            .collect();
+        assert_eq!(
+            models,
+            [("codex:gpt-6.3-astra", 1), ("pi:deepseek-flash", 1)]
+        );
+    }
 }

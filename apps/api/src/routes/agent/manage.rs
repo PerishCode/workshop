@@ -15,6 +15,14 @@ fn bad_gateway(msg: &str) -> Failure {
 fn clean_reason(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
+fn secretary_scout(mode: &Mode, db: &Store, id: GroupId, target: &Agent) -> bool {
+    matches!(
+        mode.secretary_member(db),
+        Ok(Some((_, group))) if group.id == id
+    ) && !target.is_leader()
+        && target.tags.iter().any(|tag| tag == "scout")
+        && target.tags.iter().any(|tag| tag == "read-only")
+}
 fn mark_retired(
     app: &App,
     db: &mut Store,
@@ -171,9 +179,14 @@ pub async fn stop(
     let opts = input.map(|Json(v)| v).unwrap_or_default();
     let a = {
         let db = app.db.lock().await;
-        let caller = mode.operator_or_leader_or_parent(&db, id)?;
         let target = agent(&db, id, aid)?;
         ensure_active(&target)?;
+        let scout = secretary_scout(&mode, &db, id, &target);
+        let caller = if scout {
+            None
+        } else {
+            mode.operator_or_leader_or_parent(&db, id)?
+        };
         if caller.as_ref().is_some_and(|c| c.group_id == id) && target.is_leader() {
             return Err(StatusCode::FORBIDDEN.into());
         }
@@ -212,8 +225,10 @@ pub async fn retire(
     let reason = clean_reason(input.and_then(|Json(v)| v.reason));
     let target = {
         let db = app.db.lock().await;
-        mode.operator_or_leader(&db, id)?;
         let target = agent(&db, id, aid)?;
+        if !secretary_scout(&mode, &db, id, &target) {
+            mode.operator_or_leader(&db, id)?;
+        }
         if target.is_leader() {
             return Err(bad_request("leader cannot retire itself"));
         }

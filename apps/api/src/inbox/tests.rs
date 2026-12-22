@@ -338,3 +338,163 @@ fn inspection_summary_uses_first_finding_without_heading() {
         "The alert is stale and unowned."
     );
 }
+
+#[test]
+fn enqueue_deduplicates_matching_group_seq() {
+    let inbox = Inbox::default();
+    let gid = GroupId::new();
+    let aid = AgentId::new();
+    let now = Instant::now();
+    inbox.enqueue(aid, sample_item(gid, 5, now), vec![]);
+    inbox.enqueue(aid, sample_item(gid, 5, now), vec![]);
+    inbox.enqueue(aid, sample_item(gid, 6, now), vec![]);
+    let (items, _) = inbox.take(aid).unwrap();
+    let seqs: Vec<i64> = items.iter().map(|e| e.item.seq).collect();
+    assert_eq!(seqs, vec![5, 6]);
+}
+
+#[test]
+fn coalesce_delay_bounds_quiet_gap_and_caps_starvation() {
+    let start = Instant::now();
+    let win = Duration::from_millis(2500);
+    assert_eq!(
+        coalesce::delay(start, start, start, win),
+        Some(Duration::from_millis(2500))
+    );
+    let mid = start + Duration::from_millis(1200);
+    assert_eq!(
+        coalesce::delay(start, mid, start + Duration::from_millis(2500), win),
+        Some(Duration::from_millis(1200))
+    );
+    let late = start + Duration::from_millis(4000);
+    assert_eq!(
+        coalesce::delay(start, late, start + Duration::from_millis(4000), win),
+        Some(Duration::from_millis(1000))
+    );
+    assert_eq!(
+        coalesce::delay(start, late, start + Duration::from_millis(5000), win),
+        None
+    );
+    assert_eq!(coalesce::delay(start, start, start, Duration::ZERO), None);
+}
+
+fn seed_seat(db: &mut Store, gid: GroupId, name: &str, tags: Vec<&str>) -> Agent {
+    let now = Clock::now_utc();
+    let agent = Agent {
+        id: AgentId::new(),
+        group_id: gid,
+        template_id: None,
+        provider_id: None,
+        name: name.into(),
+        tags: tags.into_iter().map(String::from).collect(),
+        harness: HarnessKind::Codex,
+        tier: Tier::Standard,
+        model: "test".into(),
+        effort: Effort::Medium,
+        context: None,
+        cwd: None,
+        repo_root: None,
+        base_branch: None,
+        worktree_path: None,
+        branch: None,
+        active_lease: None,
+        turn_state: TurnState::Completed,
+        created_at: now,
+        retired_at: None,
+        retire_reason: None,
+    };
+    let lease = Lease {
+        id: LeaseId::new(),
+        agent_id: agent.id,
+        group_id: gid,
+        generation: 1,
+        harness: HarnessKind::Codex,
+        model: "test".into(),
+        token_hash: "h".into(),
+        thread_ref: None,
+        charter_rev: 1,
+        bylaws_rev: 0,
+        active: true,
+        started_at: now,
+        ended_at: None,
+    };
+    db.create_agent(&agent).unwrap();
+    db.issue_lease(lease).unwrap();
+    db.get_agent(agent.id).unwrap().unwrap()
+}
+
+fn append_origin_post(db: &mut Store, gid: GroupId, origin: PostOrigin, author: &str) -> Post {
+    db.append_post(Post {
+        id: PostId::new(),
+        seq: 0,
+        group_id: gid,
+        author_agent_id: None,
+        author_label: author.into(),
+        origin,
+        system_event: None,
+        body: format!("{author} ping"),
+        mentions: vec![],
+        woke_agent_ids: vec![],
+        material_ids: vec![],
+        created_at: Clock::now_utc(),
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn non_leaf_debounces_agent_wakes_and_flushes_human_or_leaf_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_app(dir.path());
+    let group = sample_group(vec![]);
+    let (leader, deputy, worker, agent_post, human_post) = {
+        let mut db = app.db.lock().await;
+        db.create_group(&group).unwrap();
+        let leader = seed_seat(&mut db, group.id, "Leader", vec![SYSTEM_LEADER]);
+        let deputy = seed_seat(
+            &mut db,
+            group.id,
+            "Deputy",
+            vec![SYSTEM_WORKER, "secretary:deputy"],
+        );
+        let worker = seed_seat(&mut db, group.id, "Worker", vec![SYSTEM_WORKER]);
+        let ap = append_origin_post(&mut db, group.id, PostOrigin::Agent, "Worker");
+        let hp = append_origin_post(&mut db, group.id, PostOrigin::Human, HUMAN_HANDLE);
+        (leader, deputy, worker, ap, hp)
+    };
+    let win = Duration::from_millis(90);
+    app.inbox.enqueue(
+        leader.id,
+        sample_item(group.id, agent_post.seq, Instant::now()),
+        vec![],
+    );
+    flush_window(&app, leader.id, win).await;
+    assert!(app.inbox.has_items(leader.id));
+    assert!(app.inbox.arm_timer(leader.id).is_none());
+
+    app.inbox.enqueue(
+        deputy.id,
+        sample_item(group.id, agent_post.seq, Instant::now()),
+        vec![],
+    );
+    flush_window(&app, deputy.id, win).await;
+    assert!(app.inbox.has_items(deputy.id));
+
+    app.inbox.enqueue(
+        leader.id,
+        sample_item(group.id, human_post.seq, Instant::now()),
+        vec![],
+    );
+    flush_window(&app, leader.id, win).await;
+    assert!(!app.inbox.has_items(leader.id));
+
+    app.inbox.enqueue(
+        worker.id,
+        sample_item(group.id, agent_post.seq, Instant::now()),
+        vec![],
+    );
+    flush_window(&app, worker.id, win).await;
+    assert!(!app.inbox.has_items(worker.id));
+
+    tokio::time::sleep(Duration::from_millis(140)).await;
+    assert!(!app.inbox.has_items(deputy.id));
+}

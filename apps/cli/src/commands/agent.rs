@@ -72,6 +72,9 @@ pub enum Agent {
         #[serde(skip)]
         #[arg(long, alias = "checkout-id")]
         checkout: Option<Uuid>,
+        #[arg(long, value_enum, ignore_case = true)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_kind: Option<task::Taskkind>,
     },
     Tag {
         #[command(flatten)]

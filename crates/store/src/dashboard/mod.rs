@@ -232,7 +232,9 @@ impl Store {
         let mut leader_direct_edits: u64 = 0;
         let mut max_context: u64 = 0;
         let mut step_loads: Vec<u64> = Vec::with_capacity(turns.len());
+        let mut turns_by_agent: HashMap<AgentId, Vec<&Turn>> = HashMap::new();
         for (turn, summary) in turns.iter().zip(summaries.iter()) {
+            turns_by_agent.entry(turn.agent_id).or_default().push(turn);
             let dur = duration_ms(turn.started_at, turn.ended_at.unwrap_or(now));
             let usage = normalized_usage(turn);
             total.add(&usage);
@@ -281,10 +283,13 @@ impl Store {
             let Some(agent) = agent_map.get(&task.assignee_agent_id).copied() else {
                 continue;
             };
-            let hkey = agent.harness.slug().to_string();
+            let matched = resolve_task_turn(task, &turns_by_agent, now);
+            let harness = matched.map_or(agent.harness, |t| t.harness);
+            let model = matched.map_or(&agent.model, |t| &t.model);
+            let hkey = harness.slug().to_string();
             task_at(&mut by_harness, hkey.clone(), hkey, task);
-            let mkey = format!("{}:{}", agent.harness.slug(), agent.model);
-            task_at(&mut by_model, mkey, agent.model.clone(), task);
+            let mkey = format!("{}:{}", harness.slug(), model);
+            task_at(&mut by_model, mkey, model.clone(), task);
             let gkey = task.group_id.to_string();
             let glabel = titles
                 .get(&task.group_id)
@@ -299,7 +304,7 @@ impl Store {
             task_at(&mut by_role, rkey.into(), rlabel.into(), task);
             let tkey = agent.tier.slug().to_string();
             task_at(&mut by_tier, tkey, tier_label(agent.tier).into(), task);
-            let (lkey, llabel) = lane(Some(agent), None);
+            let (lkey, llabel) = lane(Some(agent), matched);
             task_at(&mut by_lane, lkey.into(), llabel.into(), task);
             let ltkey = format!("{lkey}:{}", agent.tier.slug());
             task_at(
@@ -308,7 +313,7 @@ impl Store {
                 format!("{llabel} · {}", tier_label(agent.tier)),
                 task,
             );
-            if let Some(pkey) = provider_key(Some(agent), None) {
+            if let Some(pkey) = provider_key(Some(agent), matched) {
                 let plabel = provider_label(Some(agent), &pkey, &provider_names);
                 task_at(&mut by_provider, pkey, plabel, task);
             }
@@ -345,8 +350,8 @@ impl Store {
                 total: total.clone(),
                 turns: turn_count,
                 by_harness: by_harness.into_values().collect(),
-                by_model: by_model.into_values().collect(),
-                by_group: by_group.into_values().collect(),
+                by_model: sort_buckets(by_model),
+                by_group: sort_buckets(by_group),
                 by_role: by_role.into_values().collect(),
                 by_tier: tiers,
                 by_lane: lanes,

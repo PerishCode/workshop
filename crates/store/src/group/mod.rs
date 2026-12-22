@@ -494,3 +494,4 @@ mod charter;
 mod inspect;
 mod interact;
 mod secretary;
+pub(crate) mod template;

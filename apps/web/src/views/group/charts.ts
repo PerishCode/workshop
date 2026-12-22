@@ -6,11 +6,15 @@ export function hasusage(dash: Dashboard): boolean {
   return dash.usage.turns > 0 || dash.usage.total.total > 0;
 }
 
+function uncached(usage: { input: number; cached: number }): number {
+  return Math.max(0, usage.input - usage.cached);
+}
+
 export function tokenoption(dash: Dashboard): Option {
   const usage = dash.usage.total;
   return donutoption({
     items: [
-      { name: "Input", value: usage.input, tone: "accent" },
+      { name: "Uncached", value: uncached(usage), tone: "accent" },
       { name: "Cached", value: usage.cached, tone: "ok" },
       { name: "Output", value: usage.output, tone: "warn" },
     ],
@@ -21,17 +25,61 @@ export function tokenoption(dash: Dashboard): Option {
   });
 }
 
-function bucketrows(rows: Bucket[]): Bucket[] {
-  return rows.slice(0, 8);
+function byusage(rows: Bucket[]): Bucket[] {
+  return [...rows].sort((a, b) => b.usage.total - a.usage.total || b.turns - a.turns || a.key.localeCompare(b.key));
+}
+
+function harnessof(row: Bucket): string {
+  const sep = row.key.indexOf(":");
+  return sep > 0 ? row.key.slice(0, sep) : row.key;
+}
+
+export function harnessrows(dash: Dashboard): Bucket[] {
+  return byusage(dash.usage.by_harness);
+}
+
+function bucketrows(rows: Bucket[], limit = 8): Bucket[] {
+  return byusage(rows).slice(0, limit);
+}
+
+function spendrows(dash: Dashboard, limit = 8): Bucket[] {
+  const source = dash.usage.by_model.length ? dash.usage.by_model : dash.usage.by_harness;
+  const sorted = byusage(source);
+  if (sorted.length <= limit) return sorted;
+  const chosen: Bucket[] = [];
+  const seen = new Set<string>();
+  const picked = new Set<string>();
+  for (const row of sorted) {
+    const harness = harnessof(row);
+    if (seen.has(harness) || chosen.length >= limit) continue;
+    seen.add(harness);
+    picked.add(row.key);
+    chosen.push(row);
+  }
+  for (const row of sorted) {
+    if (chosen.length >= limit) break;
+    if (picked.has(row.key)) continue;
+    picked.add(row.key);
+    chosen.push(row);
+  }
+  return byusage(chosen);
 }
 
 function bucketmeta(rows: Bucket[]): string[] {
   return rows.map((row) => `${row.turns} turns · ${duration(row.duration_ms)}`);
 }
 
+function modelmeta(rows: Bucket[]): string[] {
+  return rows.map((row) => {
+    const sep = row.key.indexOf(":");
+    const prefix = sep > 0 ? `${row.key.slice(0, sep)} · ` : "";
+    return `${prefix}${row.turns} turns · ${duration(row.duration_ms)}`;
+  });
+}
+
 export function spendoption(dash: Dashboard): Option {
-  const rows = bucketrows(dash.usage.by_model.length ? dash.usage.by_model : dash.usage.by_harness);
-  const meta = bucketmeta(rows);
+  const rows = spendrows(dash);
+  const meta = modelmeta(rows);
   return baroption({
     categories: rows.map((row) => row.label),
     horizontal: true,
@@ -39,7 +87,7 @@ export function spendoption(dash: Dashboard): Option {
     unit: "tokens",
     legend: true,
     series: [
-      { name: "Input", data: rows.map((row) => row.usage.input), tone: "accent", meta },
+      { name: "Uncached", data: rows.map((row) => uncached(row.usage)), tone: "accent", meta },
       { name: "Cached", data: rows.map((row) => row.usage.cached), tone: "ok", meta },
       { name: "Output", data: rows.map((row) => row.usage.output), tone: "warn", meta },
     ],
@@ -56,7 +104,7 @@ export function groupoption(dash: Dashboard): Option {
     unit: "tokens",
     legend: true,
     series: [
-      { name: "Input", data: rows.map((row) => row.usage.input), tone: "accent", meta },
+      { name: "Uncached", data: rows.map((row) => uncached(row.usage)), tone: "accent", meta },
       { name: "Cached", data: rows.map((row) => row.usage.cached), tone: "ok", meta },
       { name: "Output", data: rows.map((row) => row.usage.output), tone: "warn", meta },
     ],

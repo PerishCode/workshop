@@ -195,7 +195,18 @@ pub async fn spawn(
     let quota = app.quota.snapshot().await;
     let (mut a, linked_item, linked_checkout, repos, item_key, routing_warning) = {
         let mut db = app.db.lock().await;
-        mode.operator_or_leader(&db, id)?;
+        let scout = input.task_kind == Some(TaskKind::Investigate)
+            && input.template.as_deref() == Some("pi-light")
+            && !input.worktree
+            && input.tags.iter().any(|tag| tag == "scout")
+            && input.tags.iter().any(|tag| tag == "read-only")
+            && matches!(
+                mode.secretary_member(&db),
+                Ok(Some((_, group))) if group.id == id
+            );
+        if !scout {
+            mode.operator_or_leader(&db, id)?;
+        }
         crate::routes::group::ensure_active(&db, id)?;
         let group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
         if input.name.trim().is_empty() || is_reserved_agent_name(&input.name) {
@@ -235,6 +246,7 @@ pub async fn spawn(
                 fallback_default: false,
             },
         )?;
+        routing::enforce_leaf_template(&db, a.template_id, &a.tags)?;
         routing::enforce_model_policy(&db, &group, &a.model, &a.tags)?;
         let routing_warning = routing_warning(&warning_input, &group, a.tier);
         let (li, lc) = project::inherit_spawn(&db, id, &mut a, input.item_id, input.checkout_id)?;

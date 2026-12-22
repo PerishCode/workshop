@@ -12,7 +12,6 @@ fn authed(env: &Env, method: Method, path: &str, token: &str) -> RequestBuilder 
 fn text(v: &Value, key: &str) -> String {
     v.pointer(key).unwrap().as_str().unwrap().to_string()
 }
-
 async fn as_post(env: &Env, tok: &str, path: &str, body: Value) -> u16 {
     env.send_raw(authed(env, Method::POST, path, tok).json(&body))
         .await
@@ -498,3 +497,4 @@ mod human;
 mod inspect;
 mod office;
 mod org;
+mod scout;

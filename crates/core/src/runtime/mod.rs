@@ -275,6 +275,26 @@ impl Turn {
     }
 }
 
+impl HarnessKind {
+    pub fn infer(model: &str) -> Self {
+        let lower = model.trim().to_ascii_lowercase();
+        if lower.starts_with("gpt-")
+            || lower.starts_with("codex")
+            || lower.starts_with("o1")
+            || lower.starts_with("o3")
+            || lower.starts_with("o4")
+        {
+            Self::Codex
+        } else if lower.starts_with("gemini-") || lower.starts_with("claude-") {
+            Self::Antigravity
+        } else if lower.starts_with("deepseek-") || lower.contains('/') {
+            Self::Pi
+        } else {
+            Self::Codex
+        }
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct TurnWire {
     id: TurnId,
@@ -282,7 +302,8 @@ struct TurnWire {
     agent_id: AgentId,
     lease_id: LeaseId,
     template_id: Option<TemplateId>,
-    harness: HarnessKind,
+    #[serde(default)]
+    harness: Option<HarnessKind>,
     model: String,
     state: TurnState,
     #[serde(default)]
@@ -327,7 +348,7 @@ impl<'de> serde::Deserialize<'de> for Turn {
             agent_id: w.agent_id,
             lease_id: w.lease_id,
             template_id: w.template_id,
-            harness: w.harness,
+            harness: w.harness.unwrap_or_else(|| HarnessKind::infer(&w.model)),
             model: w.model,
             state: w.state,
             origin,
@@ -434,5 +455,35 @@ mod tests {
         assert_eq!(decoded.steers[0].tool_index, 2);
         assert_eq!(decoded.steers[0].output_offset, Some(7));
         assert_eq!(decoded.prompt, "Initial prompt");
+    }
+
+    #[test]
+    fn infers_missing_turn_harness_from_model() {
+        let cases = [
+            ("gpt-6.3-astra", HarnessKind::Codex),
+            ("codex-mini", HarnessKind::Codex),
+            ("gemini-4-neon-high", HarnessKind::Antigravity),
+            ("claude-sonnet-5-5-medium", HarnessKind::Antigravity),
+            ("deepseek-flash", HarnessKind::Pi),
+            ("openrouter/model", HarnessKind::Pi),
+        ];
+        for (model, expected) in cases {
+            assert_eq!(HarnessKind::infer(model), expected);
+            let raw = serde_json::json!({
+                "id": TurnId::new(),
+                "group_id": GroupId::new(),
+                "agent_id": AgentId::new(),
+                "lease_id": LeaseId::new(),
+                "template_id": null,
+                "model": model,
+                "state": "completed",
+                "usage": TokenUsage::default(),
+                "started_at": "2026-12-19T00:00:00Z",
+                "ended_at": "2026-12-19T00:01:00Z",
+                "error": null
+            });
+            let turn: Turn = serde_json::from_value(raw).unwrap();
+            assert_eq!(turn.harness, expected);
+        }
     }
 }

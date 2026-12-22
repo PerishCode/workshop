@@ -46,6 +46,31 @@ pub(crate) fn enforce_model_policy(
     ))
 }
 
+pub(crate) fn enforce_leaf_template(
+    db: &Store,
+    template_id: Option<TemplateId>,
+    tags: &[String],
+) -> Api<()> {
+    if tags
+        .iter()
+        .any(|t| t == SYSTEM_LEADER || t.starts_with("secretary:"))
+    {
+        return Ok(());
+    }
+    let Some(tid) = template_id else {
+        return Ok(());
+    };
+    let Some(tpl) = db.get_template(tid)? else {
+        return Ok(());
+    };
+    if tpl.name == "agy-neon-standard" {
+        return Err(bad_request(
+            "agy-neon-standard is reserved for Group Leaders and Secretary Deputies; omit --template or use agy-standard (gemini-helium-high) / codex-standard for leaf workers",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn leader_name(value: Option<String>) -> String {
     value
         .map(|name| name.trim().to_string())

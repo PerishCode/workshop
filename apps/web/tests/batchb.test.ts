@@ -11,6 +11,8 @@ import Templates from "@/views/Templates.svelte";
 import { demodashboard, demoharnesses } from "@/lib/fixture";
 import { ctxlabel, datetime, defaultmodel, geminimodel, harnessmodels, modelerror } from "@/lib/format";
 import Harnesses from "@/views/Harnesses.svelte";
+import Telemetry from "@/dashboard/Telemetry.svelte";
+import { groupoption, spendoption, tokenoption } from "@/views/group/charts";
 import { Store, view } from "@/lib/store";
 
 function panel() {
@@ -433,4 +435,65 @@ it("bounds the localStorage ring buffer, survives reload, scrubs secrets, and ac
   const after = new Ring(storage, maxentries, maxbytes);
   expect(after.take()?.duration_ms).toBe(3100);
   expect(after.take()).toBeUndefined();
+});
+
+it("renders codex, pi and antigravity tracks without alphabetical truncation or double counting", () => {
+  const { dashboard } = panel();
+  const bucket = (key: string, label: string, turns: number, input: number, cached: number, output: number) => ({
+    key,
+    label,
+    turns,
+    usage: { input, cached, output, total: input + output },
+    duration_ms: 1000,
+  });
+  const agy = Array.from({ length: 9 }, (unused, index) => {
+    void unused;
+    return bucket(`antigravity:gemini-${index}`, `gemini-${index}`, 10 + index, 500 + index * 50, 400, 10);
+  });
+  const models = [
+    ...agy,
+    bucket("codex:gpt-6.3-astra", "gpt-6.3-astra", 388, 8000, 7900, 20),
+    bucket("pi:deepseek-flash", "deepseek-flash", 75, 400, 300, 5),
+  ];
+  const harnesses = [
+    bucket("antigravity", "antigravity", 1800, 2400, 2300, 20),
+    bucket("codex", "codex", 398, 8000, 7900, 20),
+    bucket("pi", "pi", 75, 400, 300, 5),
+  ];
+  const rich = {
+    ...dashboard,
+    usage: {
+      ...dashboard.usage,
+      total: { input: 10800, cached: 10500, output: 45, total: 10845 },
+      turns: 2273,
+      by_harness: harnesses,
+      by_model: models,
+      by_group: Array.from({ length: 10 }, (unused, index) => {
+        void unused;
+        return bucket(`g${index}`, `Group ${index}`, 1, 100 * (index + 1), 50, 10);
+      }),
+      by_lane: [
+        { ...harnesses[0], key: "subscription", label: "Subscription", billable_tokens: 240 },
+        { ...harnesses[2], key: "external_api", label: "External API", billable_tokens: 105 },
+      ],
+      by_provider: [{ ...harnesses[2], key: "deepseek", label: "deepseek", billable_tokens: 105 }],
+    },
+  };
+  type Baropt = { "yAxis": { data: string[] }; series: { name: string; data: number[] }[] };
+  const spend = spendoption(rich) as Baropt;
+  expect(spend["yAxis"].data[0]).toBe("gpt-6.3-astra");
+  expect(spend["yAxis"].data).toContain("deepseek-flash");
+  expect(spend.series[0]).toMatchObject({ name: "Uncached", data: expect.arrayContaining([100]) });
+  const grp = groupoption(rich) as Baropt;
+  expect(grp["yAxis"].data[0]).toBe("Group 9");
+  const donut = tokenoption(rich) as { series: { data: { name: string; value: number }[] }[] };
+  expect(donut.series[0].data.map((item) => [item.name, item.value])).toEqual([
+    ["Uncached", 300],
+    ["Cached", 10500],
+    ["Output", 45],
+  ]);
+  const html = render(Telemetry, { props: { dashboard: rich } }).body;
+  for (const text of ["codex · 398 turns", "antigravity · 1800 turns", "pi · 75 turns", "deepseek"]) {
+    expect(html).toContain(text);
+  }
 });
