@@ -1,27 +1,6 @@
 use super::{agent as agents, *};
+use crate::routes::agent::routing;
 use std::path::PathBuf;
-fn parent_label((_, group): &(Agent, Group)) -> String {
-    format!("Parent · {}", group.title)
-}
-fn parse_parent(value: &str) -> Api<GroupId> {
-    value
-        .parse::<GroupId>()
-        .map_err(|_| StatusCode::BAD_REQUEST.into())
-}
-fn fork_prompt(
-    boundary: Option<&str>,
-    mode: Option<&str>,
-    handoff: &str,
-    mission: Option<&str>,
-) -> Option<String> {
-    let prefix = boundary?;
-    Some(match (mode, mission) {
-        (Some("snapshot"), Some(mission)) => format!("{prefix}\n{handoff}\n\n{mission}"),
-        (_, Some(mission)) => format!("{prefix}\n\n{mission}"),
-        (Some("snapshot"), None) => format!("{prefix}\n{handoff}"),
-        (_, None) => prefix.to_string(),
-    })
-}
 fn visible_groups(mode: &Mode, db: &Store, lease: &Lease) -> Api<Vec<Group>> {
     let group = db.get_group(lease.group_id)?.ok_or(StatusCode::NOT_FOUND)?;
     if mode.is_secretary_for_l1(db, &group)? || mode.secretary_member(db).is_ok() {
@@ -91,7 +70,7 @@ pub async fn list(State(app): State<App>, mode: Mode, Query(q): Query<ListQuery>
     };
     if let Some(parent) = q.parent_id.as_deref() {
         let parent = (parent != "root")
-            .then(|| parse_parent(parent))
+            .then(|| crate::routes::agent::routing::parse_parent(parent))
             .transpose()?;
         items.retain(|g| g.parent_group_id == parent);
     }
@@ -194,18 +173,18 @@ pub async fn create(
     } else if caller.is_some() && !secretary {
         return Err(StatusCode::FORBIDDEN.into());
     }
+    let labels =
+        normalize_labels(input.labels.clone()).map_err(|e| Failure(StatusCode::BAD_REQUEST, e))?;
     let now = Clock::now_utc();
     let group_id = GroupId::new();
     let inherited = source.as_ref().map(|(agent, _)| agent);
-    let source_thread = if let Some((agent, _)) = source.as_ref() {
-        let db = app.db.lock().await;
-        agent
-            .active_lease
-            .and_then(|id| db.get_lease(id).ok().flatten())
-            .and_then(|lease| lease.thread_ref)
-    } else {
-        None
-    };
+    let sanitize_fork = crate::routes::agent::routing::sanitize_fork(
+        inherited,
+        input.template_id.is_none() && input.template.is_none() && input.model.is_none(),
+        &labels,
+    );
+    let source_thread =
+        crate::routes::agent::routing::source_thread(&*app.db.lock().await, source.as_ref())?;
     let handoff = if let Some((_, group)) = source.as_ref() {
         let db = app.db.lock().await;
         let turns = db.list_turns_page(group.id, None, None, None, 3)?.items;
@@ -241,7 +220,7 @@ pub async fn create(
         )
     });
     let prompt = if source.is_some() && input.wake != Some(false) {
-        fork_prompt(
+        crate::routes::agent::routing::fork_prompt(
             boundary.as_deref(),
             fork_mode,
             &handoff,
@@ -274,13 +253,37 @@ pub async fn create(
     } else {
         input.cwd.clone()
     };
-    let leader_name = input
-        .leader_name
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Leader".into());
+    let leader_name = crate::routes::agent::routing::leader_name(input.leader_name);
     let mut leader = {
         let db = app.db.lock().await;
+        let sanitized = if sanitize_fork {
+            db.find_template("agy-neon-standard")?
+                .or(db.find_template("agy-standard")?)
+                .map(|template| (Some(template.id), Some(template.model)))
+                .unwrap_or((None, Some("gemini-4-neon-high".into())))
+        } else {
+            (inherited_template, inherited.map(|a| a.model.clone()))
+        };
+        let model = if sanitize_fork {
+            sanitized.1
+        } else {
+            input.model.or_else(|| inherited.map(|a| a.model.clone()))
+        };
+        let harness = input.harness.or_else(|| {
+            (!sanitize_fork)
+                .then(|| inherited.map(|a| a.harness))
+                .flatten()
+        });
+        let tier = input.tier.or_else(|| {
+            (!sanitize_fork)
+                .then(|| inherited.map(|a| a.tier))
+                .flatten()
+        });
+        let effort = input.effort.or_else(|| {
+            (!sanitize_fork)
+                .then(|| inherited.map(|a| a.effort))
+                .flatten()
+        });
         agents::build(
             &db,
             group_id,
@@ -288,14 +291,14 @@ pub async fn create(
                 name: leader_name,
                 system_tag: SYSTEM_LEADER,
                 tags: input.tags,
-                template_id: inherited_template,
-                template: input.template,
+                template_id: sanitized.0,
+                template: if sanitize_fork { None } else { input.template },
                 provider_id: inherited_provider,
                 provider: input.provider,
-                harness: input.harness.or_else(|| inherited.map(|a| a.harness)),
-                tier: input.tier.or_else(|| inherited.map(|a| a.tier)),
-                model: input.model.or_else(|| inherited.map(|a| a.model.clone())),
-                effort: input.effort.or_else(|| inherited.map(|a| a.effort)),
+                harness,
+                tier,
+                model,
+                effort,
                 context: inherited_context,
                 cwd: fork_cwd,
                 repo_root: input.repo_root,
@@ -327,7 +330,6 @@ pub async fn create(
             .unwrap_or(""),
     )
     .map_err(|_| StatusCode::BAD_REQUEST)?;
-    let labels = normalize_labels(input.labels).map_err(|e| Failure(StatusCode::BAD_REQUEST, e))?;
     let bylaws_rev = u64::from(scope.is_some() || bylaws.is_some());
     let g = Group {
         id: group_id,
@@ -351,6 +353,7 @@ pub async fn create(
         created_at: now,
         updated_at: now,
     };
+    routing::enforce_model_policy(&*app.db.lock().await, &g, &leader.model, &leader.tags)?;
     let _operation = app.operation(leader.id).await?;
     {
         let db = app.db.lock().await;
@@ -398,11 +401,14 @@ pub async fn create(
             } else {
                 TurnOrigin::Human
             };
+            let source_label = caller
+                .as_ref()
+                .map(crate::routes::agent::routing::parent_label);
             let delivery = agents::Delivery {
                 wire: prompt.clone(),
                 display: prompt,
                 origin,
-                source_label: caller.as_ref().map(parent_label),
+                source_label,
                 source_ref: None,
                 steer: false,
             };

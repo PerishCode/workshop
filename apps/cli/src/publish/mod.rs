@@ -34,6 +34,10 @@ pub struct Publish {
     pub no_verify: bool,
     #[arg(long)]
     pub dry_run: bool,
+    #[arg(long)]
+    pub require_private: bool,
+    #[arg(long)]
+    pub public: bool,
 }
 
 fn command(dir: &Path, args: &[&str]) -> Result<String> {
@@ -80,32 +84,11 @@ fn remote(dir: &Path, url: &str, args: &[&str]) -> Result<String> {
     }
     Ok(String::from_utf8(output.stdout)?.trim().to_string())
 }
-fn private_repo(repo: &str) -> Result<String> {
-    let view = Command::new("gh")
-        .args(["repo", "view", repo, "--json", "name,isPrivate,url"])
-        .output()?;
-    if !view.status.success() {
-        let error = String::from_utf8_lossy(&view.stderr).to_ascii_lowercase();
-        if !error.contains("not found") && !error.contains("could not find") {
-            return Err(error.into());
-        }
-        let create = Command::new("gh")
-            .args(["repo", "create", repo, "--private"])
-            .status()?;
-        if !create.success() {
-            return Err("failed to create private repository".into());
-        }
-    }
-    let output = Command::new("gh")
-        .args(["repo", "view", repo, "--json", "isPrivate,url"])
-        .output()?;
-    if !output.status.success() {
-        return Err("repository private check failed".into());
-    }
-    let text = String::from_utf8(output.stdout)?;
-    check_private(&text)?;
-    let value: serde_json::Value = serde_json::from_str(&text)?;
-    Ok(value["url"].as_str().unwrap_or_default().to_string())
+fn missing_repo(stderr: &str) -> bool {
+    let value = stderr.to_ascii_lowercase();
+    value.contains("not found")
+        || value.contains("could not find")
+        || value.contains("could not resolve to a repository")
 }
 fn check_private(json: &str) -> Result<()> {
     let value: serde_json::Value = serde_json::from_str(json)?;
@@ -114,6 +97,47 @@ fn check_private(json: &str) -> Result<()> {
     } else {
         Err("target repository is not private".into())
     }
+}
+fn check_visibility(json: &str, require_private: bool) -> Result<String> {
+    if require_private {
+        check_private(json)?;
+    }
+    let value: serde_json::Value = serde_json::from_str(json)?;
+    value["url"]
+        .as_str()
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "repository URL missing".into())
+}
+fn ensure_repo(repo: &str, require_private: bool, create_public: bool) -> Result<String> {
+    let view = Command::new("gh")
+        .args(["repo", "view", repo, "--json", "name,isPrivate,url"])
+        .output()?;
+    if view.status.success() {
+        return check_visibility(&String::from_utf8(view.stdout)?, require_private);
+    }
+    let error = String::from_utf8_lossy(&view.stderr).to_string();
+    if !missing_repo(&error) {
+        return Err(error.into());
+    }
+    let visibility = if create_public {
+        "--public"
+    } else {
+        "--private"
+    };
+    let create = Command::new("gh")
+        .args(["repo", "create", repo, visibility])
+        .status()?;
+    if !create.success() {
+        return Err("failed to create repository".into());
+    }
+    let output = Command::new("gh")
+        .args(["repo", "view", repo, "--json", "isPrivate,url"])
+        .output()?;
+    if !output.status.success() {
+        return Err("repository visibility check failed".into());
+    }
+    check_visibility(&String::from_utf8(output.stdout)?, require_private)
 }
 fn author_safe(value: &str, terms: &[String]) -> bool {
     let trimmed = value.trim();
@@ -206,6 +230,9 @@ fn publish_tree(
     })
 }
 pub async fn execute(args: &Publish) -> Result {
+    if args.public && args.require_private {
+        return Err("--public conflicts with --require-private".into());
+    }
     let source = match &args.source {
         Some(path) => fs::canonicalize(path)?,
         None => PathBuf::from(command(Path::new("."), &["rev-parse", "--show-toplevel"])?),
@@ -237,7 +264,7 @@ pub async fn execute(args: &Publish) -> Result {
         Some(value) => value.clone(),
         None if args.dry_run => format!("https://github.com/{}.git", args.repo),
         None => {
-            let base = private_repo(&args.repo)?;
+            let base = ensure_repo(&args.repo, args.require_private, args.public)?;
             let base = base.trim_end_matches('/');
             if base.ends_with(".git") {
                 base.to_string()
@@ -280,6 +307,32 @@ mod tests {
     fn private_json_check() {
         assert!(check_private(r#"{"isPrivate":true}"#).is_ok());
         assert!(check_private(r#"{"isPrivate":false}"#).is_err());
+        assert_eq!(
+            check_visibility(
+                r#"{"isPrivate":false,"url":"https://github.com/demo"}"#,
+                false
+            )
+            .unwrap(),
+            "https://github.com/demo"
+        );
+        assert!(
+            check_visibility(
+                r#"{"isPrivate":false,"url":"https://github.com/demo"}"#,
+                true
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn missing_repo_messages() {
+        assert!(missing_repo(
+            "GraphQL: Could not resolve to a Repository with the name 'owner/demo'"
+        ));
+        assert!(missing_repo("repository not found"));
+        assert!(missing_repo("could not find repository"));
+        assert!(!missing_repo("authentication failed"));
+        assert!(!missing_repo("network timeout"));
     }
 
     #[test]

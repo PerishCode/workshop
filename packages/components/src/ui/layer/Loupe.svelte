@@ -1,18 +1,29 @@
 <script lang="ts">
 import { tick } from "svelte";
+import type { Sign } from "@workshop/icon";
 import { Skin } from "../../bone";
 import { bindtelemetry } from "../../telemetry";
+import Pick from "../focus/Pick.svelte";
 import Icon from "../mark/Icon.svelte";
 import { place, type Rect } from "./place";
 import { buildanchor, inspect, type Inspectcontext, type Inspecttarget, type Loupeanchor } from "./inspect";
 
 let {
   context,
+  targets = [],
   onsend,
   label = "Inspect",
 }: {
   context: Inspectcontext;
-  onsend?: (anchor: Loupeanchor, comment: string) => void | boolean | Promise<void | boolean>;
+  targets?: Array<{
+    id: string;
+    label: string;
+    icon?: Sign;
+    badge?: string;
+    description?: string;
+    default?: boolean;
+  }>;
+  onsend?: (anchor: Loupeanchor, comment: string, targetid?: string) => void | boolean | Promise<void | boolean>;
   label?: string;
 } = $props();
 
@@ -21,14 +32,28 @@ let active = $state(false);
 let hovered = $state<Inspecttarget | null>(null);
 let locked = $state<Inspecttarget | null>(null);
 let comment = $state("");
+let targetid = $state<string | undefined>(undefined);
 let sending = $state(false);
 let top = $state(0);
 let left = $state(0);
 let panel = $state<HTMLElement>();
 let input = $state<HTMLTextAreaElement>();
 let shown = $derived(locked ?? hovered);
+let defaulttarget = $derived(targets.find((item) => item.default) ?? targets[0]);
+let pickoptions = $derived(
+  targets.map((item) => ({
+    value: item.id,
+    label: item.label,
+    icon: item.icon,
+    badge: item.badge,
+    description: item.description,
+  })),
+);
+let selected = $derived(targets.find((item) => item.id === targetid) ?? defaulttarget);
+let selectedlabel = $derived(selected?.label ?? "@forge");
 
-const isown = (target: EventTarget | null) => Boolean(target instanceof Element && target.closest("[data-ws-loupe]"));
+const isown = (target: EventTarget | null) =>
+  Boolean(target instanceof Element && (target.closest("[data-ws-loupe]") || target.closest("[data-ws-pick-list]")));
 const viewport = () => ({
   width: typeof window === "undefined" ? 1280 : window.innerWidth,
   height: typeof window === "undefined" ? 800 : window.innerHeight,
@@ -72,12 +97,14 @@ function toggle() {
   active = true;
   hovered = null;
   locked = null;
+  targetid = defaulttarget?.id;
   emit({ component: "Loupe", action: "open", label: context.surface });
 }
 
 async function lock(target: Inspecttarget) {
   locked = target;
   hovered = target;
+  if (!targets.some((item) => item.id === targetid)) targetid = defaulttarget?.id;
   emit({ component: "Loupe", action: "pick", label: context.surface });
   await tick();
   try {
@@ -93,7 +120,8 @@ async function submit() {
   sending = true;
   emit({ component: "Loupe", action: "submit", label: context.surface });
   try {
-    if ((await onsend?.(buildanchor(context, locked), clean)) !== false) stop();
+    const picked = targetid ?? defaulttarget?.id;
+    if ((await onsend?.(buildanchor(context, locked), clean, picked)) !== false) stop();
   } finally {
     sending = false;
   }
@@ -110,7 +138,7 @@ function handlekey(event: KeyboardEvent) {
     toggle();
     return;
   }
-  if (event.key !== "Escape" || !active) return;
+  if (event.key !== "Escape" || !active || event.defaultPrevented) return;
   event.preventDefault();
   event.stopPropagation();
   if (locked) unlock();
@@ -206,11 +234,18 @@ $effect(() => {
     bind:value={comment}
     rows={3}
     aria-label="Inspect feedback"
-    placeholder="描述问题或优化建议，投递给 @forge…"
+    placeholder={`描述问题或数据反馈，投递给 ${selectedlabel}…`}
     onkeydown={textkey}
   ></textarea>
   <footer class="foot">
-    <span class="hint">⌘↵ · @forge</span>
+    <div class="dest">
+      {#if pickoptions.length}
+        <Pick inline size="sm" label="Target secretary" options={pickoptions} bind:value={targetid} />
+      {:else}
+        <span class="hint">{selectedlabel}</span>
+      {/if}
+      <span class="hint">⌘↵</span>
+    </div>
     <button type="button" class="send" disabled={!comment.trim() || sending} onclick={() => void submit()}>
       <Icon name="send" size={11} />
       <span>{sending ? "Sending…" : "Send"}</span>
@@ -356,6 +391,14 @@ $effect(() => {
   }
   .foot {
     justify-content: space-between;
+  }
+  .dest {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    flex: 1;
+    --pick-min: 6.5rem;
   }
   .chip {
     flex: 1;

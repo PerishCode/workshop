@@ -29,17 +29,11 @@ let {
   store,
   detail,
   drafts = emptydrafts(),
-  drill,
-  inspector,
-  toggle,
   inspect,
   add,
   mode,
 }: Panel & {
   drafts?: Drafts;
-  drill: Drill | null;
-  inspector: boolean;
-  toggle: () => void;
   inspect: (target: Drill) => void;
   add: () => void;
   mode?: (next: "group" | "project" | "board") => void;
@@ -186,13 +180,6 @@ let grouplabels = $derived(detail.group.labels ?? []);
     {#if !locked}
       <Button size="sm" kind="ghost" icon="plus" label="Spawn" onclick={add} />
     {/if}
-    <Button
-      size="sm"
-      kind={inspector ? "secondary" : "ghost"}
-      icon="panel"
-      label={inspector ? "Hide" : "Inspect"}
-      onclick={toggle}
-    />
   </Line>
 {/snippet}
 
@@ -264,7 +251,6 @@ let grouplabels = $derived(detail.group.labels ?? []);
 {/snippet}
 
 {#snippet postitem(row: Post)}
-  {@const active = drill?.kind === "post" && drill.id === row.id}
   {@const kind = postrole(row)}
   {@const parsed = unpack(row)}
   <Bubble
@@ -275,8 +261,6 @@ let grouplabels = $derived(detail.group.labels ?? []);
     tone={parsed.tone}
     chips={parsed.chips}
     meta={"#" + row.seq + " · " + clock(row.created_at)}
-    {active}
-    onclick={() => inspect({ kind: "post", id: row.id })}
   >
     <Prose text={parsed.body} />
     {#snippet extra()}

@@ -394,11 +394,15 @@ impl Mode {
         id: GroupId,
     ) -> Api<Option<Lease>> {
         let target = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
-        if let Some(lease) = self.lease(db)?
-            && lease.group_id != id
-            && self.is_secretary_for_l1(db, &target)?
-        {
-            return Ok(Some(lease));
+        if let Some(lease) = self.lease(db)? {
+            if lease.group_id != id && self.is_secretary_for_l1(db, &target)? {
+                return Ok(Some(lease));
+            }
+            if let Ok(Some((executive, _))) = self.secretary_executive(db)
+                && (target.id == executive.group_id || !target.is_child())
+            {
+                return Ok(Some(executive));
+            }
         }
         self.operator_or_leader_or_parent(db, id)
     }

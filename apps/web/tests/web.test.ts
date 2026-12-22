@@ -22,8 +22,8 @@ import {
   usertags,
 } from "@/lib/format";
 import Header from "@/lib/components/Header.svelte";
+import Materialmodal from "@/lib/components/Materialmodal.svelte";
 import Rail from "@/lib/components/Rail.svelte";
-import Inspector from "@/lib/components/Inspector.svelte";
 import Rebind from "@/lib/components/Rebind.svelte";
 import Tags from "@/lib/components/Tags.svelte";
 import Create from "@/lib/components/Create.svelte";
@@ -32,11 +32,6 @@ import Harnesses from "@/views/Harnesses.svelte";
 import Templates from "@/views/Templates.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import Agentchat from "@/views/Agentchat.svelte";
-import Session from "@/views/inspector/Session.svelte";
-import Detail from "@/views/inspector/Detail.svelte";
-import Tasks from "@/views/inspector/Tasks.svelte";
-import Materials from "@/views/inspector/Materials.svelte";
-import Workspace from "@/views/inspector/Workspace.svelte";
 import { Store, filter, load, options, view } from "@/lib/store";
 import { formathash, parsehash } from "@/lib/route";
 import { actions, demodashboard, demoharnesses, fixture, transition } from "@/lib/fixture";
@@ -50,7 +45,7 @@ function panel() {
   return { store, data, harnesses, dashboard, detail: view(data, data.groups[0]) };
 }
 
-it("renders the 3-column dark folio workbench, ChatGPT threads and collapsible inspector", () => {
+it("renders the dark folio workbench, ChatGPT threads and centered material modal", () => {
   const props = panel();
   const select = vi.fn();
   const app = render(App).body;
@@ -104,9 +99,6 @@ it("renders the 3-column dark folio workbench, ChatGPT threads and collapsible i
     props: {
       store: props.store,
       detail: props.detail,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       add: vi.fn(),
     },
@@ -121,10 +113,10 @@ it("renders the 3-column dark folio workbench, ChatGPT threads and collapsible i
     "Release checklist v2",
     "Wake on @",
     "Post",
-    "Inspect",
   ])
     expect(groupchat).toContain(label);
   expect(groupchat).not.toContain("Post &amp; Wake");
+  expect(groupchat).not.toContain(">Inspect<");
 
   const agentchat = render(Agentchat, {
     props: {
@@ -132,9 +124,6 @@ it("renders the 3-column dark folio workbench, ChatGPT threads and collapsible i
       detail: props.detail,
       data: props.data,
       agent: props.detail.agents[0],
-      drill: null,
-      inspector: true,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },
@@ -151,104 +140,39 @@ it("renders the 3-column dark folio workbench, ChatGPT threads and collapsible i
   ])
     expect(agentchat).toContain(label);
   expect(agentchat).not.toContain(">Rebind<");
+  expect(agentchat).not.toContain(">Hide<");
+  expect(agentchat).not.toContain(">Inspect<");
 
-  const session = render(Session, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      agent: props.detail.agents[0],
-      tab: "session",
-      drill: null,
-      inspect: vi.fn(),
-    },
+  const matmodal = render(Materialmodal, {
+    props: { detail: props.detail, id: "brief2" },
   }).body;
-  for (const label of ["agy-heavy", "gemini-4-neon-high", "system:leader", "Configure", "Stop", "release/cache"])
-    expect(session).toContain(label);
+  for (const label of ['data-size="lg"', "Release checklist", "v2", "v1", "Attach the integration report", "Close"])
+    expect(matmodal).toContain(label);
 
-  const sessiontasks = render(Session, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      agent: props.detail.agents[1],
-      tab: "tasks",
-      drill: null,
-      inspect: vi.fn(),
-    },
+  const diffdetail = {
+    ...props.detail,
+    materials: [
+      ...props.detail.materials,
+      {
+        ...props.detail.materials[0],
+        id: "diff1",
+        name: "Patch diff",
+        kind: "diff" as const,
+        version: 1,
+        content: "+const ok = true;",
+      },
+    ],
+  };
+  const diffmodal = render(Materialmodal, {
+    props: { detail: diffdetail, id: "diff1" },
   }).body;
-  for (const label of ["Verify cache isolation", "verify", "Release checklist v2", "Verdict note", "Verify", "Reject"])
-    expect(sessiontasks).toContain(label);
+  expect(diffmodal).toContain("Patch diff · v1");
+  expect(diffmodal).toContain("+const ok = true;");
 
-  const usage = render(Session, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      agent: props.detail.agents[0],
-      tab: "usage",
-      drill: null,
-      inspect: vi.fn(),
-    },
+  const missingmodal = render(Materialmodal, {
+    props: { detail: props.detail, id: "unknown-mat" },
   }).body;
-  for (const label of ["Token Usage", "10.3K", "Turns (1)"]) expect(usage).toContain(label);
-
-  const postdetail = render(Detail, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      drill: { kind: "post", id: "first" },
-      inspect: vi.fn(),
-    },
-  }).body;
-  for (const label of ["Delivery", "Read Cursors", "Unread", "Release checklist v2"])
-    expect(postdetail).toContain(label);
-
-  const turndetail = render(Detail, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      drill: { kind: "turn", id: "turn-build" },
-      inspect: vi.fn(),
-    },
-  }).body;
-  for (const label of ["Tool Trace (2)", "src/cache.ts", "pnpm test", "10.3K"]) expect(turndetail).toContain(label);
-
-  const inspector = render(Inspector, {
-    props: {
-      store: props.store,
-      detail: props.detail,
-      data: props.data,
-      surface: "group",
-      close: vi.fn(),
-    },
-  }).body;
-  for (const label of ["Group Inspector", "Tasks", "Materials", "Files", 'role="tablist"'])
-    expect(inspector).toContain(label);
-  expect(inspector).not.toContain(">Overview<");
-
-  const tasks = render(Tasks, { props: { store: props.store, detail: props.detail } }).body;
-  for (const label of ["Verify cache isolation", "Verify", "Reject", "Assign"]) expect(tasks).toContain(label);
-
-  const matlist = render(Materials, { props: { store: props.store, detail: props.detail } }).body;
-  expect(matlist).toContain("Release checklist");
-  const matdoc = render(Materials, { props: { store: props.store, detail: props.detail, focus: "brief2" } }).body;
-  for (const label of ["Release checklist", "Attach the integration report", "Draft revision"])
-    expect(matdoc).toContain(label);
-
-  const workspace = render(Workspace, { props: { store: props.store, detail: props.detail } }).body;
-  for (const label of [
-    "/projects/atlas",
-    "Open Workspace Tools",
-    "Workspace Tools",
-    'data-size="lg"',
-    "Controlled Cleanup",
-    "Dry Run",
-    "Stop &amp; Finish",
-  ])
-    expect(workspace).toContain(label);
+  expect(missingmodal).toContain("Material not found");
 
   const rebind = render(Rebind, {
     props: { store: props.store, agent: props.detail.agents[0], templates: props.data.templates, open: true },
@@ -479,16 +403,10 @@ it("renders header navigation and empty panels for an inactive group", () => {
   const propset = {
     store,
     detail: emptygroup,
-    drill: null,
-    inspector: false,
-    toggle: vi.fn(),
     inspect: vi.fn(),
     add: vi.fn(),
   };
   expect(render(Groupchat, { props: propset }).body).toContain("Start the group thread");
-  expect(render(Tasks, { props: { store, detail: emptygroup } }).body).toContain("No tasks yet");
-  expect(render(Materials, { props: { store, detail: emptygroup } }).body).toContain("No materials yet");
-  expect(render(Workspace, { props: { store, detail: emptygroup } }).body).toContain("No agents yet");
   expect(parsehash("#/groups/g1/agents/a1")).toEqual({ surface: "agent", group: "g1", agent: "a1" });
   expect(formathash({ surface: "agent", group: "g1", agent: "a1" })).toBe("#/groups/g1/agents/a1");
   expect(parsehash("#/groups/g1")).toEqual({ surface: "group", group: "g1", agent: "" });

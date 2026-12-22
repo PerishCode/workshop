@@ -142,6 +142,19 @@ pub(crate) fn advance_cursor(
     }
     Ok(())
 }
+pub(super) fn advance_cursor_contiguous(
+    app: &App,
+    db: &Store,
+    id: GroupId,
+    aid: AgentId,
+    seq: i64,
+) -> Api<()> {
+    let current = db.get_cursor(aid)?.map_or(0, |cursor| cursor.last_seq);
+    if current + 1 == seq {
+        advance_cursor(app, db, id, aid, seq)?;
+    }
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn system_post(
@@ -252,7 +265,7 @@ pub async fn publish(
         })?;
         app.emit(&db, Some(id), EventPayload::PostCreated(p.clone()))?;
         if let Some(aid) = author_agent_id {
-            advance_cursor(&app, &db, id, aid, p.seq)?;
+            advance_cursor_contiguous(&app, &db, id, aid, p.seq)?;
         }
         if origin == PostOrigin::Human {
             crate::routes::group::reset_human_hint(&app, &db, id)?;

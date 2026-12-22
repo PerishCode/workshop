@@ -13,6 +13,7 @@ import {
   telemetryscope,
   type Inspectcontext,
   type Navitem,
+  type Sign,
   type Tone,
 } from "@workshop/components";
 import { nexttheme, themeicon, themelabel } from "../../window/theme";
@@ -29,6 +30,7 @@ let {
   tone = $bindable("dark"),
   ontheme,
   inspectctx,
+  feedbacktargets,
   onfeedback,
 }: {
   status: string;
@@ -42,7 +44,15 @@ let {
   tone?: Tone;
   ontheme?: (next: Theme) => void;
   inspectctx?: Inspectcontext;
-  onfeedback?: (anchor: Feedbackanchor, comment: string) => void | boolean | Promise<void | boolean>;
+  feedbacktargets?: Array<{
+    id: string;
+    label: string;
+    icon?: Sign;
+    badge?: string;
+    description?: string;
+    default?: boolean;
+  }>;
+  onfeedback?: (anchor: Feedbackanchor, comment: string, targetid?: string) => void | boolean | Promise<void | boolean>;
 } = $props();
 
 const links: Navitem[] = [
@@ -112,7 +122,7 @@ let items = $derived([
 </Line>
 <Nav label="Control Plane" items={links} {active} onselect={navigate} />
 <Line>
-  <Loupe context={loupectx} onsend={onfeedback} />
+  <Loupe context={loupectx} targets={feedbacktargets} onsend={onfeedback} />
   <Button
     label={themelabel(upcoming)}
     aria={`Theme: ${themelabel(mode)}. Switch to ${themelabel(upcoming)}`}

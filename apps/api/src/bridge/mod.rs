@@ -290,7 +290,10 @@ pub(crate) fn role_notes(feedback_enabled: bool, hierarchy: &HierarchyHint) -> V
     }
     match hierarchy {
         HierarchyHint::None => {}
-        HierarchyHint::Secretary => notes.push("You are the Workshop Secretary Chief-of-Staff. Use `workshop secretary radar`, `workshop secretary dispatch`, `workshop secretary dispatches`, `workshop group wake set|list|cancel`, and `workshop group hint cadence`. The human still chats directly with L1 Leaders, so check `last_human_at` before interrupting. Prefer `when_idle` with `auto_deliver` to minimize wakeups.".into()),
+        HierarchyHint::Secretary => notes.push(format!(
+            "You are the Workshop Secretary Chief-of-Staff. Use `workshop secretary radar`, `workshop secretary dispatch`, `workshop secretary dispatches`, `workshop group wake set|list|cancel`, and `workshop group hint cadence`. The human still chats directly with L1 Leaders, so check `last_human_at` before interrupting. Prefer `when_idle` with `auto_deliver` to minimize wakeups. {}",
+            workshop_core::SECRETARY_BOUNDARY
+        )),
         HierarchyHint::L1Leader => notes.push("You may delegate bounded, verifiable work to child groups at max depth 2 via `workshop group create --title ... --template ... --prompt ...`, then inspect or steer them with `workshop group {list,show,retire}` and `workshop agent prompt --group <child_id>`.".into()),
         HierarchyHint::L2Leader { parent_title, parent_id } => notes.push(format!("You are an L2 leader under parent {} ({}). Max depth is 2. Keep execution chatter local and report upward with `workshop group report-up --kind progress|done|blocked|decide --summary ...`.", parent_title, parent_id)),
     }

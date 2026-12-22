@@ -327,8 +327,6 @@ it("renders de-dashboarded Groupdash with lightweight cards, labels, collapsible
       store,
       detail,
       data: store.data,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       openagent: vi.fn(),
       opentelemetry: vi.fn(),
@@ -366,8 +364,6 @@ it("renders de-dashboarded Groupdash with lightweight cards, labels, collapsible
       detail,
       data: store.data,
       bylaws: true,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       openagent: vi.fn(),
       add: vi.fn(),
@@ -395,7 +391,7 @@ it("renders de-dashboarded Groupdash with lightweight cards, labels, collapsible
   expect(appsrc).toContain("opentemplates=");
 
   const chatlabeled = render(Groupchat, {
-    props: { store, detail, drill: null, inspector: false, toggle: vi.fn(), inspect: vi.fn(), add: vi.fn() },
+    props: { store, detail, inspect: vi.fn(), add: vi.fn() },
   }).body;
   expect(chatlabeled).toContain("resident");
   const emptydetail = view(store.data, store.data.groups[1]);
@@ -403,9 +399,6 @@ it("renders de-dashboarded Groupdash with lightweight cards, labels, collapsible
     props: {
       store,
       detail: emptydetail,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       add: vi.fn(),
     },

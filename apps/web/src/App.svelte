@@ -15,7 +15,7 @@ export async function openpath(target: Localtarget, warn: (text: string, error?:
 import Header from "./lib/components/Header.svelte";
 import Rail from "./lib/components/Rail.svelte";
 import Create from "./lib/components/Create.svelte";
-import Inspector from "./lib/components/Inspector.svelte";
+import Materialmodal from "./lib/components/Materialmodal.svelte";
 import Upgrade from "./lib/components/Upgrade.svelte";
 import Hintmodal from "./lib/components/Hintmodal.svelte";
 import Dashboardview from "./views/Dashboard.svelte";
@@ -49,13 +49,14 @@ import {
   setopener,
   settelemetry,
   telemetryscope,
+  type Sign,
   type Tone,
 } from "@workshop/components";
 import { daemonnote } from "./lib/daemon";
 import { formathash, jumptelemetry, navnext, parsehash, type Desk } from "./lib/route";
 import { load, reconnect, Store, view, type Drill, type Upgrademode } from "./lib/store";
 import { loaddrafts, savedrafts, type Drafts } from "./lib/drafts";
-import { groupretired } from "./lib/format";
+import { groupretired, isleader, tagsign, usertags } from "./lib/format";
 import { demodashboard, demoharnesses } from "./lib/fixture";
 import { remember } from "./window/swr";
 import {
@@ -90,11 +91,8 @@ let channelspan = $state<Dashboardwindow>("24h");
 let modal = $state("");
 let parentid = $state("");
 let hintopen = $state(false);
-let inspector = $state(false);
+let materialid = $state("");
 let lastdesk = $state<Desk>(desks.has(initial.surface) ? (initial.surface as Desk) : "group");
-let grouptab = $state("tasks");
-let agenttab = $state("session");
-let drill = $state<Drill | null>(null);
 let status = $state("Connecting");
 let warning = $state("");
 let booting = $state(true);
@@ -122,10 +120,37 @@ let focused = $derived(activeagent?.id ?? "");
 let harnesses = $derived(store.api ? liveharnesses : demoharnesses(data));
 let dashboard = $derived(store.api ? livedashboard : demodashboard(data, scope || undefined));
 let activedashtab = $derived<Dashtab>(dashtab ?? parsedashtab(data.preferences?.dashboard_tab) ?? readdashtab());
-let showaside = $derived(inspector && !!detail && desks.has(surface));
 let webstale = $derived(
   stale || Boolean(loadedweb && data.daemon?.web_version && data.daemon.web_version !== loadedweb),
 );
+
+let feedbacktargets = $derived.by(() => {
+  const secid = data.secretary?.group_id;
+  if (!secid) return [];
+  const rank = (a: { name: string; tags: string[] }) => {
+    const t = a.tags.map((item) => item.toLowerCase());
+    const n = a.name.toLowerCase();
+    if (t.includes("domain:platform") || n === "forge" || n === "platform-sec") return 0;
+    if (t.includes("secretary:feedback-triage") || n === "feedback-triage") return 1;
+    return isleader(a) ? 2 : 3;
+  };
+  const seats = data.agents
+    .filter((row) => row.group_id === secid && !row.retired_at)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return seats.map((agent, idx) => {
+    const tags = usertags(agent.tags);
+    const domain = tags.find((tag) => tag.toLowerCase().startsWith("domain:"));
+    const known = (domain && tagsign(domain) ? domain : null) ?? tags.find((tag) => tagsign(tag));
+    const icon: Sign = (known ? tagsign(known) : null) ?? (isleader(agent) ? "leader" : "secretary");
+    return {
+      id: agent.id,
+      label: "@" + agent.name,
+      icon,
+      badge: domain ? domain.slice(7) : isleader(agent) ? "leader" : undefined,
+      default: idx === 0,
+    };
+  });
+});
 
 let disposed = false;
 
@@ -244,7 +269,7 @@ function selectdesk(next: Desk, groupid = selected, agentid = focus) {
   focus = agentid;
   surface = next;
   lastdesk = next;
-  drill = null;
+  materialid = "";
 }
 
 const choose = (id: string) =>
@@ -252,16 +277,18 @@ const choose = (id: string) =>
 const switchmode = (next: "group" | "project" | "board") => selectdesk(next);
 const openagent = (groupid: string, agentid: string) => selectdesk("agent", groupid, agentid);
 const addagent = () => (modal = "agent");
-const toggleinspector = () => (inspector = !inspector);
 const dismiss = (id: string) => (notes = notes.filter((note) => note.id !== id));
 const selectdashtab = (next: Dashtab) => (dashtab = next);
 const trigger = (mode: Upgrademode = false) => runupgrade(() => store.upgrade(mode));
 const cancelupgrade = () => runupgrade(() => store.cancelupgrade());
 const reloadpage = () => globalThis.location?.reload?.();
 
-const pick = (id: string) => ((grouptab = "tasks"), selectdesk("group", id));
+const pick = (id: string) => selectdesk("group", id);
 const newgroup = (parent = "") => ((parentid = parent), (modal = "group"));
-const drillinto = (target: Drill) => ((drill = target), (inspector = true));
+const drillinto = (target: Drill) => {
+  if (target.kind === "material") materialid = target.id;
+  else if (target.kind === "post") switchmode("board");
+};
 const ontheme = (next: Theme) => {
   theme = next;
   applytheme(next, preferslight);
@@ -326,26 +353,14 @@ $effect(() => {
 
 {#snippet groupchat(current: Groupdetail)}
   {#if surface === "project"}
-    <Projectview {store} detail={current} {inspector} toggle={toggleinspector} add={addagent} mode={switchmode} />
+    <Projectview {store} detail={current} add={addagent} mode={switchmode} />
   {:else if surface === "board"}
-    <Groupchat
-      {store}
-      detail={current}
-      {drafts}
-      {drill}
-      {inspector}
-      toggle={toggleinspector}
-      inspect={drillinto}
-      add={addagent}
-      mode={switchmode}
-    />
+    <Groupchat {store} detail={current} {drafts} inspect={drillinto} add={addagent} mode={switchmode} />
   {:else}
     <Groupdash
       {store}
       detail={current}
       {data}
-      {inspector}
-      toggle={toggleinspector}
       inspect={drillinto}
       openagent={(agentid) => openagent(current.group.id, agentid)}
       {opentelemetry}
@@ -375,9 +390,6 @@ $effect(() => {
       {data}
       {drafts}
       agent={activeagent}
-      {drill}
-      {inspector}
-      toggle={toggleinspector}
       inspect={drillinto}
       back={() => choose(detail.group.id)}
     />
@@ -427,22 +439,6 @@ $effect(() => {
   {/if}
 {/snippet}
 
-{#snippet drawer()}
-  {#if detail}
-    <Inspector
-      {store}
-      {detail}
-      {data}
-      {surface}
-      agent={activeagent}
-      bind:grouptab
-      bind:agenttab
-      bind:drill
-      close={() => (inspector = false)}
-    />
-  {/if}
-{/snippet}
-
 {#snippet rail()}
   <Rail
     {data}
@@ -450,14 +446,14 @@ $effect(() => {
     active={group?.id}
     agent={focused}
     {busy}
-    create={(parent) => newgroup(parent)}
+    create={newgroup}
     select={choose}
     inspect={openagent}
     reorder={(ids) => void store.reorderGroups(ids)}
   />
 {/snippet}
 
-<Shell {tone} desk rail={surface === "dashboard" ? undefined : rail} aside={showaside ? drawer : undefined}>
+<Shell {tone} desk rail={surface === "dashboard" ? undefined : rail}>
   {#snippet head()}
     <Header
       {status}
@@ -471,7 +467,8 @@ $effect(() => {
       {tone}
       {ontheme}
       inspectctx={store.inspectctx(surface, group, activeagent)}
-      onfeedback={(anchor, comment) => store.sendFeedback(anchor, comment)}
+      {feedbacktargets}
+      onfeedback={(anchor, comment, targetid) => store.sendFeedback(anchor, comment, targetid)}
     />
   {/snippet}
   {#snippet main()}
@@ -491,6 +488,7 @@ $effect(() => {
     </Frame>
     <Create {store} {harnesses} bind:modal id={group?.id} {parentid} select={pick} />
     <Hintmodal {store} hint={data.hint} bind:open={hintopen} />
+    <Materialmodal {detail} bind:id={materialid} />
     <Dockbar {store} {detail} {data} {openagent} opengroup={choose} />
     <Toast {notes} ondismiss={dismiss} />
   {/snippet}

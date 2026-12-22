@@ -410,15 +410,38 @@ it("renders compact two-line tree rows, flush leaf nodes, compact nested guide r
   expect(source).toContain("max-width: 5rem");
 });
 
-it("supports inline Pick without a visible label", () => {
-  const options = [{ value: "a", label: "Alpha" }];
-  const stacked = render(library.Pick, { props: { label: "Scope", options } }).body;
+it("supports custom combobox Pick with inline compact mode, rich metadata and searchable threshold", () => {
+  const options = [
+    { value: "a", label: "Alpha", icon: "anvil" as const, badge: "dev", description: "Primary lane" },
+    { value: "b", label: "Beta", disabled: true },
+  ];
+  const stacked = render(library.Pick, { props: { label: "Scope", options: [options[0]], value: "a" } }).body;
   expect(stacked).toContain("Scope");
-  expect(stacked).not.toContain("aria-label");
-  const inline = render(library.Pick, { props: { label: "Scope", options, inline: true } }).body;
+  expect(stacked).not.toContain("aria-label=");
+  expect(stacked).toContain("aria-labelledby=");
+  expect(stacked).toContain('role="combobox"');
+  expect(stacked).toContain('aria-haspopup="listbox"');
+  expect(stacked).toContain('data-ws-pick-list="true"');
+  expect(stacked).toContain('popover="manual"');
+  expect(stacked).toContain("dev");
+  expect(stacked).toContain("Primary lane");
+  expect(stacked).not.toContain("<select");
+
+  const inline = render(library.Pick, { props: { label: "Scope", options, inline: true, value: "a" } }).body;
   expect(inline).toContain('aria-label="Scope"');
-  expect(inline).not.toMatch(/>\s*Scope\s*<select/);
-  expect(readFileSync("src/ui/focus/Pick.svelte", "utf8")).toContain("min-height: var(--compact)");
+  expect(inline).not.toContain("<label");
+  expect(inline).toContain("disabled");
+
+  const many = Array.from({ length: 8 }, (unused, idx) => ({ value: "v" + idx, label: "Item " + idx }));
+  const searchable = render(library.Pick, { props: { label: "Many", options: many, value: "v0" } }).body;
+  expect(searchable).toContain('type="search"');
+  expect(searchable).toContain('placeholder="Filter…"');
+
+  const src = readFileSync("src/ui/focus/Pick.svelte", "utf8");
+  expect(src).toContain("min-height: var(--compact)");
+  expect(src).toContain("--pick-min");
+  expect(src).toContain("Escape");
+  expect(src).not.toContain("<select");
 });
 
 it("wraps numeric Grid columns by container width and keeps the track API", () => {

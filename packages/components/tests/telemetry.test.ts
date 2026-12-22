@@ -164,8 +164,10 @@ it("inspects DOM nodes, snaps SVG children to hosts, masks password inputs, and 
   });
   const path = mk("path", { parent: btn, closest: (sel) => (sel.includes("button") ? btn : null) });
   const own = mk("button", { closest: (sel) => (sel === "[data-ws-loupe]" ? nav : null) });
+  const picklist = mk("button", { closest: (sel) => (sel === "[data-ws-pick-list]" ? nav : null) });
 
   expect(picknode(own)).toBeNull();
+  expect(picknode(picklist)).toBeNull();
   expect(picknode(path)).toBe(btn);
   expect(selector(btn)).toBe('nav[aria-label="Control Plane"] > button[data-ws-component="Channels"]');
   expect(component(btn)).toBe("Control Plane › Channels");
@@ -195,7 +197,13 @@ it("inspects DOM nodes, snaps SVG children to hosts, masks password inputs, and 
 
 it("renders Loupe global inspector trigger, Prose code-block copy button, and clean Brief", () => {
   const body = render(Loupe, {
-    props: { context: { surface: "dashboard", route: "#/dashboard" } },
+    props: {
+      context: { surface: "dashboard", route: "#/dashboard" },
+      targets: [
+        { id: "agt-forge", label: "@forge", icon: "anvil", default: true },
+        { id: "agt-atlas", label: "@atlas", icon: "radar" },
+      ],
+    },
   }).body;
   expect(body).toContain('data-ws-loupe="trigger"');
   expect(body).toContain('aria-label="Inspect UI element"');
@@ -208,6 +216,9 @@ it("renders Loupe global inspector trigger, Prose code-block copy button, and cl
   expect(loupesrc).toContain('popover="manual"');
   expect(loupesrc).toContain('key === "c"');
   expect(loupesrc).toContain('key === "i"');
+  expect(loupesrc).toContain("[data-ws-pick-list]");
+  expect(loupesrc).toContain("Target secretary");
+  expect(loupesrc).toContain("selectedlabel");
   expect(loupesrc).not.toMatch(/emit\(\{[^}]*:\s*(comment|html|excerpt|payload)\b/);
 
   const prose = render(Prose, { props: { text: "```ts\nconst ok = true;\n```" } }).body;

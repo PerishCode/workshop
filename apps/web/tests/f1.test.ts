@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { WorkshopClient, empty, type Hintconfig } from "@workshop/client";
 import Header from "@/lib/components/Header.svelte";
 import Hintmodal from "@/lib/components/Hintmodal.svelte";
-import Inspector from "@/lib/components/Inspector.svelte";
 import Rail from "@/lib/components/Rail.svelte";
 import Create from "@/lib/components/Create.svelte";
 import { demodashboard, demoharnesses, fixture } from "@/lib/fixture";
@@ -175,8 +174,6 @@ it("hides empty sub-groups and renders the Secretary desk", () => {
   const common = {
     store,
     data,
-    inspector: false,
-    toggle: () => {},
     inspect: () => {},
     openagent: () => {},
     add: () => {},
@@ -207,8 +204,6 @@ it("renders sub-groups on parents and a parent link on children", () => {
   const common = {
     store,
     data,
-    inspector: false,
-    toggle: () => {},
     inspect: () => {},
     openagent: () => {},
     add: () => {},
@@ -233,8 +228,6 @@ it("renders active idle hint controls and read-only retired views across group s
       store: active,
       detail: activedetail,
       data: active.data,
-      inspector: false,
-      toggle: () => {},
       add: () => {},
       openagent: () => {},
       inspect: () => {},
@@ -304,8 +297,6 @@ it("renders active idle hint controls and read-only retired views across group s
       store: retiredstore,
       detail: retireddetail,
       data: retireddata,
-      inspector: false,
-      toggle: () => {},
       add: () => {},
       openagent: () => {},
       inspect: () => {},
@@ -322,9 +313,6 @@ it("renders active idle hint controls and read-only retired views across group s
     props: {
       store: retiredstore,
       detail: retireddetail,
-      drill: null,
-      inspector: false,
-      toggle: () => {},
       inspect: () => {},
       add: () => {},
     },
@@ -338,8 +326,6 @@ it("renders active idle hint controls and read-only retired views across group s
     props: {
       store: retiredstore,
       detail: retireddetail,
-      inspector: false,
-      toggle: () => {},
       add: () => {},
     },
   }).body;
@@ -357,9 +343,6 @@ it("renders active idle hint controls and read-only retired views across group s
       detail: retireddetail,
       data: retireddata,
       agent,
-      drill: null,
-      inspector: false,
-      toggle: () => {},
       inspect: () => {},
       back: () => {},
     },
@@ -367,21 +350,6 @@ it("renders active idle hint controls and read-only retired views across group s
   expect(agentchat).toContain("Group Retired");
   expect(agentchat).toContain("Read-only group");
   expect(agentchat).not.toContain("Message " + agent.name + "…");
-
-  const insp = render(Inspector, {
-    props: {
-      store: retiredstore,
-      detail: retireddetail,
-      data: retireddata,
-      surface: "group",
-      grouptab: "tasks",
-      agenttab: "session",
-      drill: null,
-      close: () => {},
-    },
-  }).body;
-  expect(insp).not.toContain("Assign task");
-  expect(insp).not.toContain(">Assign<");
 });
 
 it("snaps hint cadence tiers and renders liveness x cadence matrix on rail and store", async () => {

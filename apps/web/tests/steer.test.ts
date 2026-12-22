@@ -6,10 +6,6 @@ import Header from "@/lib/components/Header.svelte";
 import Agentchat from "@/views/Agentchat.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import Groupdash from "@/views/Groupdash.svelte";
-import Detail from "@/views/inspector/Detail.svelte";
-import Session from "@/views/inspector/Session.svelte";
-import Materials from "@/views/inspector/Materials.svelte";
-import Tasks from "@/views/inspector/Tasks.svelte";
 import Interactpane from "@/dock/Interactpane.svelte";
 import { previewtext, unwrap } from "@/chat/envelope";
 import { pushsteer, queued, segments, splitprompt, steering } from "@/chat/steer";
@@ -33,9 +29,6 @@ function chat(mutate?: (turn: Turn) => Turn) {
       detail,
       data: base,
       agent: detail.agents[0],
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },
@@ -280,7 +273,7 @@ it("unwraps nested board, system, task, channel, batch and legacy envelopes with
   expect(previewtext('<workshop-board seq="5" from="Ada">Clean preview</workshop-board>')).toBe("Clean preview");
 });
 
-it("renders unwrapped messages with zero leaked XML tags across Agentchat, Groupchat, Detail and Groupdash", () => {
+it("renders unwrapped messages with zero leaked XML tags across Agentchat, Groupchat and Groupdash", () => {
   const data = fixture();
   const xmlprompt =
     '<workshop-board seq="37" from="System"><workshop-system event="interaction_resolved" interaction_id="int-999">Approved deployment. Inspect: workshop interact get int-999 / workshop interact exec int-999</workshop-system></workshop-board>';
@@ -317,9 +310,6 @@ it("renders unwrapped messages with zero leaked XML tags across Agentchat, Group
       detail,
       data,
       agent: detail.agents[0],
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },
@@ -334,9 +324,6 @@ it("renders unwrapped messages with zero leaked XML tags across Agentchat, Group
     props: {
       store,
       detail,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       add: vi.fn(),
     },
@@ -346,26 +333,11 @@ it("renders unwrapped messages with zero leaked XML tags across Agentchat, Group
   expect(boardhtml).not.toContain("<workshop-");
   expect(boardhtml).not.toContain("&lt;workshop-");
 
-  const detailhtml = render(Detail, {
-    props: {
-      store,
-      detail,
-      data,
-      drill: { kind: "turn", id: "turn-xml" },
-      inspect: vi.fn(),
-    },
-  }).body;
-  expect(detailhtml).toContain("Approved deployment.");
-  expect(detailhtml).not.toContain("<workshop-");
-  expect(detailhtml).not.toContain("&lt;workshop-");
-
   const dashhtml = render(Groupdash, {
     props: {
       store,
       detail,
       data,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       openagent: vi.fn(),
       add: vi.fn(),
@@ -383,8 +355,6 @@ it("mounts global Loupe inspector in Header and removes all legacy local Feedbac
   const notices: string[] = [];
   const store = new Store(data, undefined, undefined, (msg) => notices.push(msg));
   const detail = view(data, group);
-  const turn = detail.turns.find((row) => row.agent_id === agent.id)!;
-  const mat = detail.materials[0];
   const task = detail.tasks[0];
 
   const headerhtml = render(Header, {
@@ -395,6 +365,10 @@ it("mounts global Loupe inspector in Header and removes all legacy local Feedbac
       navigate: vi.fn(),
       refresh: vi.fn(),
       inspectctx: { surface: "dashboard", route: "#/dashboard" },
+      feedbacktargets: [
+        { id: "forge", label: "@forge", badge: "platform", icon: "anvil", default: true },
+        { id: "atlas", label: "@atlas", badge: "infra", icon: "server" },
+      ],
     },
   }).body;
   expect(headerhtml).toContain('data-ws-loupe="trigger"');
@@ -407,36 +381,23 @@ it("mounts global Loupe inspector in Header and removes all legacy local Feedbac
         detail,
         data,
         agent,
-        drill: null,
-        inspector: false,
-        toggle: vi.fn(),
         inspect: vi.fn(),
         back: vi.fn(),
       },
     }).body,
     render(Groupchat, {
-      props: { store, detail, drill: null, inspector: false, toggle: vi.fn(), inspect: vi.fn(), add: vi.fn() },
+      props: { store, detail, inspect: vi.fn(), add: vi.fn() },
     }).body,
     render(Groupdash, {
       props: {
         store,
         detail,
         data,
-        inspector: false,
-        toggle: vi.fn(),
         inspect: vi.fn(),
         openagent: vi.fn(),
         add: vi.fn(),
       },
     }).body,
-    render(Session, {
-      props: { store, detail, data, agent, tab: "session", drill: null, inspect: vi.fn() },
-    }).body,
-    render(Detail, {
-      props: { store, detail, data, drill: { kind: "turn", id: turn.id }, inspect: vi.fn() },
-    }).body,
-    render(Materials, { props: { store, detail, focus: mat.id, inspect: vi.fn() } }).body,
-    render(Tasks, { props: { store, detail, inspect: vi.fn() } }).body,
   ];
   for (const html of views) {
     expect(html).not.toContain('aria-label="Feedback:');
@@ -447,10 +408,6 @@ it("mounts global Loupe inspector in Header and removes all legacy local Feedbac
     "../src/views/Agentchat.svelte",
     "../src/views/Groupchat.svelte",
     "../src/views/Groupdash.svelte",
-    "../src/views/inspector/Detail.svelte",
-    "../src/views/inspector/Materials.svelte",
-    "../src/views/inspector/Session.svelte",
-    "../src/views/inspector/Tasks.svelte",
   ];
   for (const file of viewfiles) {
     const src = source(file);
@@ -480,18 +437,15 @@ it("mounts global Loupe inspector in Header and removes all legacy local Feedbac
   }).body;
   expect(interacthtml).not.toContain('aria-haspopup="dialog"');
   expect(interacthtml).not.toContain("01a29999");
-  expect(
-    await store.sendFeedback(
-      {
-        scope: "element",
-        group_id: null,
-        group_title: "Global Workbench",
-        route: "#/dashboard",
-        selector: "header > nav",
-        component: "header › nav",
-      },
-      "Looks crisp",
-    ),
-  ).toBe(true);
-  expect(notices).toEqual(["已投递 @forge（平台自举秘书）"]);
+  const anchor = {
+    scope: "element" as const,
+    group_id: null,
+    group_title: "Global Workbench",
+    route: "#/dashboard",
+    selector: "header > nav",
+    component: "header › nav",
+  };
+  expect(await store.sendFeedback(anchor, "Looks crisp")).toBe(true);
+  expect(await store.sendFeedback(anchor, "Route to Lin", detail.agents[1].id)).toBe(true);
+  expect(notices).toEqual(["已投递 @forge", "已投递 @Lin"]);
 });

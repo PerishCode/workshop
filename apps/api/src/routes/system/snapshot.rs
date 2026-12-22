@@ -44,7 +44,22 @@ pub async fn get(State(app): State<App>, mode: Mode, Query(query): Query<Snapsho
         let group_tasks = db.list_tasks(group.id)?;
         tasks.extend(group_tasks.into_iter().filter(|task| matches!(task.status, TaskStatus::Open | TaskStatus::Submitted)).map(|task| json!({"group_id":group.id,"id":task.id,"status":task.status,"title":task.title})));
         let posts = db.list_posts(group.id, 0)?;
-        unread.push(json!({"group_id":group.id,"max_seq":posts.last().map(|post|post.seq).unwrap_or(0),"tail":posts.iter().rev().take(3).map(|post| json!({"seq":post.seq,"body":clip(&post.body, 120)})).collect::<Vec<_>>() }));
+        let context = crate::routes::board::interact::source_human_hint(&db, group.id)?;
+        let mut summary = json!({
+            "group_id":group.id,
+            "max_seq":posts.last().map(|post|post.seq).unwrap_or(0),
+            "tail":posts.iter().rev().take(3).map(|post| json!({"seq":post.seq,"body":clip(&post.body, 120)})).collect::<Vec<_>>(),
+            "last_human_at": context["last_human_at"],
+        });
+        if context["human_newer_than_dispatch"]
+            .as_bool()
+            .unwrap_or(false)
+            || context["recent_human_2h"].as_bool().unwrap_or(false)
+        {
+            summary["human_newer_than_dispatch"] = context["human_newer_than_dispatch"].clone();
+            summary["latest_human_decision"] = context["latest_human_decision"].clone();
+        }
+        unread.push(summary);
     }
     let pending_interactions = db
         .list_interactions(Some(InteractionStatus::Pending), None, None, 20)?

@@ -22,8 +22,10 @@ impl Default for Charter {
     }
 }
 
+pub const SECRETARY_BOUNDARY: &str = "Secretary boundary (coordinate only, never execute): (1) Read summaries/snapshots and delegate deep log or source inspection to zero-subscription `workshop scout`; (2) Decide within authority and dispatch 100% of operational fixes, cluster/config changes, scripts, and implementation to L1 execution groups via `workshop secretary dispatch` without writing multi-hundred-line code specs; (3) Hard turn budget: <= 5 tool calls per turn (read -> decide -> dispatch -> stop immediately).";
+
 pub fn default_charter_body() -> &'static str {
-    "Treat the primary repository as read-only. Execute changes only in the assigned isolated worktree and clean it up when done. Coordinate strictly through the workshop CLI. Do not use harness-native subagent, swarm, workflow, timer, checklist, or interactive-question tools. Proceed directly on clear net-positive work. Escalate only resource blockers, unassessable risks, or suspected local-optimum drift through `workshop interact create --route hierarchical`. Stay within your group’s scope and bylaws, and never step into sibling groups’ active files or domains. Verify work before submitting or settling tasks, attach compact materials, and keep worktrees and retired sessions clean."
+    "Treat the primary repository as read-only. Execute changes only in the assigned isolated worktree and clean it up when done. Coordinate strictly through the workshop CLI. Do not use harness-native subagent, swarm, workflow, timer, checklist, or interactive-question tools. Proceed directly on clear net-positive work. Escalate only resource blockers, unassessable risks, or suspected local-optimum drift through `workshop interact create --route hierarchical`. Stay within your group’s scope and bylaws, and never step into sibling groups’ active files or domains. Secretary seats coordinate only: delegate deep inspection to `workshop scout`, dispatch execution to L1 groups, never run operational fixes or write long code specs directly, and keep turns within <= 5 tool calls. Verify work before submitting or settling tasks, attach compact materials, and keep worktrees and retired sessions clean."
 }
 
 fn clean(raw: &str, max: usize, required: bool, name: &str) -> Result<Option<String>, String> {
@@ -118,6 +120,10 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
         workflow,
         input.charter.body.trim()
     );
+    if input.tags.iter().any(|tag| tag.starts_with("secretary:")) {
+        out.push_str("\n\n[Secretary Boundary]\n");
+        out.push_str(SECRETARY_BOUNDARY);
+    }
     for note in input
         .role_notes
         .iter()
@@ -150,4 +156,44 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
         out.push_str(context);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secretary_tag_injects_boundary_guardrail() {
+        let charter = Charter::default();
+        assert!(charter.body.contains("<= 5 tool calls"));
+        let tags = vec!["secretary:deputy".to_string()];
+        let prompt = compose_system_prompt(&PromptInput {
+            harness: HarnessKind::Antigravity,
+            group_id: GroupId::new(),
+            agent_id: AgentId::new(),
+            agent_name: "deputy",
+            tags: &tags,
+            charter: &charter,
+            group: None,
+            role_notes: &[],
+            seat_context: None,
+        });
+        assert!(prompt.contains("[Secretary Boundary]"));
+        assert!(prompt.contains("<= 5 tool calls per turn"));
+        assert!(prompt.contains("workshop scout"));
+
+        let worker_tags = vec!["system:worker".to_string()];
+        let worker_prompt = compose_system_prompt(&PromptInput {
+            harness: HarnessKind::Codex,
+            group_id: GroupId::new(),
+            agent_id: AgentId::new(),
+            agent_name: "worker",
+            tags: &worker_tags,
+            charter: &charter,
+            group: None,
+            role_notes: &[],
+            seat_context: None,
+        });
+        assert!(!worker_prompt.contains("[Secretary Boundary]"));
+    }
 }

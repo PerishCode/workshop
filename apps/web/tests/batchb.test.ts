@@ -7,7 +7,6 @@ import Agentchat from "@/views/Agentchat.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import Groupdash from "@/views/Groupdash.svelte";
 import Templates from "@/views/Templates.svelte";
-import Session from "@/views/inspector/Session.svelte";
 import { demodashboard, demoharnesses } from "@/lib/fixture";
 import { ctxlabel, datetime, defaultmodel, geminimodel, harnessmodels, modelerror } from "@/lib/format";
 import Harnesses from "@/views/Harnesses.svelte";
@@ -117,9 +116,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
     props: {
       store,
       detail,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       add: vi.fn(),
     },
@@ -137,9 +133,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       detail,
       data,
       agent: detail.agents[1],
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },
@@ -158,9 +151,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       detail,
       data,
       agent: retired,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },
@@ -179,8 +169,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       store,
       detail,
       data,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       openagent: vi.fn(),
       add: vi.fn(),
@@ -197,8 +185,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       detail,
       data,
       retired: true,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       openagent: vi.fn(),
       add: vi.fn(),
@@ -208,47 +194,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
   expect(expanded).toContain(stamp);
   expect(expanded).toContain("Completed Batch A");
   expect(expanded).toContain("Read-only");
-
-  const workersession = render(Session, {
-    props: {
-      store,
-      detail,
-      data,
-      agent: detail.agents[1],
-      tab: "session",
-      drill: null,
-      inspect: vi.fn(),
-    },
-  }).body;
-  expect(workersession).toContain("Retire");
-
-  const leadersession = render(Session, {
-    props: {
-      store,
-      detail,
-      data,
-      agent: detail.agents[0],
-      tab: "session",
-      drill: null,
-      inspect: vi.fn(),
-    },
-  }).body;
-  expect(leadersession).not.toContain(">Retire<");
-
-  const retiredsession = render(Session, {
-    props: {
-      store,
-      detail,
-      data,
-      agent: retired,
-      tab: "session",
-      drill: null,
-      inspect: vi.fn(),
-    },
-  }).body;
-  expect(retiredsession).toContain(`Session retired · ${stamp} · Completed Batch A`);
-  expect(retiredsession).not.toContain(">Start<");
-  expect(retiredsession).not.toContain(">Configure<");
 
   const demo = new Store();
   await demo.retire(demo.data.agents[1], "Batch done");
@@ -281,9 +226,6 @@ it("echoes harness profile env and context watermark read-only", () => {
       detail,
       data,
       agent: detail.agents[0],
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       back: vi.fn(),
     },

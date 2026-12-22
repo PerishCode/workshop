@@ -235,10 +235,24 @@ it("posts structured element and global feedback anchors to secretary feedback e
     agent_name: "forge",
     secretary_group_id: "grp-sec",
   };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(reply)));
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(reply))
+      .mockResolvedValueOnce(Response.json({ ...reply, agent_id: "agt-atlas", agent_name: "atlas" })),
+  );
   await expect(client.sendFeedback({ anchor, comment: "Tighten nav padding" })).resolves.toEqual(reply);
+  await expect(
+    client.sendFeedback({ anchor, comment: "Check KPI", target_agent_id: "agt-atlas" }),
+  ).resolves.toMatchObject({ agent_id: "agt-atlas", agent_name: "atlas" });
   const [url, init] = vi.mocked(fetch).mock.calls[0];
   expect(url).toBe(base + "/api/v1/secretary/feedback");
   expect(init?.method).toBe("POST");
   expect(JSON.parse(String(init?.body))).toEqual({ anchor, comment: "Tighten nav padding" });
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body))).toEqual({
+    anchor,
+    comment: "Check KPI",
+    target_agent_id: "agt-atlas",
+  });
 });

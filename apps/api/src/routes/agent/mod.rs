@@ -235,6 +235,7 @@ pub async fn spawn(
                 fallback_default: false,
             },
         )?;
+        routing::enforce_model_policy(&db, &group, &a.model, &a.tags)?;
         let routing_warning = routing_warning(&warning_input, &group, a.tier);
         let (li, lc) = project::inherit_spawn(&db, id, &mut a, input.item_id, input.checkout_id)?;
         let repos = db.ensure_project(id)?.repos;

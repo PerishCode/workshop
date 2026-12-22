@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { WorkshopClient, type Secretaryradar } from "@workshop/client";
 import Create from "@/lib/components/Create.svelte";
 import Header from "@/lib/components/Header.svelte";
-import Inspector from "@/lib/components/Inspector.svelte";
 import Rail from "@/lib/components/Rail.svelte";
 import Tags from "@/lib/components/Tags.svelte";
 import { unpackpost, unwrap } from "@/chat/envelope";
@@ -49,9 +48,6 @@ it("renders dual-dimension Board and Project switcher, multi-repo Project view, 
     props: {
       store,
       detail,
-      drill: null,
-      inspector: false,
-      toggle: vi.fn(),
       inspect: vi.fn(),
       add: vi.fn(),
       mode: vi.fn(),
@@ -63,8 +59,6 @@ it("renders dual-dimension Board and Project switcher, multi-repo Project view, 
     props: {
       store,
       detail,
-      inspector: false,
-      toggle: vi.fn(),
       add: vi.fn(),
       mode: vi.fn(),
     },
@@ -110,8 +104,6 @@ it("renders dual-dimension Board and Project switcher, multi-repo Project view, 
     props: {
       store,
       detail: view(data, data.groups[1]),
-      inspector: false,
-      toggle: vi.fn(),
       add: vi.fn(),
     },
   }).body;
@@ -140,17 +132,6 @@ it("renders dual-dimension Board and Project switcher, multi-repo Project view, 
     },
   }).body;
   expect(rail).toContain("Release readiness");
-
-  const inspector = render(Inspector, {
-    props: {
-      store,
-      detail,
-      data,
-      surface: "project",
-      close: vi.fn(),
-    },
-  }).body;
-  expect(inspector).toContain("Group Inspector");
 
   const custom = {
     ...data.templates[0],
@@ -407,7 +388,7 @@ it("iconizes builtin group labels and agent tags with text fallback and renders 
   expect(crewhtml).toContain(">verifier<");
 
   const projecthtml = render(Project, {
-    props: { store, detail: crewdetail, inspector: false, toggle: vi.fn(), add: vi.fn() },
+    props: { store, detail: crewdetail, add: vi.fn() },
   }).body;
   expect(projecthtml).toContain('aria-label="resident"');
   expect(projecthtml).toContain(">custom-cohort<");

@@ -63,18 +63,12 @@ let {
   data,
   drafts = emptydrafts(),
   agent,
-  drill,
-  inspector,
-  toggle,
   inspect,
   back,
 }: Panel & {
   data: Snapshot;
   drafts?: Drafts;
   agent: Agent;
-  drill: Drill | null;
-  inspector: boolean;
-  toggle: () => void;
   inspect: (target: Drill) => void;
   back: () => void;
 } = $props();
@@ -234,15 +228,6 @@ function retirednote(item: Agent) {
         <Tag><Text kind="mono">{context}</Text></Tag>
       {/if}
     </Line>
-    <Line gap="0.25rem">
-      <Button
-        size="sm"
-        kind={inspector ? "secondary" : "ghost"}
-        icon="panel"
-        label={inspector ? "Hide" : "Inspect"}
-        onclick={toggle}
-      />
-    </Line>
   </Line>
 {/snippet}
 
@@ -256,13 +241,7 @@ function retirednote(item: Agent) {
 {/snippet}
 
 {#snippet turnextra(turn: Turn)}
-  <Button
-    size="sm"
-    kind="ghost"
-    icon="terminal"
-    label={toolsummary(turn)}
-    onclick={() => inspect({ kind: "turn", id: turn.id })}
-  />
+  <Tag icon="terminal">{toolsummary(turn)}</Tag>
 {/snippet}
 
 {#snippet matbuttons(items: Envelopematerial[])}
@@ -278,7 +257,7 @@ function retirednote(item: Agent) {
   {/each}
 {/snippet}
 
-{#snippet promptbubble(turn: Turn, prompt: string, selected: boolean)}
+{#snippet promptbubble(turn: Turn, prompt: string)}
   {@const origin = turnorigin(turn)}
   {@const parsed = unpack(prompt, origin, turn.source_label)}
   <Bubble
@@ -289,8 +268,6 @@ function retirednote(item: Agent) {
     tone={parsed.tone}
     chips={parsed.chips}
     meta={clock(turn.started_at)}
-    active={selected}
-    onclick={() => inspect({ kind: "turn", id: turn.id })}
   >
     <Prose text={parsed.body} />
     {#snippet extra()}
@@ -302,30 +279,27 @@ function retirednote(item: Agent) {
 {/snippet}
 
 {#snippet turnpair(turn: Turn)}
-  {@const selected = drill?.kind === "turn" && drill.id === turn.id}
   {@const live = !agent.retired_at && active(turn.state) && turn.lease_id === agent.active_lease}
   {@const split = splitprompt(turn)}
   {#if split.prompt}
-    {@render promptbubble(turn, split.prompt, selected)}
+    {@render promptbubble(turn, split.prompt)}
   {/if}
   {#each segments(turn, live) as row (row.key)}
     {#if row.kind === "steer"}
-      {@render steerbubble(turn, row.steer, row.pending)}
+      {@render steerbubble(row.steer, row.pending)}
     {:else}
-      {@render agentbubble(turn, row.text, row.tail, selected, live)}
+      {@render agentbubble(turn, row.text, row.tail, live)}
     {/if}
   {/each}
 {/snippet}
 
-{#snippet agentbubble(turn: Turn, text: string, tail: boolean, selected: boolean, live: boolean)}
+{#snippet agentbubble(turn: Turn, text: string, tail: boolean, live: boolean)}
   <Bubble
     role="agent"
     author={agent.name}
     icon={agenticon(agent)}
     meta={tail ? turnmeta(turn) : clock(turn.started_at)}
-    active={selected}
     live={tail && live}
-    onclick={() => inspect({ kind: "turn", id: turn.id })}
   >
     {#if text.trim()}
       <Prose text={tail ? text : text.trim()} />
@@ -345,7 +319,7 @@ function retirednote(item: Agent) {
   </Bubble>
 {/snippet}
 
-{#snippet steerbubble(turn: Turn, steer: Turnsteer, pending: boolean)}
+{#snippet steerbubble(steer: Turnsteer, pending: boolean)}
   {@const parsed = unpack(steer.text, steer.origin, steer.source_label)}
   <Bubble
     role={promptrole(steer.origin, parsed.kind)}
@@ -355,7 +329,6 @@ function retirednote(item: Agent) {
     tone="accent"
     chips={parsed.chips}
     meta={clock(steer.sent_at)}
-    onclick={() => inspect({ kind: "turn", id: turn.id })}
   >
     <Prose text={parsed.body} />
     {#snippet extra()}

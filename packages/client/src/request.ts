@@ -354,6 +354,8 @@ export interface Feedbackanchor {
 export interface Feedbackinput {
   anchor: Feedbackanchor;
   comment: string;
+  "target_agent_id"?: string;
+  "target_agent"?: string;
 }
 
 export interface Feedbackresult {

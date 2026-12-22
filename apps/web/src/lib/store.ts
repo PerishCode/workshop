@@ -455,20 +455,22 @@ export class Store {
     const [sessionid, agentname] = [agent?.active_lease ?? null, agent?.name ?? null];
     return { surface, groupid, grouptitle, sessionid, agentname, route: globalThis.location?.hash || "#/" };
   }
-  "sendFeedback"(anchor: wire.Feedbackanchor, comment: string) {
+  "sendFeedback"(anchor: wire.Feedbackanchor, comment: string, targetid?: string) {
     const clean = comment.trim();
     if (!clean) return Promise.resolve(false);
+    const chosen = targetid ? this.data.agents.find((row) => row.id === targetid) : undefined;
     const demo = (): wire.Feedbackresult => ({
       task: { id: this.id() } as wire.Task,
-      agent_id: "forge",
-      agent_name: "forge",
+      agent_id: chosen?.id ?? targetid ?? "forge",
+      agent_name: chosen?.name ?? "forge",
       secretary_group_id: this.data.secretary?.group_id ?? "",
     });
+    const body = targetid ? { anchor, comment: clean, target_agent_id: targetid } : { anchor, comment: clean };
     return this.run(
-      "已投递 @forge（平台自举秘书）",
-      (api) => api.sendFeedback({ anchor, comment: clean }),
+      "",
+      (api) => api.sendFeedback(body),
       demo,
-      () => {},
+      (res) => this.notify(`已投递 @${res.agent_name || chosen?.name || "forge"}`),
     );
   }
   patchdispatch(id: string, body: Parameters<WorkshopClient["patchDispatch"]>[1]) {

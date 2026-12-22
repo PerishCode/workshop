@@ -42,6 +42,10 @@ pub struct Anchor {
 pub struct Input {
     pub anchor: Anchor,
     pub comment: String,
+    #[serde(default)]
+    pub target_agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub target_agent: Option<String>,
 }
 
 fn validate(input: &Input) -> Api<()> {
@@ -98,6 +102,28 @@ fn pick_seat(agents: Vec<Agent>) -> Option<Agent> {
         return Some(a.clone());
     }
     has_tag(&active, SYSTEM_LEADER)
+}
+
+fn explicit_seat(agents: Vec<Agent>, input: &Input) -> Api<Option<Agent>> {
+    let name = input
+        .target_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let active: Vec<Agent> = agents.into_iter().filter(|a| !a.is_retired()).collect();
+    let found = if let Some(id) = input.target_agent_id {
+        active.into_iter().find(|a| a.id == id)
+    } else if let Some(n) = name {
+        active.into_iter().find(|a| a.name.eq_ignore_ascii_case(n))
+    } else {
+        return Ok(None);
+    };
+    found.map(Some).ok_or_else(|| {
+        Failure(
+            StatusCode::BAD_REQUEST,
+            "target secretary agent not found".into(),
+        )
+    })
 }
 
 async fn triage_agent(app: &App, secretary: &Group) -> Api<Agent> {
@@ -238,7 +264,13 @@ pub async fn create(
             .filter(|group| !group.is_retired())
             .ok_or_else(|| Failure(StatusCode::CONFLICT, "secretary group is not active".into()))?
     };
-    let triage = triage_agent(&app, &secretary).await?;
+    let triage = match {
+        let db = app.db.lock().await;
+        explicit_seat(db.list_agents(secretary.id)?, &input)?
+    } {
+        Some(agent) => agent,
+        None => triage_agent(&app, &secretary).await?,
+    };
     let mut parsed = input.anchor;
     if parsed.group_title.trim().is_empty() {
         parsed.group_title = "Global Workbench".into();

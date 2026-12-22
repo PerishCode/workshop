@@ -31,13 +31,9 @@ import Modals, { type Dialog } from "./project/Modals.svelte";
 let {
   store,
   detail,
-  inspector,
-  toggle,
   add,
   mode,
 }: Panel & {
-  inspector: boolean;
-  toggle: () => void;
   add: () => void;
   mode?: (next: "group" | "project" | "board") => void;
 } = $props();
@@ -130,13 +126,6 @@ let grouplabels = $derived(detail.group.labels ?? []);
       <Button size="sm" kind="primary" icon="plus" label="New Item" onclick={() => (dialog = { kind: "item" })} />
       <Button size="sm" kind="ghost" icon="plus" label="Spawn" onclick={add} />
     {/if}
-    <Button
-      size="sm"
-      kind={inspector ? "secondary" : "ghost"}
-      icon="panel"
-      label={inspector ? "Hide" : "Inspect"}
-      onclick={toggle}
-    />
   </Line>
 {/snippet}
 

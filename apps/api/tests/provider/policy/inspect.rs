@@ -431,6 +431,40 @@ async fn feedback_routes_to_platform_forge_accepts_global_and_attaches_material(
         .filter(|t| t["agent_id"] == sec_leader)
         .count();
     assert_eq!(leader_turns, 0);
+
+    let seat_url = format!("groups/{sec_gid}/agents");
+    let mut ids = Vec::new();
+    for name in ["atlas", "ghost"] {
+        let req = json!({"name": name, "harness": "codex", "model": "gpt-5"});
+        ids.push(text(&env.post(&seat_url, req, 201).await, "/agent/id"));
+    }
+    let (atlas_id, ghost_id) = (&ids[0], &ids[1]);
+    let retire_url = format!("{seat_url}/{ghost_id}/retire");
+    env.post(&retire_url, json!({}), 200).await;
+
+    let anchor = &payload["anchor"];
+    let b1 = json!({"anchor": anchor, "comment": "By id", "target_agent_id": atlas_id});
+    let by_id = env.post("secretary/feedback", b1, 201).await;
+    assert_eq!(by_id["agent_id"], *atlas_id);
+    assert_eq!(by_id["task"]["assignee_agent_id"], *atlas_id);
+    let atlas_mat = text(&by_id, "/material_id");
+    let b2 = json!({"anchor": anchor, "comment": "By name", "target_agent": "ATLAS"});
+    let by_name = env.post("secretary/feedback", b2, 201).await;
+    assert_eq!(by_name["agent_id"], *atlas_id);
+    for bad in [
+        json!({"anchor": anchor, "comment": "Retired", "target_agent_id": ghost_id}),
+        json!({"anchor": anchor, "comment": "Unknown", "target_agent": "nobody"}),
+    ] {
+        env.post("secretary/feedback", bad, 400).await;
+    }
+    let url = format!("{}/groups/{sec_gid}", env.api);
+    let show2 = env.send(env.client.get(url), 200).await;
+    let posts = show2["posts"].as_array().unwrap();
+    let p = posts
+        .iter()
+        .find(|p| p["system_event"] == "feedback" && p["material_ids"] == json!([atlas_mat]))
+        .unwrap();
+    assert_eq!(p["woke_agent_ids"], json!([atlas_id]));
 }
 
 #[tokio::test]

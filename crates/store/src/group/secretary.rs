@@ -3,6 +3,41 @@ use rusqlite::params;
 use time::OffsetDateTime;
 use workshop_core::*;
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HumanNote {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub surface: String,
+    pub agent_id: Option<AgentId>,
+    pub agent_name: Option<String>,
+    pub excerpt: String,
+}
+
+fn excerpt(text: &str) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    clean.chars().take(240).collect()
+}
+
+fn turn_note(turn: &Turn, agent_name: Option<String>) -> HumanNote {
+    HumanNote {
+        at: turn.started_at,
+        surface: "agentchat".into(),
+        agent_id: Some(turn.agent_id),
+        agent_name,
+        excerpt: excerpt(&turn.prompt),
+    }
+}
+
+fn steer_note(turn: &Turn, steer: &TurnSteer, agent_name: Option<String>) -> HumanNote {
+    HumanNote {
+        at: steer.sent_at,
+        surface: "agentchat".into(),
+        agent_id: Some(turn.agent_id),
+        agent_name,
+        excerpt: excerpt(&steer.text),
+    }
+}
+
 impl Store {
     pub fn get_secretary_config(&self) -> Result<SecretaryConfig> {
         Ok(one(
@@ -117,14 +152,177 @@ impl Store {
     }
 
     pub fn group_last_human_at(&self, group_id: GroupId) -> Result<Option<OffsetDateTime>> {
-        let turns: Option<String> = self.0.query_row("SELECT max(json_extract(data,'$.started_at')) FROM turns WHERE group_id=? AND json_extract(data,'$.origin')='human'", [group_id.to_string()], |r| r.get(0))?;
-        let posts: Option<String> = self.0.query_row("SELECT max(json_extract(data,'$.created_at')) FROM posts WHERE group_id=? AND json_extract(data,'$.origin')='human'", [group_id.to_string()], |r| r.get(0))?;
-        Ok([turns, posts]
+        Ok(self.group_latest_human_note(group_id)?.map(|note| note.at))
+    }
+
+    pub fn group_latest_human_note(&self, group_id: GroupId) -> Result<Option<HumanNote>> {
+        let mut notes = self
+            .list_posts(group_id, 0)?
             .into_iter()
-            .flatten()
-            .filter_map(|v| {
-                time::OffsetDateTime::parse(&v, &time::format_description::well_known::Rfc3339).ok()
+            .filter(|post| post.origin == PostOrigin::Human)
+            .map(|post| HumanNote {
+                at: post.created_at,
+                surface: "board".into(),
+                agent_id: None,
+                agent_name: None,
+                excerpt: excerpt(&post.body),
             })
-            .max())
+            .collect::<Vec<_>>();
+        for turn in self.list_turns(Some(group_id))? {
+            let agent_name = self.get_agent(turn.agent_id)?.map(|agent| agent.name);
+            if turn.origin == TurnOrigin::Human {
+                notes.push(turn_note(&turn, agent_name.clone()));
+            }
+            for steer in turn
+                .steers
+                .iter()
+                .filter(|steer| steer.origin == TurnOrigin::Human)
+            {
+                notes.push(steer_note(&turn, steer, agent_name.clone()));
+            }
+        }
+        Ok(notes.into_iter().max_by_key(|note| note.at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::Duration;
+
+    #[test]
+    fn latest_human_note_covers_posts_turns_and_steers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("workshop.db")).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let group = Group {
+            id: GroupId::new(),
+            parent_group_id: None,
+            title: "Ops".into(),
+            goal: None,
+            scope: None,
+            bylaws_rev: 0,
+            labels: Vec::new(),
+            leader_agent_id: None,
+            status: GroupStatus::Active,
+            sort_order: None,
+            retired_at: None,
+            retire_reason: None,
+            hint_muted: false,
+            hint_until_human: false,
+            hint_snoozed_until: None,
+            hint_interval_mins: None,
+            hint_consecutive: 0,
+            last_hint_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        store.create_group(&group).unwrap();
+        let agent = Agent {
+            id: AgentId::new(),
+            group_id: group.id,
+            name: "Worker".into(),
+            tags: vec![SYSTEM_WORKER.into()],
+            template_id: None,
+            provider_id: None,
+            harness: HarnessKind::Codex,
+            tier: Tier::Standard,
+            model: "gpt-5.4".into(),
+            effort: Effort::Medium,
+            context: None,
+            cwd: None,
+            repo_root: None,
+            branch: None,
+            base_branch: None,
+            worktree_path: None,
+            active_lease: None,
+            turn_state: TurnState::Completed,
+            retired_at: None,
+            retire_reason: None,
+            created_at: now,
+        };
+        store.create_agent(&agent).unwrap();
+        let post_at = now - Duration::minutes(10);
+        store
+            .append_post(Post {
+                id: PostId::new(),
+                group_id: group.id,
+                seq: 0,
+                author_agent_id: None,
+                author_label: "hanyuanxi".into(),
+                origin: PostOrigin::Human,
+                system_event: None,
+                body: "Board approval first".into(),
+                mentions: vec![],
+                woke_agent_ids: vec![],
+                material_ids: vec![],
+                created_at: post_at,
+            })
+            .unwrap();
+        let first = store.group_latest_human_note(group.id).unwrap().unwrap();
+        assert_eq!(first.surface, "board");
+        assert_eq!(first.excerpt, "Board approval first");
+        assert_eq!(store.group_last_human_at(group.id).unwrap(), Some(post_at));
+
+        let turn_at = now - Duration::minutes(5);
+        let steer_at = now - Duration::minutes(1);
+        let lease = store
+            .issue_lease(Lease {
+                id: LeaseId::new(),
+                agent_id: agent.id,
+                group_id: group.id,
+                generation: 0,
+                harness: HarnessKind::Codex,
+                model: "gpt-5.4".into(),
+                token_hash: "hash".into(),
+                thread_ref: None,
+                charter_rev: 1,
+                bylaws_rev: 0,
+                active: true,
+                started_at: turn_at,
+                ended_at: None,
+            })
+            .unwrap();
+        let turn = Turn {
+            id: TurnId::new(),
+            group_id: group.id,
+            agent_id: agent.id,
+            lease_id: lease.id,
+            template_id: None,
+            harness: HarnessKind::Codex,
+            model: "gpt-5.4".into(),
+            state: TurnState::Completed,
+            origin: TurnOrigin::Human,
+            source_label: None,
+            source_ref: None,
+            prompt: "Direct chat prompt".into(),
+            steers: vec![TurnSteer {
+                id: TurnId::new().to_string(),
+                origin: TurnOrigin::Human,
+                source_label: None,
+                source_ref: None,
+                text: "Steer override approved".into(),
+                sent_at: steer_at,
+                output_offset: Some(0),
+                tool_index: 0,
+            }],
+            output: String::new(),
+            tools: Vec::new(),
+            usage: TokenUsage::default(),
+            started_at: turn_at,
+            ended_at: Some(steer_at),
+            ops_summary: None,
+            error: None,
+        };
+        store.create_turn(&turn).unwrap();
+        let latest = store.group_latest_human_note(group.id).unwrap().unwrap();
+        assert_eq!(latest.surface, "agentchat");
+        assert_eq!(latest.agent_id, Some(agent.id));
+        assert_eq!(latest.agent_name.as_deref(), Some("Worker"));
+        assert_eq!(latest.excerpt, "Steer override approved");
+        assert_eq!(latest.at, steer_at);
+        assert_eq!(store.group_last_human_at(group.id).unwrap(), Some(steer_at));
+        let encoded = serde_json::to_value(&latest).unwrap();
+        assert!(encoded["at"].is_string());
     }
 }

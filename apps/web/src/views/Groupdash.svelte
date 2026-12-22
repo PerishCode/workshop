@@ -33,10 +33,8 @@ let {
   store,
   detail,
   data,
-  inspector,
   retired = $bindable(false),
   bylaws = $bindable(false),
-  toggle,
   inspect,
   openagent,
   opentelemetry,
@@ -46,10 +44,8 @@ let {
   mode,
 }: Panel & {
   data?: Snapshot;
-  inspector: boolean;
   retired?: boolean;
   bylaws?: boolean;
-  toggle: () => void;
   inspect: (target: Drill) => void;
   openagent: (agentid: string) => void;
   opentelemetry?: (groupid: string) => void;
@@ -181,13 +177,6 @@ let moreitems = $derived([
     {#if !locked}
       <Button size="sm" kind="ghost" icon="plus" label="Spawn" onclick={add} />
     {/if}
-    <Button
-      size="sm"
-      kind={inspector ? "secondary" : "ghost"}
-      icon="panel"
-      label={inspector ? "Hide" : "Inspect"}
-      onclick={toggle}
-    />
     {#if moreitems.length}
       <Menu label="More" size="sm" kind="ghost" align="end" items={moreitems} />
     {/if}

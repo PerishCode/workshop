@@ -119,24 +119,6 @@ fn apply_rebind(db: &Store, a: &mut Agent, tpl: Option<Template>, input: Rebind)
     a.harness.validate_model(&a.model).map_err(bad_request)?;
     Ok(())
 }
-fn resumable_thread(
-    db: &Store,
-    group_id: GroupId,
-    agent_id: AgentId,
-    harness: HarnessKind,
-) -> Api<String> {
-    let latest =
-        db.list_leases(group_id)?.into_iter().rev().find(|l| {
-            l.agent_id == agent_id && l.thread_ref.as_deref().is_some_and(|s| !s.is_empty())
-        });
-    let Some(lease) = latest else {
-        return Err(bad_request("no resumable thread for agent"));
-    };
-    if lease.harness != harness {
-        return Err(bad_request("cannot resume thread across different harness"));
-    }
-    Ok(lease.thread_ref.unwrap())
-}
 pub async fn rebind(
     State(app): State<App>,
     mode: Mode,
@@ -148,6 +130,7 @@ pub async fn rebind(
         let db = app.db.lock().await;
         let caller = mode.operator_or_leader_or_parent_or_secretary_l1(&db, id)?;
         crate::routes::group::ensure_active(&db, id)?;
+        let target_group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
         let mut target = agent(&db, id, aid)?;
         ensure_active(&target)?;
         if caller.as_ref().is_some_and(|c| c.group_id == id) && target.is_leader() {
@@ -155,8 +138,9 @@ pub async fn rebind(
         }
         let tpl = find_template(&db, input.template_id, input.template.as_deref())?;
         apply_rebind(&db, &mut target, tpl, input)?;
+        routing::enforce_model_policy(&db, &target_group, &target.model, &target.tags)?;
         let thread_ref = if resume {
-            Some(resumable_thread(&db, id, aid, target.harness)?)
+            Some(routing::resumable_thread(&db, id, aid, target.harness)?)
         } else {
             None
         };

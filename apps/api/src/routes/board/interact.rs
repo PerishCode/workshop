@@ -172,7 +172,45 @@ pub(super) fn load(mode: &Mode, db: &Store, id: InteractionId) -> Api<Interactio
 pub async fn show(State(app): State<App>, mode: Mode, Path(id): Path<InteractionId>) -> Api {
     let db = app.db.lock().await;
     let item = load(&mode, &db, id)?;
-    Ok(Json(json!({"interaction": item})))
+    let source_group_context = source_human_hint(&db, item.source_group_id)?;
+    Ok(Json(
+        json!({"interaction": item, "source_group_context": source_group_context}),
+    ))
+}
+
+pub(crate) fn source_human_hint(db: &Store, group_id: GroupId) -> Api<Value> {
+    let group_title = db
+        .get_group(group_id)?
+        .map(|group| group.title)
+        .unwrap_or_default();
+    let note = db.group_latest_human_note(group_id)?;
+    let last_dispatch_at = db
+        .list_dispatches(None, Some(group_id), 1)?
+        .into_iter()
+        .next()
+        .map(|dispatch| dispatch.delivered_at.unwrap_or(dispatch.created_at));
+    let human_newer_than_dispatch = match (&note, last_dispatch_at) {
+        (Some(note), Some(dispatch)) => note.at > dispatch,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    let recent_human_2h = note
+        .as_ref()
+        .is_some_and(|note| Clock::now_utc() - note.at <= time::Duration::hours(2));
+    let active = human_newer_than_dispatch || recent_human_2h;
+    let fmt = |at: time::OffsetDateTime| {
+        at.format(&time::format_description::well_known::Rfc3339)
+            .ok()
+    };
+    Ok(json!({
+        "group_title": group_title,
+        "last_human_at": note.as_ref().and_then(|note| fmt(note.at)),
+        "last_dispatch_at": last_dispatch_at.and_then(fmt),
+        "human_newer_than_dispatch": human_newer_than_dispatch,
+        "recent_human_2h": recent_human_2h,
+        "latest_human_decision": note,
+        "alert": active.then_some("Fresh human direct message in source group — verify latest_human_decision before rejecting"),
+    }))
 }
 
 fn may_cancel(mode: &Mode, db: &Store, item: &Interaction) -> Api<()> {

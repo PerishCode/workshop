@@ -168,7 +168,7 @@ fn task_wake(
         task.material_ids.clone(),
     )?;
     if let Some(aid) = sender {
-        advance_cursor(app, db, id, aid, post.seq)?;
+        advance_cursor_contiguous(app, db, id, aid, post.seq)?;
     }
     let detail = if action == "rejected" {
         task.verdict.clone()

@@ -3,7 +3,6 @@ use reqwest::Method;
 use time::OffsetDateTime;
 use workshop_core::*;
 use workshop_store::Store;
-
 fn authed(env: &Env, method: Method, path: &str, token: &str) -> RequestBuilder {
     env.client
         .request(method, format!("{}/{path}", env.api))
@@ -495,6 +494,7 @@ async fn p48b_dashboard_and_pulse_control_telemetry() {
     assert_eq!(len(&ct["leader_tool_streak_alerts"]["recent"]), 3);
     assert_eq!(ct["compact_recovery_overhead"]["compact_count"], 1);
 }
+mod human;
 mod inspect;
 mod office;
 mod org;

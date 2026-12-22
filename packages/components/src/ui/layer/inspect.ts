@@ -58,14 +58,17 @@ const clip = (text: string, max: number) => {
 
 const esc = (text: string) => clip(text, 36).replace(/["\\]/g, "\\$&");
 
+const isowned = (el: Element | null) =>
+  Boolean(el?.closest?.("[data-ws-loupe]") || el?.closest?.("[data-ws-pick-list]"));
+
 export function picknode(el: Element | null): Element | null {
-  if (!el || el.closest?.("[data-ws-loupe]")) return null;
+  if (!el || isowned(el)) return null;
   if (!svgtags.has((el.tagName ?? "").toLowerCase())) return el;
   const host = el.closest?.("button, a, [role], [data-ws-component], [data-paint]");
-  if (host && !host.closest?.("[data-ws-loupe]")) return host;
+  if (host && !isowned(host)) return host;
   let cur = el.parentElement;
   while (cur && svgtags.has((cur.tagName ?? "").toLowerCase())) cur = cur.parentElement;
-  return cur && !cur.closest?.("[data-ws-loupe]") ? cur : el;
+  return cur && !isowned(cur) ? cur : el;
 }
 
 function segment(el: Element): { text: string; stop: boolean } {
