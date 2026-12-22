@@ -60,3 +60,98 @@ fn parser_drops_bot() {
         .is_none()
     );
 }
+
+#[tokio::test]
+async fn driver_preserves_error_across_reconnect() {
+    use std::{sync::Arc, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+    use workshop_channel::{
+        BotSecret, ChannelRuntimeSpec, ChannelVault, HostEvent, MemoryKeyProvider, run_driver,
+    };
+    use workshop_core::{ActorKind, CapabilityScope, ChannelKind, ChannelStatus};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let body = r#"{"code":10003,"msg":"invalid ticket"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeyProvider::random().unwrap());
+    let vault = ChannelVault::with_provider(dir.path().join("vault"), keys);
+    let cid = ChannelId::new();
+    vault
+        .put_bot(
+            cid,
+            "bot",
+            &BotSecret {
+                app_id: "cli_test".into(),
+                app_secret: "sec_test".into(),
+                encrypt_key: None,
+                verification_token: None,
+            },
+        )
+        .unwrap();
+    let credential = vault
+        .issue_handle(cid, ActorKind::Bot, "bot", CapabilityScope::Ingress, 60)
+        .unwrap();
+    let spec = ChannelRuntimeSpec {
+        channel_id: cid,
+        name: "test".into(),
+        kind: ChannelKind::Feishu,
+        api_base: Some(format!("http://{addr}")),
+        app_id: "cli_test".into(),
+        bot_open_id: None,
+        credential,
+        enabled: true,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(run_driver(
+        spec,
+        workshop_channel::build_http_client().unwrap(),
+        vault,
+        tx,
+    ));
+
+    let mut statuses = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while statuses.len() < 3 {
+            if let Some(HostEvent::StatusChanged { status, error, .. }) = rx.recv().await {
+                statuses.push((status, error));
+            }
+        }
+    })
+    .await;
+    task.abort();
+    server.abort();
+
+    assert_eq!(statuses.len(), 3, "{statuses:?}");
+    assert_eq!(statuses[0].0, ChannelStatus::Connecting);
+    assert_eq!(statuses[1].0, ChannelStatus::Degraded);
+    assert!(
+        statuses[1]
+            .1
+            .as_deref()
+            .is_some_and(|e| e.contains("endpoint code 10003"))
+    );
+    assert_eq!(statuses[2].0, ChannelStatus::Connecting);
+    assert!(
+        statuses[2]
+            .1
+            .as_deref()
+            .is_some_and(|e| e.contains("endpoint code 10003"))
+    );
+}

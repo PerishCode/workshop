@@ -33,11 +33,15 @@ fn plists() {
     let agent = launch_agent("/a&b/workshopd", &c);
     assert_eq!(daemon, launch_daemon(&c));
     assert_eq!(agent, launch_agent("/a&b/workshopd", &c));
+    assert!(daemon.contains("<key>Label</key><string>work.perish.workshop.network</string>"));
     assert!(daemon.contains("ifconfig lo0 alias 127.0.0.42 up"));
     assert!(daemon.contains("pfctl -E -f /etc/pf.conf"));
     assert!(!daemon.contains("AssociatedBundleIdentifiers"));
+    assert!(!daemon.contains("test.workshop."));
+    assert!(agent.contains("<key>Label</key><string>work.perish.workshopd</string>"));
     assert!(agent.contains("127.0.0.42:9443"));
     assert!(agent.contains("/a&amp;b/workshopd"));
+    assert!(!agent.contains("test.workshop."));
     assert!(
         agent.contains(
             "<key>AssociatedBundleIdentifiers</key><array><string>work.perish.workshopd</string></array>"

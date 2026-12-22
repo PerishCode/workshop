@@ -1,6 +1,9 @@
 use super::*;
 use std::process::Stdio;
-const LABEL: &str = "test.workshop.daemon";
+const LABEL: &str = "work.perish.workshopd";
+const LEGACY_LABEL: &str = "test.workshop.daemon";
+const AGENT_PLIST: &str = "Library/LaunchAgents/work.perish.workshopd.plist";
+const LEGACY_AGENT_PLIST: &str = "Library/LaunchAgents/test.workshop.daemon.plist";
 fn diagnostic_line(entry: &Value) -> String {
     let metrics = [
         ("duration_ms", entry["duration_ms"].as_u64()),
@@ -65,9 +68,12 @@ pub enum Daemon {
     },
 }
 pub fn agent() -> Result<PathBuf> {
+    Ok(env::home_dir().ok_or("missing home")?.join(AGENT_PLIST))
+}
+fn legacy_agent() -> Result<PathBuf> {
     Ok(env::home_dir()
         .ok_or("missing home")?
-        .join("Library/LaunchAgents/test.workshop.daemon.plist"))
+        .join(LEGACY_AGENT_PLIST))
 }
 fn domain() -> Result<String> {
     let uid = Command::new("/usr/bin/id").arg("-u").output()?;
@@ -85,25 +91,79 @@ pub fn checked(cmd: &mut Command) -> Result<()> {
     }
     Ok(())
 }
-fn loaded(job: &str) -> Result<bool> {
-    Ok(Command::new("/bin/launchctl")
-        .args(["print", job])
-        .output()?
-        .status
+fn run_cmd(program: &str, args: &[&str]) -> Result<bool> {
+    Ok(Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?
         .success())
 }
-pub fn down() -> Result<()> {
-    let job = format!("{}/{LABEL}", domain()?);
-    if loaded(&job)? {
-        checked(Command::new("/bin/launchctl").args(["bootout", &job]))?;
-        for _ in 0..60 {
-            if !loaded(&job)? {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+fn wait_unloaded<F>(job: &str, run: &mut F) -> Result<()>
+where
+    F: FnMut(&str, &[&str]) -> Result<bool>,
+{
+    for _ in 0..60 {
+        if !run("/bin/launchctl", &["print", job])? {
+            break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Ok(())
+}
+pub(crate) fn cleanup_legacy_with<F>(domain: &str, legacy: &Path, run: &mut F) -> Result<()>
+where
+    F: FnMut(&str, &[&str]) -> Result<bool>,
+{
+    let job = format!("{domain}/{LEGACY_LABEL}");
+    let exists = legacy.try_exists()?;
+    let loaded = run("/bin/launchctl", &["print", &job])?;
+    if !exists && !loaded {
+        return Ok(());
+    }
+    let _ = run("/bin/launchctl", &["bootout", &job]);
+    if loaded {
+        wait_unloaded(&job, run)?;
+    }
+    if legacy.try_exists()? {
+        fs::remove_file(legacy)?;
+    }
+    Ok(())
+}
+pub(crate) fn down_with<F>(domain: &str, legacy: &Path, run: &mut F) -> Result<()>
+where
+    F: FnMut(&str, &[&str]) -> Result<bool>,
+{
+    cleanup_legacy_with(domain, legacy, run)?;
+    let job = format!("{domain}/{LABEL}");
+    if !run("/bin/launchctl", &["print", &job])? {
+        return Ok(());
+    }
+    if !run("/bin/launchctl", &["bootout", &job])? {
+        return Err("/bin/launchctl failed".into());
+    }
+    wait_unloaded(&job, run)
+}
+pub(crate) fn up_with<F>(
+    domain: &str,
+    current: &Path,
+    legacy: &Path,
+    content: &str,
+    mut run: F,
+) -> Result<()>
+where
+    F: FnMut(&str, &[&str]) -> Result<bool>,
+{
+    down_with(domain, legacy, &mut run)?;
+    fs::write(current, content)?;
+    let target = current.to_str().ok_or("invalid path")?;
+    if !run("/bin/launchctl", &["bootstrap", domain, target])? {
+        return Err("/bin/launchctl failed".into());
+    }
+    Ok(())
+}
+pub fn down() -> Result<()> {
+    down_with(&domain()?, &legacy_agent()?, &mut run_cmd)
 }
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -157,15 +217,15 @@ pub fn up(dir: &Path) -> Result<()> {
         return Err("install workshopd beside workshop".into());
     }
     let path = agent()?;
+    let legacy = legacy_agent()?;
+    let dom = domain()?;
+    let content = plist(dir)?;
     fs::create_dir_all(dir)?;
     fs::create_dir_all(path.parent().unwrap())?;
-    down()?;
-    fs::write(&path, plist(dir)?)?;
-    checked(
-        Command::new("/bin/launchctl")
-            .args(["bootstrap", &domain()?])
-            .arg(path),
-    )?;
+    up_with(&dom, &path, &legacy, &content, run_cmd)?;
+    if let Some(hint) = system::legacy_network_hint(Path::new(system::LEGACY_NETWORK)) {
+        eprintln!("{hint}");
+    }
     let addr = std::net::SocketAddr::from((CaConfig::default().ip, CaConfig::default().port));
     let ca = CertPaths::new(dir).ca_cert;
     for _ in 0..100 {
@@ -344,156 +404,4 @@ async fn upgrade(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn upgrade_flags() {
-        let parsed = Cli::try_parse_from(["workshop", "daemon", "upgrade"]).unwrap();
-        let Action::Daemon(Daemon::Upgrade {
-            force,
-            when_idle,
-            cancel,
-            timeout,
-            no_wait,
-            restart_host,
-        }) = parsed.cmd
-        else {
-            panic!("expected daemon upgrade");
-        };
-        assert!(!force);
-        assert!(!when_idle);
-        assert!(!cancel);
-        assert_eq!(timeout, 30);
-        assert!(!no_wait);
-        assert!(!restart_host);
-
-        let parsed = Cli::try_parse_from([
-            "workshop",
-            "daemon",
-            "upgrade",
-            "--force",
-            "--timeout",
-            "12",
-            "--no-wait",
-            "--restart-host",
-        ])
-        .unwrap();
-        let Action::Daemon(Daemon::Upgrade {
-            force,
-            when_idle,
-            cancel,
-            timeout,
-            no_wait,
-            restart_host,
-        }) = parsed.cmd
-        else {
-            panic!("expected daemon upgrade");
-        };
-        assert!(force);
-        assert!(!when_idle);
-        assert!(!cancel);
-        assert_eq!(timeout, 12);
-        assert!(no_wait);
-        assert!(restart_host);
-
-        let parsed =
-            Cli::try_parse_from(["workshop", "daemon", "upgrade", "--when-idle", "--no-wait"])
-                .unwrap();
-        assert!(matches!(
-            parsed.cmd,
-            Action::Daemon(Daemon::Upgrade {
-                force: false,
-                when_idle: true,
-                cancel: false,
-                no_wait: true,
-                ..
-            })
-        ));
-        let parsed = Cli::try_parse_from(["workshop", "daemon", "upgrade", "--cancel"]).unwrap();
-        assert!(matches!(
-            parsed.cmd,
-            Action::Daemon(Daemon::Upgrade {
-                force: false,
-                when_idle: false,
-                cancel: true,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn gc_flags() {
-        let parsed = Cli::try_parse_from(["workshop", "daemon", "gc"]).unwrap();
-        assert!(matches!(
-            parsed.cmd,
-            Action::Daemon(Daemon::Gc {
-                dry_run: false,
-                older_than_days: 7,
-                all_cargo_cache: false,
-            })
-        ));
-
-        let parsed = Cli::try_parse_from([
-            "workshop",
-            "daemon",
-            "gc",
-            "--dry-run",
-            "--older-than-days",
-            "3",
-            "--all-cargo-cache",
-        ])
-        .unwrap();
-        assert!(matches!(
-            parsed.cmd,
-            Action::Daemon(Daemon::Gc {
-                dry_run: true,
-                older_than_days: 3,
-                all_cargo_cache: true,
-            })
-        ));
-    }
-
-    #[test]
-    fn daemon_binary_prefers_app_bundle() {
-        let dir = tempfile::tempdir().unwrap();
-        let cli = dir.path().join("bin/workshop");
-        let sibling = dir.path().join("bin/workshopd");
-        assert_eq!(daemon_binary(dir.path(), &cli), sibling);
-
-        let bundled = dir
-            .path()
-            .join("WorkshopDaemon.app/Contents/MacOS/workshopd");
-        fs::create_dir_all(bundled.parent().unwrap()).unwrap();
-        fs::write(&bundled, "daemon").unwrap();
-        assert_eq!(daemon_binary(dir.path(), &cli), bundled);
-    }
-
-    #[test]
-    fn plist_preserves_associated_bundle_and_validates() {
-        let dir = tempfile::tempdir().unwrap();
-        let bundled = dir
-            .path()
-            .join("WorkshopDaemon.app/Contents/MacOS/workshopd");
-        fs::create_dir_all(bundled.parent().unwrap()).unwrap();
-        fs::write(&bundled, "daemon").unwrap();
-
-        let xml = plist(dir.path()).unwrap();
-        let assoc = "<key>AssociatedBundleIdentifiers</key><array><string>work.perish.workshopd</string></array>";
-        assert!(xml.contains(assoc));
-        assert_eq!(xml.matches("--state-dir").count(), 1);
-        assert!(xml.contains(&bundled.to_string_lossy().into_owned()));
-        assert!(xml.find("--state-dir").unwrap() < xml.find(assoc).unwrap());
-        assert_eq!(xml.matches("<key>StandardOutPath</key>").count(), 1);
-        #[cfg(target_os = "macos")]
-        {
-            let path = dir.path().join("agent.plist");
-            fs::write(&path, &xml).unwrap();
-            let out = Command::new("/usr/bin/plutil")
-                .args(["-lint"])
-                .arg(&path)
-                .output();
-            assert!(out.unwrap().status.success());
-        }
-    }
-}
+mod tests;

@@ -41,6 +41,10 @@ pub enum HostResponse {
         generation: u64,
         connected_channels: usize,
         last_seq: u64,
+        #[serde(default)]
+        exe_path: Option<String>,
+        #[serde(default)]
+        exe_stamp: Option<String>,
     },
     Status {
         role: HostRole,
@@ -49,6 +53,10 @@ pub enum HostResponse {
         generation: u64,
         connected_channels: usize,
         last_seq: u64,
+        #[serde(default)]
+        exe_path: Option<String>,
+        #[serde(default)]
+        exe_stamp: Option<String>,
     },
     Ok,
     Error {
@@ -99,6 +107,9 @@ pub(super) struct HostBinding {
 
 impl Drop for HostBinding {
     fn drop(&mut self) {
+        if metadata_inode(&self.socket).ok() == Some(self.inode) {
+            let _ = std::fs::remove_file(&self.socket);
+        }
         let _ = std::fs::remove_file(&self.pid);
         if let Some(alias) = &self.alias {
             if std::fs::symlink_metadata(alias).is_ok() {

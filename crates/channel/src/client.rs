@@ -5,11 +5,11 @@ use crate::{
     host::{DeliveryHostRequest, DeliveryHostResponse, HostRequest, HostResponse},
 };
 use serde::Serialize;
-use std::{io, path::Path, sync::Arc, time::Duration};
+use std::{collections::VecDeque, io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixStream, unix::OwnedWriteHalf},
-    sync::{Mutex, mpsc},
+    sync::{Mutex, mpsc, oneshot},
     time::timeout,
 };
 use workshop_core::{ChannelId, DeliveryIntent, HostRole};
@@ -22,6 +22,7 @@ fn timed_out(context: &str) -> ChannelError {
 
 pub struct ChannelClient {
     writer: Arc<Mutex<OwnedWriteHalf>>,
+    replies: Arc<Mutex<VecDeque<oneshot::Sender<HostResponse>>>>,
     status: Arc<Mutex<ChannelHostStatus>>,
 }
 
@@ -32,6 +33,74 @@ impl ChannelClient {
     ) -> Result<(Self, mpsc::UnboundedReceiver<HostEnvelope>)> {
         let socket = state_dir.join(HostRole::Ingress.socket_name());
         Self::connect(state_dir, &socket, since_seq).await
+    }
+
+    pub async fn probe_status(state_dir: &Path) -> Result<ChannelHostStatus> {
+        let socket = state_dir.join(HostRole::Ingress.socket_name());
+        let auth = SessionAuth::from_state_dir(state_dir);
+        Self::probe_status_with_auth(&socket, &auth).await
+    }
+
+    pub async fn probe_status_with_auth(
+        socket: &Path,
+        auth: &SessionAuth,
+    ) -> Result<ChannelHostStatus> {
+        let (mut lines, mut writer) = handshake(socket, auth, HostRole::Ingress).await?;
+        timeout(
+            HANDSHAKE_TIMEOUT,
+            write_json(&mut writer, &HostRequest::Status),
+        )
+        .await
+        .map_err(|_| timed_out("channel status write timed out"))??;
+        let line = timeout(HANDSHAKE_TIMEOUT, lines.next_line())
+            .await
+            .map_err(|_| timed_out("channel status response timed out"))??
+            .ok_or_else(|| ChannelError::Protocol("missing status".into()))?;
+        let response: HostResponse = serde_json::from_str(&line)?;
+        match response {
+            HostResponse::Status {
+                role,
+                pid,
+                protocol_version,
+                generation,
+                connected_channels,
+                last_seq,
+                exe_path,
+                exe_stamp,
+            } => Ok(ChannelHostStatus {
+                role,
+                pid,
+                protocol_version,
+                generation,
+                connected_channels,
+                last_seq,
+                exe_path,
+                exe_stamp,
+            }),
+            HostResponse::Error { message } => Err(ChannelError::Protocol(message)),
+            _ => Err(ChannelError::Protocol("unexpected status response".into())),
+        }
+    }
+
+    pub async fn shutdown_at(state_dir: &Path) -> Result<()> {
+        let socket = state_dir.join(HostRole::Ingress.socket_name());
+        let auth = SessionAuth::from_state_dir(state_dir);
+        let (mut lines, mut writer) = handshake(&socket, &auth, HostRole::Ingress).await?;
+        timeout(
+            HANDSHAKE_TIMEOUT,
+            write_json(&mut writer, &HostRequest::Shutdown),
+        )
+        .await
+        .map_err(|_| timed_out("channel shutdown write timed out"))??;
+        let line = timeout(HANDSHAKE_TIMEOUT, lines.next_line())
+            .await
+            .map_err(|_| timed_out("channel shutdown response timed out"))??;
+        if let Some(line) = line {
+            if let Ok(HostResponse::Error { message }) = serde_json::from_str(&line) {
+                return Err(ChannelError::Protocol(message));
+            }
+        }
+        Ok(())
     }
 
     pub async fn connect(
@@ -68,6 +137,8 @@ impl ChannelClient {
                 generation,
                 connected_channels,
                 last_seq,
+                exe_path,
+                exe_stamp,
             } => ChannelHostStatus {
                 role,
                 pid,
@@ -75,17 +146,22 @@ impl ChannelClient {
                 generation,
                 connected_channels,
                 last_seq,
+                exe_path,
+                exe_stamp,
             },
             HostResponse::Error { message } => return Err(ChannelError::Protocol(message)),
             _ => return Err(ChannelError::Protocol("unexpected response".into())),
         };
         let (tx, rx) = mpsc::unbounded_channel();
+        let replies = Arc::new(Mutex::new(VecDeque::new()));
         let shared_status = Arc::new(Mutex::new(status));
         let reader_status = shared_status.clone();
-        tokio::spawn(read_events(lines, reader_status, tx));
+        let reader_replies = replies.clone();
+        tokio::spawn(read_events(lines, reader_status, reader_replies, tx));
         Ok((
             Self {
                 writer: Arc::new(Mutex::new(writer)),
+                replies,
                 status: shared_status,
             },
             rx,
@@ -126,8 +202,25 @@ impl ChannelClient {
     }
 
     async fn command(&self, request: HostRequest) -> Result<()> {
-        let mut writer = self.writer.lock().await;
-        write_json(&mut writer, &request).await
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut writer = self.writer.lock().await;
+            self.replies.lock().await.push_back(tx);
+            if let Err(err) = write_json(&mut writer, &request).await {
+                let mut queue = self.replies.lock().await;
+                let _ = queue.pop_back();
+                return Err(err);
+            }
+        }
+        let reply = timeout(HANDSHAKE_TIMEOUT, rx)
+            .await
+            .map_err(|_| timed_out("channel command response timed out"))?
+            .map_err(|_| ChannelError::Protocol("channel host closed".into()))?;
+        match reply {
+            HostResponse::Ok => Ok(()),
+            HostResponse::Error { message } => Err(ChannelError::Protocol(message)),
+            _ => Err(ChannelError::Protocol("unexpected command response".into())),
+        }
     }
 }
 
@@ -152,6 +245,11 @@ impl DeliveryClient {
         Ok(Self {
             io: Arc::new(Mutex::new(pair)),
         })
+    }
+
+    pub async fn shutdown_at(state_dir: &Path) -> Result<()> {
+        let client = Self::connect(state_dir).await?;
+        client.shutdown().await
     }
 
     pub async fn status(&self) -> Result<ChannelHostStatus> {
@@ -285,13 +383,21 @@ async fn write_json<T: Serialize>(writer: &mut OwnedWriteHalf, value: &T) -> Res
 async fn read_events(
     mut lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
     status: Arc<Mutex<ChannelHostStatus>>,
+    replies: Arc<Mutex<VecDeque<oneshot::Sender<HostResponse>>>>,
     tx: mpsc::UnboundedSender<HostEnvelope>,
 ) {
     while let Ok(Some(line)) = lines.next_line().await {
+        if let Ok(resp) = serde_json::from_str::<HostResponse>(&line) {
+            if let Some(waiter) = replies.lock().await.pop_front() {
+                let _ = waiter.send(resp);
+            }
+            continue;
+        }
         let Ok(event) = serde_json::from_str::<HostEnvelope>(&line) else {
             continue;
         };
         status.lock().await.last_seq = event.seq;
         let _ = tx.send(event);
     }
+    replies.lock().await.clear();
 }

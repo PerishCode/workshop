@@ -1,5 +1,25 @@
 use super::*;
 
+const OS_SAFETY: &str = "OS safety: never probe stateful OS admin tools with --help or invoke OS management commands that can have write side effects (sfltool, tccutil, launchctl bootout/disable/remove, security delete/add/remove, pfctl, dscl, diskutil, defaults write/delete); inspect usage via man <cmd> or source/docs instead, and never pass --help blindly to stateful OS CLIs.";
+
+fn watch_context(target: &str, interval: u64, max_checks: u32, prompt: &str) -> String {
+    format!(
+        "Read-only PR/CI watcher for {target}. Check every {interval}s for at most {max_checks} checks. Stop on green, deterministic failure, actionable review comment, or limit. Submit one compact handoff material and wake the leader. {OS_SAFETY}\n\n{prompt}"
+    )
+}
+
+fn single_context(prompt: &str) -> String {
+    format!(
+        "Read-only scout. Do not edit files, create worktrees, or send external messages. Investigate and report concise findings. {OS_SAFETY}\n\n{prompt}"
+    )
+}
+
+fn agent_context() -> String {
+    format!(
+        "Read-only investigation only. {OS_SAFETY} Submit findings with task submit --wake for leader verification, settlement and retirement."
+    )
+}
+
 #[derive(Args)]
 pub struct Scout {
     #[arg(long, env = "WORKSHOP_GROUP_ID", value_name = "NAME|UUID")]
@@ -47,9 +67,11 @@ pub async fn execute(c: &Client, args: &Scout) -> Result {
     if args.watch_pr.is_some() {
         let interval = args.interval.clamp(15, 600);
         let max_checks = args.max_checks.clamp(1, 60);
-        let context = format!(
-            "Read-only PR/CI watcher for {}. Check every {interval}s for at most {max_checks} checks. Stop on green, deterministic failure, actionable review comment, or limit. Submit one compact handoff material and wake the leader.\n\n{prompt}",
-            args.watch_pr.as_deref().unwrap_or_default()
+        let context = watch_context(
+            args.watch_pr.as_deref().unwrap_or_default(),
+            interval,
+            max_checks,
+            &prompt,
         );
         return spawn(c, group, args, context).await;
     }
@@ -62,10 +84,8 @@ pub async fn execute(c: &Client, args: &Scout) -> Result {
             .await?;
         return Ok(response);
     }
-    let context = format!(
-        "Read-only scout. Do not edit files, create worktrees, or send external messages. Investigate and report concise findings.\n\n{prompt}"
-    );
-    let spawned = c.post(&format!("groups/{group}/agents"), json!({"name":format!("scout-{}", Uuid::new_v4().simple()),"template":"pi-light","context":"Read-only investigation only. Submit findings with task submit --wake for leader verification, settlement and retirement.","cwd":args.cwd,"worktree":false,"task_kind":"investigate","tags":["scout","read-only"]})).await?;
+    let context = single_context(&prompt);
+    let spawned = c.post(&format!("groups/{group}/agents"), json!({"name":format!("scout-{}", Uuid::new_v4().simple()),"template":"pi-light","context":agent_context(),"cwd":args.cwd,"worktree":false,"task_kind":"investigate","tags":["scout","read-only"]})).await?;
     let agent = spawned["agent"]["id"]
         .as_str()
         .ok_or("scout response missing agent id")?
@@ -90,11 +110,30 @@ pub async fn execute(c: &Client, args: &Scout) -> Result {
 }
 
 async fn spawn(c: &Client, group: Uuid, args: &Scout, context: String) -> Result {
-    let spawned = c.post(&format!("groups/{group}/agents"), json!({"name":format!("scout-{}", Uuid::new_v4().simple()),"template":"pi-light","context":"Read-only investigation only. Submit findings with task submit --wake for leader verification, settlement and retirement.","cwd":args.cwd,"worktree":false,"task_kind":"investigate","tags":["scout","read-only","watch-pr"]})).await?;
+    let spawned = c.post(&format!("groups/{group}/agents"), json!({"name":format!("scout-{}", Uuid::new_v4().simple()),"template":"pi-light","context":agent_context(),"cwd":args.cwd,"worktree":false,"task_kind":"investigate","tags":["scout","read-only","watch-pr"]})).await?;
     let agent = spawned["agent"]["id"]
         .as_str()
         .ok_or("scout response missing agent id")?
         .parse::<Uuid>()?;
     let task = c.post(&format!("groups/{group}/tasks"), json!({"kind":"investigate","assignee_agent_id":agent,"title":args.title,"summary":context,"wake":true})).await?;
     Ok(json!({"scout_agent_id":agent,"task_id":task["task"]["id"]}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_guardrail(text: &str) {
+        assert!(text.contains("sfltool"));
+        assert!(text.contains("tccutil"));
+        assert!(text.contains("man <cmd>"));
+        assert!(text.contains("never pass --help blindly"));
+    }
+
+    #[test]
+    fn scout_prompts_include_os_safety_guardrail() {
+        assert_guardrail(&single_context("inspect logs"));
+        assert_guardrail(&watch_context("owner/repo#42", 60, 10, "poll"));
+        assert_guardrail(&agent_context());
+    }
 }

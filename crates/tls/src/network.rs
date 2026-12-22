@@ -95,7 +95,7 @@ pub fn launch_daemon(c: &CaConfig) -> String {
         c.ip
     );
     plist(
-        "test.workshop.network",
+        "work.perish.workshop.network",
         &["/bin/sh", "-c", &script],
         false,
         "",
@@ -103,7 +103,7 @@ pub fn launch_daemon(c: &CaConfig) -> String {
 }
 pub fn launch_agent(binary: &str, c: &CaConfig) -> String {
     plist(
-        "test.workshop.daemon",
+        "work.perish.workshopd",
         &[binary, "--listen", &format!("{}:{}", c.ip, c.port)],
         true,
         "<key>AssociatedBundleIdentifiers</key><array><string>work.perish.workshopd</string></array>",

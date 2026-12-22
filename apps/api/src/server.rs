@@ -83,8 +83,10 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
     });
     tokio::spawn(upgrade::recover(app.clone(), handoff));
     let channel_host = bridge::channel::connect(&app, channel_since_seq).await?;
-    if let Some(ref host) = channel_host {
-        let _ = bridge::channel::pump::sync(&app, host).await;
+    if let Some(ref host) = channel_host
+        && let Err(err) = bridge::channel::pump::sync(&app, host).await
+    {
+        bridge::log::log_line("channel", &format!("boot sync failed: {err:?}"));
     }
     let (finish, done) = watch::channel(false);
     let watcher = tokio::spawn(inbox::watch(app.clone(), finish.subscribe()));
@@ -149,6 +151,9 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
     }
     if let Some(pump) = channel_pump {
         let _ = timeout(Duration::from_secs(2), pump).await;
+    }
+    if shutdown_host {
+        bridge::channel::shutdown(&app.config.dir).await;
     }
     drop(app);
     drop(lock);

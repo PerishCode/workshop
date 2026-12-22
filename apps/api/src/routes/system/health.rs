@@ -15,7 +15,7 @@ pub async fn health(State(app): State<App>) -> Api {
             "draining_agents".into(),
             serde_json::Value::from(draining_agents),
         );
-        let pid = channel_pid(&app);
+        let pid = crate::bridge::channel::live_pid(&app.config.dir);
         object.insert(
             "channel_host_pid".into(),
             pid.map_or(serde_json::Value::Null, serde_json::Value::from),
@@ -79,11 +79,4 @@ pub async fn cancel_upgrade(State(app): State<App>, mode: Mode) -> Api {
     authorize_upgrade(&app, mode).await?;
     let (cancelled, daemon) = app.upgrade.cancel(&app).await?;
     Ok(Json(json!({"cancelled":cancelled,"daemon":daemon})))
-}
-
-fn channel_pid(app: &App) -> Option<u32> {
-    ["channel-ingress.pid", "channel.pid"]
-        .iter()
-        .map(|name| app.config.dir.join(name))
-        .find_map(|path| std::fs::read_to_string(path).ok()?.trim().parse().ok())
 }

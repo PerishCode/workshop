@@ -1,7 +1,8 @@
 use super::{HostRequest, HostResponse, authenticate, bind_host, socket_replaced, write_json};
 use crate::{
     CHANNEL_PROTOCOL_VERSION, ChannelError, ChannelHostStatus, HostEnvelope, HostEvent, Result,
-    auth::SessionAuth, build_http_client, driver, vault::ChannelVault,
+    auth::SessionAuth, build_http_client, current_exe_identity, driver, host_log,
+    vault::ChannelVault,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -20,6 +21,8 @@ const LIMIT: usize = 4096;
 struct IngressState {
     seq: u64,
     generation: u64,
+    exe_path: Option<String>,
+    exe_stamp: Option<String>,
     events: VecDeque<HostEnvelope>,
     clients: Vec<mpsc::UnboundedSender<HostEnvelope>>,
     channels: HashMap<ChannelId, tokio::task::JoinHandle<()>>,
@@ -49,6 +52,8 @@ impl IngressState {
             generation: self.generation,
             connected_channels: self.channels.len(),
             last_seq: self.seq,
+            exe_path: self.exe_path.clone(),
+            exe_stamp: self.exe_stamp.clone(),
         }
     }
 }
@@ -80,9 +85,24 @@ pub async fn serve_ingress_host_with(
 ) -> Result<()> {
     let binding = bind_host(state_dir, HostRole::Ingress)?;
     let http = build_http_client()?;
+    let (exe_path, exe_stamp) = current_exe_identity();
+    host_log(
+        "ingress",
+        &format!(
+            "started pid={} proto={} gen={} exe={} stamp={} socket={}",
+            std::process::id(),
+            CHANNEL_PROTOCOL_VERSION,
+            generation,
+            exe_path.as_deref().unwrap_or("unknown"),
+            exe_stamp.as_deref().unwrap_or("unknown"),
+            binding.socket.display()
+        ),
+    );
     let state = Arc::new(Mutex::new(IngressState {
         seq: 0,
         generation,
+        exe_path,
+        exe_stamp,
         events: VecDeque::new(),
         clients: Vec::new(),
         channels: HashMap::new(),
@@ -99,18 +119,19 @@ pub async fn serve_ingress_host_with(
             }
         })
     };
-    loop {
+    let exit = loop {
         tokio::select! {
-            _ = stop_rx.changed() => if *stop_rx.borrow() { break; },
+            _ = stop_rx.changed() => if *stop_rx.borrow() { break "shutdown"; },
             accepted = binding.listener.accept() => {
                 let (stream, _) = accepted?;
                 spawn_ingress_conn(stream, &state, &events_tx, &auth, &stop_tx, binding.uid, generation);
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                if socket_replaced(&binding.socket, binding.inode) { break; }
+                if socket_replaced(&binding.socket, binding.inode) { break "socket replaced"; }
             }
         }
-    }
+    };
+    host_log("ingress", &format!("stopping reason={exit}"));
     collector.abort();
     Ok(())
 }
@@ -133,7 +154,9 @@ fn spawn_ingress_conn(
         generation,
     };
     tokio::spawn(async move {
-        let _ = handle_ingress_conn(stream, ctx).await;
+        if let Err(err) = handle_ingress_conn(stream, ctx).await {
+            host_log("ingress", &format!("connection error: {err}"));
+        }
     });
 }
 
@@ -192,10 +215,17 @@ async fn handle_attached_line(
     ctx: &IngressConn,
     write: &mut OwnedWriteHalf,
 ) -> Result<()> {
-    if let Ok(req) = serde_json::from_str::<HostRequest>(line) {
-        process_ingress(req, ctx, write).await?;
-    }
-    Ok(())
+    let req = match serde_json::from_str::<HostRequest>(line) {
+        Ok(req) => req,
+        Err(err) => {
+            host_log("ingress", &format!("invalid request: {err}"));
+            let resp = HostResponse::Error {
+                message: format!("invalid request: {err}"),
+            };
+            return write_json(write, &resp).await;
+        }
+    };
+    process_ingress(req, ctx, write).await
 }
 
 async fn process_ingress(
@@ -210,12 +240,15 @@ async fn process_ingress(
         }
         HostRequest::UpsertChannel(spec) => upsert_channel(spec, ctx, write).await?,
         HostRequest::RemoveChannel { channel_id } => {
-            if let Some(task) = ctx.state.lock().await.channels.remove(&channel_id) {
+            let removed = ctx.state.lock().await.channels.remove(&channel_id);
+            if let Some(task) = removed {
                 task.abort();
             }
+            host_log("ingress", &format!("removed channel={channel_id}"));
             write_json(write, &HostResponse::Ok).await?;
         }
         HostRequest::Shutdown => {
+            host_log("ingress", "shutdown requested");
             let _ = ctx.stop.send(true);
             write_json(write, &HostResponse::Ok).await?;
         }
@@ -235,6 +268,10 @@ async fn upsert_channel(
         &spec.credential,
         CapabilityScope::Ingress,
     ) {
+        host_log(
+            "ingress",
+            &format!("upsert rejected channel={}: {err}", spec.channel_id),
+        );
         let resp = HostResponse::Error {
             message: err.to_string(),
         };
@@ -248,6 +285,18 @@ async fn upsert_channel(
         let vault = s.vault.clone();
         let task = tokio::spawn(driver::run(spec.clone(), http, vault, ctx.events.clone()));
         s.channels.insert(spec.channel_id, task);
+        host_log(
+            "ingress",
+            &format!(
+                "upsert started channel={} kind={:?}",
+                spec.channel_id, spec.kind
+            ),
+        );
+    } else {
+        host_log(
+            "ingress",
+            &format!("upsert disabled channel={}", spec.channel_id),
+        );
     }
     write_json(write, &HostResponse::Ok).await
 }
@@ -268,6 +317,8 @@ async fn send_attached(write: &mut OwnedWriteHalf, status: &ChannelHostStatus) -
             generation: status.generation,
             connected_channels: status.connected_channels,
             last_seq: status.last_seq,
+            exe_path: status.exe_path.clone(),
+            exe_stamp: status.exe_stamp.clone(),
         },
     )
     .await
@@ -283,6 +334,8 @@ async fn send_status(write: &mut OwnedWriteHalf, status: &ChannelHostStatus) -> 
             generation: status.generation,
             connected_channels: status.connected_channels,
             last_seq: status.last_seq,
+            exe_path: status.exe_path.clone(),
+            exe_stamp: status.exe_stamp.clone(),
         },
     )
     .await

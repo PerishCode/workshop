@@ -16,6 +16,7 @@ Run `workshop setup` once, start with `workshop daemon up`, verify with `worksho
 - Rust caches: for repos with `Cargo.toml`, `workshopd` auto-injects `CARGO_TARGET_DIR=<state_dir>/cache/cargo/<12-char-repo-hash>` when unset; opt out with `WORKSHOP_SHARED_CARGO_TARGET=0` (or `false`).
 - Harness profile (`~/.config/workshop/profile`): defaults `AGY_CLI_AUTO_COMPACT_OVERRIDE=180K`; overrides apply per harness (`AGY_*`/`ANTIGRAVITY_*`/`GEMINI_*`, `CODEX_*`/`OPENAI_*`, or both).
 - macOS TCC guardrail (`responsible_pid = workshopd`): agent subprocesses spawned via `workshopd -> --runtime-host` share `responsible_pid = workshopd`. Never run unconstrained `find ~`, scan `$HOME` top-level, or touch TCC honeypot paths (`~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `/Volumes`); target explicit working roots (`~/Projects`, `~/.local/state/workshop`, `~/.config`).
+- Read-only scout OS safety: never probe stateful OS admin tools with `--help` or run write-capable OS commands (`sfltool`, `tccutil`, `launchctl bootout/disable/remove`, `security delete/add/remove`, `pfctl`, `dscl`, `diskutil`, `defaults write/delete`); inspect usage with `man <cmd>` or source/docs instead.
 
 ## Worker loop
 

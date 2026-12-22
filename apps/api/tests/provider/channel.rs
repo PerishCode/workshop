@@ -66,7 +66,9 @@ async fn serve_mock_stream(
     let Some(req_line) = lines.next_line().await.ok().flatten() else {
         return;
     };
-    let _req: HostRequest = serde_json::from_str(&req_line).unwrap();
+    let req: HostRequest = serde_json::from_str(&req_line).unwrap();
+    let (exe_path, exe_stamp) =
+        workshop_channel::exe_identity(std::path::Path::new(env!("CARGO_BIN_EXE_workshopd")));
     let attached = HostResponse::Attached {
         role: HostRole::Ingress,
         pid: std::process::id(),
@@ -74,7 +76,12 @@ async fn serve_mock_stream(
         generation: 1,
         connected_channels: 1,
         last_seq: 0,
+        exe_path,
+        exe_stamp,
     };
+    if matches!(req, HostRequest::Status) {
+        return;
+    }
     write_line(&mut write, &attached).await;
     if let Some(mut receiver) = rx.take() {
         while let Ok(env) = receiver.recv().await {
@@ -247,16 +254,18 @@ async fn channel_lifecycle_and_route_validation() {
     let env = setup_env();
     let created = env.post("channels", json!({"name":"support"}), 201).await;
     let id = created["channel"]["id"].as_str().unwrap();
-    let listed = get_json(&env, "channels").await;
-    assert_eq!(listed["channels"][0]["name"], "support");
+    assert_eq!(
+        get_json(&env, "channels").await["channels"][0]["name"],
+        "support"
+    );
     let (gid, _) = make_group(&env, "Inbox").await;
-    let rejected = env
+    let rej = env
         .post_raw(
             &format!("channels/{id}/routes"),
             json!({"target_group_id":gid,"ack_onit":true}),
         )
         .await;
-    assert_eq!(rejected.0, 400);
+    assert_eq!(rej.0, 400);
     let onboard = env
         .post(&format!("channels/{id}/onboard"), json!({}), 201)
         .await;
@@ -403,9 +412,7 @@ async fn channel_circuit_and_rules_crud_and_auth() {
 async fn channel_pump_enforces_zero_token_rules_quarantine_and_breaker() {
     let (env, tx) = setup_env_with_ingress();
     let (gid, _) = make_group(&env, "Triage").await;
-    let ch = env
-        .post("channels", json!({"name":"feishu-live"}), 201)
-        .await;
+    let ch = env.post("channels", json!({"name":"chat-live"}), 201).await;
     let cid_str = ch["channel"]["id"].as_str().unwrap().to_string();
     let cid: ChannelId = cid_str.parse().unwrap();
 

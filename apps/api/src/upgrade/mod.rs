@@ -156,12 +156,8 @@ impl Upgrade {
             active_agents: agents.len(),
             busy_agents: busy_names.len(),
             busy_names,
-            channel_host_pid: std::fs::read_to_string(app.config.dir.join("channel.pid"))
-                .ok()
-                .and_then(|v| v.trim().parse().ok()),
-            channel_protocol_version: std::fs::metadata(app.config.dir.join("channel.sock"))
-                .ok()
-                .map(|_| workshop_channel::CHANNEL_PROTOCOL_VERSION),
+            channel_host_pid: bridge::channel::live_pid(&app.config.dir),
+            channel_protocol_version: bridge::channel::live_protocol(&app.config.dir).await,
             connected_channels: db_count_channels(&app).await,
             upgrade_error: state.error.clone(),
             event_seq,

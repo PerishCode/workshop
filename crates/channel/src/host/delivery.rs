@@ -4,11 +4,12 @@ use super::{
 use crate::{
     CHANNEL_PROTOCOL_VERSION, ChannelError, ChannelHostStatus, Result,
     auth::SessionAuth,
-    build_http_client,
+    build_http_client, current_exe_identity,
     delivery::{
         DeliveryEngine, DeliveryJournal, DeliveryTransport, FeishuDelivery, ImReader,
         TenantTokenCache,
     },
+    host_log,
     vault::ChannelVault,
 };
 use std::{path::Path, sync::Arc};
@@ -21,6 +22,8 @@ struct DeliveryConn {
     stop: watch::Sender<bool>,
     expected_uid: u32,
     generation: u64,
+    exe_path: Option<String>,
+    exe_stamp: Option<String>,
 }
 
 pub async fn serve_delivery_host(state_dir: &Path) -> Result<()> {
@@ -44,19 +47,34 @@ pub async fn serve_delivery_host_with(
     generation: u64,
 ) -> Result<()> {
     let binding = bind_host(state_dir, HostRole::Delivery)?;
+    let (exe_path, exe_stamp) = current_exe_identity();
+    host_log(
+        "delivery",
+        &format!(
+            "started pid={} proto={} gen={} exe={} stamp={} socket={}",
+            std::process::id(),
+            CHANNEL_PROTOCOL_VERSION,
+            generation,
+            exe_path.as_deref().unwrap_or("unknown"),
+            exe_stamp.as_deref().unwrap_or("unknown"),
+            binding.socket.display()
+        ),
+    );
     let (stop_tx, mut stop_rx) = watch::channel(false);
-    loop {
+    let meta = (binding.uid, generation, exe_path, exe_stamp);
+    let exit = loop {
         tokio::select! {
-            _ = stop_rx.changed() => if *stop_rx.borrow() { break; },
+            _ = stop_rx.changed() => if *stop_rx.borrow() { break "shutdown"; },
             accepted = binding.listener.accept() => {
                 let (stream, _) = accepted?;
-                spawn_delivery_conn(stream, &engine, &auth, &stop_tx, binding.uid, generation);
+                spawn_delivery_conn(stream, &engine, &auth, &stop_tx, &meta);
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                if socket_replaced(&binding.socket, binding.inode) { break; }
+                if socket_replaced(&binding.socket, binding.inode) { break "socket replaced"; }
             }
         }
-    }
+    };
+    host_log("delivery", &format!("stopping reason={exit}"));
     Ok(())
 }
 
@@ -65,18 +83,21 @@ fn spawn_delivery_conn(
     engine: &DeliveryEngine,
     auth: &SessionAuth,
     stop: &watch::Sender<bool>,
-    expected_uid: u32,
-    generation: u64,
+    meta: &(u32, u64, Option<String>, Option<String>),
 ) {
     let ctx = DeliveryConn {
         engine: engine.clone(),
         auth: auth.clone(),
         stop: stop.clone(),
-        expected_uid,
-        generation,
+        expected_uid: meta.0,
+        generation: meta.1,
+        exe_path: meta.2.clone(),
+        exe_stamp: meta.3.clone(),
     };
     tokio::spawn(async move {
-        let _ = handle_delivery_conn(stream, ctx).await;
+        if let Err(err) = handle_delivery_conn(stream, ctx).await {
+            host_log("delivery", &format!("connection error: {err}"));
+        }
     });
 }
 
@@ -107,7 +128,7 @@ async fn handle_delivery_line(line: &str, ctx: &DeliveryConn) -> DeliveryHostRes
 
 async fn process_delivery(req: DeliveryHostRequest, ctx: &DeliveryConn) -> DeliveryHostResponse {
     match req {
-        DeliveryHostRequest::Status => delivery_status(ctx.generation),
+        DeliveryHostRequest::Status => delivery_status(ctx),
         DeliveryHostRequest::Execute { command } => {
             map_execute(ctx.engine.dispatch(&command).await)
         }
@@ -125,21 +146,24 @@ async fn process_delivery(req: DeliveryHostRequest, ctx: &DeliveryConn) -> Deliv
             resolution,
         } => map_intent(ctx.engine.reconcile(&intent_id, resolution).await.map(Some)),
         DeliveryHostRequest::Shutdown => {
+            host_log("delivery", "shutdown requested");
             let _ = ctx.stop.send(true);
             DeliveryHostResponse::Ok
         }
     }
 }
 
-fn delivery_status(generation: u64) -> DeliveryHostResponse {
+fn delivery_status(ctx: &DeliveryConn) -> DeliveryHostResponse {
     DeliveryHostResponse::Status {
         status: ChannelHostStatus {
             role: HostRole::Delivery,
             pid: std::process::id(),
             protocol_version: CHANNEL_PROTOCOL_VERSION,
-            generation,
+            generation: ctx.generation,
             connected_channels: 0,
             last_seq: 0,
+            exe_path: ctx.exe_path.clone(),
+            exe_stamp: ctx.exe_stamp.clone(),
         },
     }
 }

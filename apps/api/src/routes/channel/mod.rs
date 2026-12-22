@@ -169,34 +169,43 @@ pub struct Update {
     pub bot_open_id: Option<String>,
     pub admin_open_id: Option<String>,
 }
+async fn synced(app: &App, id: ChannelId, fallback: Channel) -> Api {
+    let _ = channel::pump::sync_channel(app, id).await;
+    let db = app.db.lock().await;
+    let c = db.get_channel(id)?.unwrap_or(fallback);
+    Ok(Json(json!({"channel":c})))
+}
 pub async fn update(
     State(app): State<App>,
     mode: Mode,
     Path(id): Path<ChannelId>,
     Json(req): Json<Update>,
 ) -> Api {
-    let db = app.db.lock().await;
-    executive(&mode, &db)?;
-    let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    if let Some(v) = req.mode {
-        c.mode = v;
-    }
-    if let Some(v) = req.delivery_policy {
-        c.delivery_policy = v;
-    }
-    if req.app_id.is_some() {
-        c.app_id = req.app_id;
-    }
-    if req.bot_open_id.is_some() {
-        c.bot_open_id = req.bot_open_id;
-    }
-    if req.admin_open_id.is_some() {
-        c.admin_open_id = req.admin_open_id;
-    }
-    c.updated_at = now();
-    db.save_channel(&c)?;
-    app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
-    Ok(Json(json!({"channel":c})))
+    let c = {
+        let db = app.db.lock().await;
+        executive(&mode, &db)?;
+        let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+        if let Some(v) = req.mode {
+            c.mode = v;
+        }
+        if let Some(v) = req.delivery_policy {
+            c.delivery_policy = v;
+        }
+        if req.app_id.is_some() {
+            c.app_id = req.app_id;
+        }
+        if req.bot_open_id.is_some() {
+            c.bot_open_id = req.bot_open_id;
+        }
+        if req.admin_open_id.is_some() {
+            c.admin_open_id = req.admin_open_id;
+        }
+        c.updated_at = now();
+        db.save_channel(&c)?;
+        app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
+        c
+    };
+    synced(&app, id, c).await
 }
 pub async fn show(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
@@ -335,61 +344,70 @@ pub async fn resume(
     Path(id): Path<ChannelId>,
     req: Option<Json<Resume>>,
 ) -> Api {
-    let db = app.db.lock().await;
-    executive(&mode, &db)?;
-    let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    let requested = req.and_then(|Json(value)| value.mode);
-    if requested == Some(ChannelMode::Paused) {
-        return Err(Failure(
-            StatusCode::BAD_REQUEST,
-            "resume mode cannot be paused".into(),
-        ));
-    }
-    let value = requested.unwrap_or_else(|| {
-        if c.mode != ChannelMode::Paused {
-            c.mode
-        } else if c.delivery_policy != DeliveryPolicy::Disabled {
-            ChannelMode::IngressAndDelivery
-        } else {
-            ChannelMode::IngressOnly
+    let c = {
+        let db = app.db.lock().await;
+        executive(&mode, &db)?;
+        let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+        let requested = req.and_then(|Json(value)| value.mode);
+        if requested == Some(ChannelMode::Paused) {
+            return Err(Failure(
+                StatusCode::BAD_REQUEST,
+                "resume mode cannot be paused".into(),
+            ));
         }
-    });
-    c.mode = value;
-    c.status = ChannelStatus::Connecting;
-    c.updated_at = now();
-    db.save_channel(&c)?;
-    app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
-    Ok(Json(json!({"channel":c})))
+        c.mode = requested.unwrap_or_else(|| {
+            if c.mode != ChannelMode::Paused {
+                c.mode
+            } else if c.delivery_policy != DeliveryPolicy::Disabled {
+                ChannelMode::IngressAndDelivery
+            } else {
+                ChannelMode::IngressOnly
+            }
+        });
+        c.status = ChannelStatus::Connecting;
+        c.last_error = None;
+        c.updated_at = now();
+        db.save_channel(&c)?;
+        app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
+        c
+    };
+    synced(&app, id, c).await
 }
 async fn change_mode(app: &App, mode: &Mode, id: ChannelId, value: ChannelMode) -> Api {
-    let db = app.db.lock().await;
-    executive(mode, &db)?;
-    let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    c.mode = value;
-    c.status = if value == ChannelMode::Paused {
-        ChannelStatus::Paused
-    } else {
-        ChannelStatus::Connecting
+    let c = {
+        let db = app.db.lock().await;
+        executive(mode, &db)?;
+        let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+        c.mode = value;
+        c.status = if value == ChannelMode::Paused {
+            ChannelStatus::Paused
+        } else {
+            ChannelStatus::Connecting
+        };
+        c.updated_at = now();
+        db.save_channel(&c)?;
+        app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
+        c
     };
-    c.updated_at = now();
-    db.save_channel(&c)?;
-    app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
-    Ok(Json(json!({"channel":c})))
+    synced(app, id, c).await
 }
 pub async fn retire(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
-    let db = app.db.lock().await;
-    admin(&mode, &db)?;
-    let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    c.status = ChannelStatus::Retired;
-    c.retired_at = Some(now());
-    c.updated_at = now();
-    db.save_channel(&c)?;
-    if db.get_channel_secret(id)?.is_some() {
-        db.delete_channel_secret(id)?;
-    }
-    channel::vault::delete_channel(&app.config.dir, id);
-    app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
-    Ok(Json(json!({"channel":c})))
+    let c = {
+        let db = app.db.lock().await;
+        admin(&mode, &db)?;
+        let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+        c.status = ChannelStatus::Retired;
+        c.retired_at = Some(now());
+        c.updated_at = now();
+        db.save_channel(&c)?;
+        if db.get_channel_secret(id)?.is_some() {
+            db.delete_channel_secret(id)?;
+        }
+        channel::vault::delete_channel(&app.config.dir, id);
+        app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
+        c
+    };
+    synced(&app, id, c).await
 }
 pub async fn onboard(
     State(app): State<App>,

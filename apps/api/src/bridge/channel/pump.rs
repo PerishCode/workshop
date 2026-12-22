@@ -25,17 +25,23 @@ fn decision_label(decision: &AdmissionDecision) -> &'static str {
     }
 }
 
+async fn step(app: &App, item: HostEnvelope) {
+    if let Err(err) = handle(app, item).await {
+        bridge::log::log_line("channel", &format!("pump error: {err:?}"));
+    }
+}
+
 pub async fn run(app: App, mut host: Host, mut stop: watch::Receiver<bool>) {
     loop {
-        tokio::select! {
+        let item = tokio::select! {
             _ = stop.changed() => return,
-            item = host.events().recv() => {
-                let Some(item) = item else { return };
-                let Err(err) = handle(&app, item).await else { continue };
-                bridge::log::log_line("channel", &format!("pump error: {err:?}"));
-                return;
-            }
-        }
+            item = host.events().recv() => item,
+        };
+        let Some(item) = item else {
+            bridge::log::log_line("channel", "ingress host event stream closed");
+            return;
+        };
+        step(&app, item).await;
     }
 }
 
@@ -58,15 +64,42 @@ async fn status_changed(
     status: ChannelStatus,
     error: Option<String>,
 ) -> Api<()> {
+    let clean = error.map(|msg| workshop_channel::sanitize_error(&msg));
+    if let Some(ref msg) = clean {
+        bridge::log::log_line(
+            "channel",
+            &format!("channel {id} status={status:?} error={msg}"),
+        );
+    } else if status == ChannelStatus::Connected {
+        bridge::log::log_line("channel", &format!("channel {id} status=Connected"));
+    }
     let db = app.db.lock().await;
     let Some(mut channel) = db.get_channel(id)? else {
         return Ok(());
     };
     channel.status = status;
-    channel.last_error = error;
+    channel.last_error = clean;
     channel.updated_at = Clock::now_utc();
     db.save_channel(&channel)?;
     app.emit(&db, None, EventPayload::ChannelChanged(channel))
+}
+
+pub(crate) async fn record_error(app: &App, id: ChannelId, status: ChannelStatus, message: String) {
+    let clean = workshop_channel::sanitize_error(&message);
+    bridge::log::log_line(
+        "channel",
+        &format!("channel {id} status={status:?} error={clean}"),
+    );
+    let db = app.db.lock().await;
+    let Ok(Some(mut channel)) = db.get_channel(id) else {
+        return;
+    };
+    channel.status = status;
+    channel.last_error = Some(clean);
+    channel.updated_at = Clock::now_utc();
+    if db.save_channel(&channel).is_ok() {
+        let _ = app.emit(&db, None, EventPayload::ChannelChanged(channel));
+    }
 }
 
 fn wake_targets(db: &Store, group_id: GroupId, wake: bool) -> Api<Vec<AgentId>> {
@@ -229,49 +262,144 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     Ok(())
 }
 
+fn build_runtime(
+    dir: &std::path::Path,
+    db: &Store,
+    channel: &Channel,
+) -> std::result::Result<ChannelRuntimeSpec, String> {
+    let (ciphertext, nonce, _) = db
+        .get_channel_secret(channel.id)
+        .map_err(|e| format!("channel secret lookup failed: {e}"))?
+        .ok_or_else(|| "missing channel secret envelope".to_string())?;
+    let value = super::vault::open(dir, channel.id, &ciphertext, &nonce)
+        .map_err(|e| format!("channel secret decrypt failed: {}", e.1))?;
+    let app_id = value
+        .get("app_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "channel secret missing app_id".to_string())?;
+    let app_secret = value
+        .get("app_secret")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "channel secret missing app_secret".to_string())?;
+    let secret = BotSecret {
+        app_id: app_id.into(),
+        app_secret: app_secret.into(),
+        encrypt_key: value
+            .get("encrypt_key")
+            .and_then(Value::as_str)
+            .map(String::from),
+        verification_token: value
+            .get("verification_token")
+            .and_then(Value::as_str)
+            .map(String::from),
+    };
+    let credential = super::vault::ensure_ingress_handle(dir, channel.id, &secret)
+        .map_err(|e| format!("channel ingress handle failed: {}", e.1))?;
+    drop(secret);
+    Ok(ChannelRuntimeSpec {
+        channel_id: channel.id,
+        name: channel.name.clone(),
+        kind: channel.kind,
+        api_base: std::env::var("WORKSHOP_FEISHU_API_BASE").ok(),
+        app_id: app_id.into(),
+        bot_open_id: channel.bot_open_id.clone(),
+        credential,
+        enabled: channel.mode != ChannelMode::Paused && !channel.is_retired(),
+    })
+}
+
+pub(crate) async fn sync_channel(app: &App, id: ChannelId) -> std::result::Result<(), String> {
+    let channel = {
+        let db = app.db.lock().await;
+        db.get_channel(id)
+            .map_err(|e| format!("channel lookup failed: {e}"))?
+    };
+    let Some(channel) = channel else {
+        return Ok(());
+    };
+    if channel.is_retired() || channel.mode == ChannelMode::Paused {
+        if let Some(host) = super::connect_existing(&app.config.dir).await {
+            if let Err(err) = host.remove(id).await {
+                let msg = format!("channel host remove failed: {err}");
+                bridge::log::log_line("channel", &format!("channel {id} {msg}"));
+                return Err(msg);
+            }
+        }
+        return Ok(());
+    }
+    if !channel.has_credentials {
+        record_error(
+            app,
+            id,
+            ChannelStatus::Disconnected,
+            "channel credentials required".into(),
+        )
+        .await;
+        return Err("channel credentials required".into());
+    }
+    let runtime = {
+        let db = app.db.lock().await;
+        build_runtime(&app.config.dir, &db, &channel)
+    };
+    let runtime = match runtime {
+        Ok(spec) => spec,
+        Err(msg) => {
+            record_error(app, id, ChannelStatus::Degraded, msg.clone()).await;
+            return Err(msg);
+        }
+    };
+    let host = match super::connect(app, u64::MAX).await {
+        Ok(Some(host)) => host,
+        Ok(None) if super::host_disabled() => {
+            let msg = "channel host disabled".to_string();
+            record_error(app, id, ChannelStatus::Degraded, msg.clone()).await;
+            return Err(msg);
+        }
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            let msg = format!("channel host connect failed: {err}");
+            record_error(app, id, ChannelStatus::Degraded, msg.clone()).await;
+            return Err(msg);
+        }
+    };
+    if let Err(err) = host.upsert(runtime).await {
+        let msg = format!("channel host upsert failed: {err}");
+        record_error(app, id, ChannelStatus::Degraded, msg.clone()).await;
+        return Err(msg);
+    }
+    Ok(())
+}
+
 pub async fn sync(app: &App, host: &Host) -> Api<()> {
-    let db = app.db.lock().await;
-    for channel in db
-        .list_channels()?
-        .into_iter()
-        .filter(|c| !c.is_retired() && c.mode != ChannelMode::Paused && c.has_credentials)
-    {
-        let Some((ciphertext, nonce, _)) = db.get_channel_secret(channel.id)? else {
-            continue;
+    let entries = {
+        let db = app.db.lock().await;
+        let mut list = Vec::new();
+        for channel in db
+            .list_channels()?
+            .into_iter()
+            .filter(|c| !c.is_retired() && c.mode != ChannelMode::Paused && c.has_credentials)
+        {
+            list.push((channel.id, build_runtime(&app.config.dir, &db, &channel)));
+        }
+        list
+    };
+    for (id, item) in entries {
+        let runtime = match item {
+            Ok(spec) => spec,
+            Err(msg) => {
+                record_error(app, id, ChannelStatus::Degraded, msg).await;
+                continue;
+            }
         };
-        let value = super::vault::open(&app.config.dir, channel.id, &ciphertext, &nonce)?;
-        let Some(app_id) = value.get("app_id").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(app_secret) = value.get("app_secret").and_then(Value::as_str) else {
-            continue;
-        };
-        let secret = BotSecret {
-            app_id: app_id.into(),
-            app_secret: app_secret.into(),
-            encrypt_key: value
-                .get("encrypt_key")
-                .and_then(Value::as_str)
-                .map(String::from),
-            verification_token: value
-                .get("verification_token")
-                .and_then(Value::as_str)
-                .map(String::from),
-        };
-        let credential = super::vault::ensure_ingress_handle(&app.config.dir, channel.id, &secret)?;
-        drop(secret);
-        host.upsert(ChannelRuntimeSpec {
-            channel_id: channel.id,
-            name: channel.name,
-            kind: channel.kind,
-            api_base: std::env::var("WORKSHOP_FEISHU_API_BASE").ok(),
-            app_id: app_id.into(),
-            bot_open_id: channel.bot_open_id,
-            credential,
-            enabled: true,
-        })
-        .await
-        .map_err(|e| Failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if let Err(err) = host.upsert(runtime).await {
+            record_error(
+                app,
+                id,
+                ChannelStatus::Degraded,
+                format!("channel host upsert failed: {err}"),
+            )
+            .await;
+        }
     }
     Ok(())
 }

@@ -137,7 +137,7 @@ async fn ingress_host_rejects_bad_nonce_and_generation_and_accepts_valid_auth() 
             api_base: None,
             app_id: "cli_1".into(),
             bot_open_id: None,
-            credential: delivery_handle,
+            credential: delivery_handle.clone(),
             enabled: false,
         });
         let mut rbytes = serde_json::to_vec(&req).unwrap();
@@ -148,8 +148,109 @@ async fn ingress_host_rejects_bad_nonce_and_generation_and_accepts_valid_auth() 
         assert!(matches!(resp, HostResponse::Error { .. }));
     }
 
+    let probed = ChannelClient::probe_status_with_auth(&sock, &auth)
+        .await
+        .unwrap();
+    assert_eq!(probed.protocol_version, CHANNEL_PROTOCOL_VERSION);
+    assert!(probed.exe_path.is_some());
+    assert!(probed.exe_stamp.is_some());
+
+    let err = client
+        .upsert_channel(ChannelRuntimeSpec {
+            channel_id,
+            name: "bad-attached".into(),
+            kind: ChannelKind::Feishu,
+            api_base: None,
+            app_id: "cli_1".into(),
+            bot_open_id: None,
+            credential: delivery_handle.clone(),
+            enabled: false,
+        })
+        .await
+        .expect_err("attached upsert with wrong scope must return error");
+    assert!(matches!(err, ChannelError::Protocol(_)));
+
+    {
+        let stream = UnixStream::connect(&sock).await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let challenge: HandshakeChallenge =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let proof: HandshakeProof = auth.prove(&challenge).unwrap();
+        let mut pbytes = serde_json::to_vec(&proof).unwrap();
+        pbytes.push(b'\n');
+        write.write_all(&pbytes).await.unwrap();
+        let attach = serde_json::to_vec(&HostRequest::Attach { since_seq: 0 }).unwrap();
+        write.write_all(&attach).await.unwrap();
+        write.write_all(b"\n").await.unwrap();
+        let _ = lines.next_line().await.unwrap().unwrap();
+        write.write_all(b"not-valid-json\n").await.unwrap();
+        let reply = lines.next_line().await.unwrap().unwrap();
+        let resp: HostResponse = serde_json::from_str(&reply).unwrap();
+        assert!(matches!(resp, HostResponse::Error { .. }));
+    }
+
     client.shutdown().await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+}
+
+#[test]
+fn host_identity_and_error_sanitization() {
+    use workshop_channel::{ChannelHostStatus, host_identity_matches, sanitize_error};
+    let status = ChannelHostStatus {
+        role: HostRole::Ingress,
+        pid: 42,
+        protocol_version: CHANNEL_PROTOCOL_VERSION,
+        generation: 1,
+        connected_channels: 0,
+        last_seq: 0,
+        exe_path: Some("/usr/local/bin/host".into()),
+        exe_stamp: Some("10.0-100".into()),
+    };
+    assert!(host_identity_matches(
+        &status,
+        CHANNEL_PROTOCOL_VERSION,
+        Some("/usr/local/bin/host"),
+        Some("10.0-100"),
+    ));
+    assert!(!host_identity_matches(
+        &status,
+        CHANNEL_PROTOCOL_VERSION + 1,
+        Some("/usr/local/bin/host"),
+        Some("10.0-100"),
+    ));
+    assert!(!host_identity_matches(
+        &status,
+        CHANNEL_PROTOCOL_VERSION,
+        Some("/other/host"),
+        Some("10.0-100"),
+    ));
+    assert!(!host_identity_matches(
+        &status,
+        CHANNEL_PROTOCOL_VERSION,
+        Some("/usr/local/bin/host"),
+        Some("11.0-100"),
+    ));
+    let legacy: ChannelHostStatus = serde_json::from_value(serde_json::json!({
+        "role": "ingress",
+        "pid": 1,
+        "protocol_version": 2,
+        "generation": 1,
+        "connected_channels": 0,
+        "last_seq": 0
+    }))
+    .unwrap();
+    assert!(legacy.exe_path.is_none());
+    assert!(legacy.exe_stamp.is_none());
+    assert!(!host_identity_matches(
+        &legacy,
+        CHANNEL_PROTOCOL_VERSION,
+        Some("/usr/local/bin/host"),
+        Some("10.0-100"),
+    ));
+    let scrubbed = sanitize_error("connect failed wss://example.test/ws?ticket=secret123&a=1 boom");
+    assert!(!scrubbed.contains("secret123"));
+    assert!(scrubbed.contains("wss://example.test/ws"));
 }
 
 #[tokio::test]

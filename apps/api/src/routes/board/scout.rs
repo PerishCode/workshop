@@ -2,6 +2,18 @@ use super::*;
 use std::time::Duration;
 use uuid::Uuid;
 
+const OS_SAFETY: &str = "OS safety: never probe stateful OS admin tools with --help or invoke OS management commands that can have write side effects (sfltool, tccutil, launchctl bootout/disable/remove, security delete/add/remove, pfctl, dscl, diskutil, defaults write/delete); inspect usage via man <cmd> or source/docs instead, and never pass --help blindly to stateful OS CLIs.";
+
+fn agent_context() -> String {
+    format!(
+        "Read-only investigation only. {OS_SAFETY} Submit findings with task submit without --wake."
+    )
+}
+
+fn task_summary(target: &str, prompt: &str) -> String {
+    format!("Investigate target {target}. {OS_SAFETY} {prompt}")
+}
+
 #[derive(Deserialize)]
 pub struct Fanout {
     title: Option<String>,
@@ -139,21 +151,19 @@ pub async fn fanout(
     let batch = Uuid::new_v4();
     let mut scouts = Vec::with_capacity(targets.len());
     for target in targets {
-        let agent = crate::routes::agent::spawn(
-            State(app.clone()),
-            mode.clone(),
-            Path(id),
-            Json(serde_json::from_value(json!({
-                "template": "pi-light",
-                "name": format!("scout-{}", Uuid::new_v4().simple()),
-                "tags": ["scout", "read-only", format!("fanout:{batch}")],
-                "context": "Read-only investigation only. Submit findings with task submit without --wake.",
-                "cwd": input.cwd.clone(),
-                "worktree": false,
-                "task_kind": "investigate"
-            })).map_err(|_| Failure(StatusCode::BAD_REQUEST, "invalid scout spec".into()))?),
-        )
-        .await?;
+        let spec = serde_json::from_value(json!({
+            "template": "pi-light",
+            "name": format!("scout-{}", Uuid::new_v4().simple()),
+            "tags": ["scout", "read-only", format!("fanout:{batch}")],
+            "context": agent_context(),
+            "cwd": input.cwd.clone(),
+            "worktree": false,
+            "task_kind": "investigate"
+        }))
+        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "invalid scout spec".into()))?;
+        let agent =
+            crate::routes::agent::spawn(State(app.clone()), mode.clone(), Path(id), Json(spec))
+                .await?;
         let aid = agent.1["agent"]["id"]
             .as_str()
             .ok_or(Failure(
@@ -169,10 +179,7 @@ pub async fn fanout(
                 "{}: {target}",
                 input.title.as_deref().unwrap_or("scout-fanout")
             );
-            let task_summary = format!(
-                "Investigate target {target}. {}",
-                input.prompt.as_deref().unwrap_or("")
-            );
+            let task_summary = task_summary(&target, input.prompt.as_deref().unwrap_or(""));
             let task = Task {
                 id: TaskId::new(),
                 group_id: id,
@@ -284,4 +291,22 @@ pub async fn fanout(
         StatusCode::CREATED,
         Json(json!({"batch_id": batch, "scouts": scouts})),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_guardrail(text: &str) {
+        assert!(text.contains("sfltool"));
+        assert!(text.contains("tccutil"));
+        assert!(text.contains("man <cmd>"));
+        assert!(text.contains("never pass --help blindly"));
+    }
+
+    #[test]
+    fn fanout_prompts_include_os_safety_guardrail() {
+        assert_guardrail(&agent_context());
+        assert_guardrail(&task_summary("apps/cli", "check launchd"));
+    }
 }

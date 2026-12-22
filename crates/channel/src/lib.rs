@@ -9,12 +9,16 @@ pub mod pbbp2;
 pub mod vault;
 
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{
+    io::Write,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 use workshop_core::{
     ChannelId, ChannelKind, ChannelStatus, CredentialHandle, HostRole, IngressMention,
 };
 
-pub const CHANNEL_PROTOCOL_VERSION: u32 = 2;
+pub const CHANNEL_PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelError {
@@ -112,6 +116,79 @@ pub struct ChannelHostStatus {
     pub generation: u64,
     pub connected_channels: usize,
     pub last_seq: u64,
+    #[serde(default)]
+    pub exe_path: Option<String>,
+    #[serde(default)]
+    pub exe_stamp: Option<String>,
+}
+
+pub fn exe_identity(path: &Path) -> (Option<String>, Option<String>) {
+    let canonical = std::fs::canonicalize(path).ok();
+    let meta = canonical.as_deref().unwrap_or(path).metadata().ok();
+    let stamp = meta.and_then(|m| {
+        let modified = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(format!(
+            "{}.{}-{}",
+            modified.as_secs(),
+            modified.subsec_nanos(),
+            m.len()
+        ))
+    });
+    let exe_path = canonical.map(|p| p.to_string_lossy().into_owned());
+    (exe_path, stamp)
+}
+
+pub fn current_exe_identity() -> (Option<String>, Option<String>) {
+    match std::env::current_exe() {
+        Ok(exe) => exe_identity(&exe),
+        Err(_) => (None, None),
+    }
+}
+
+pub fn host_identity_matches(
+    status: &ChannelHostStatus,
+    expected_protocol: u32,
+    expected_exe_path: Option<&str>,
+    expected_exe_stamp: Option<&str>,
+) -> bool {
+    status.protocol_version == expected_protocol
+        && expected_exe_path.is_some()
+        && expected_exe_stamp.is_some()
+        && status.exe_path.as_deref() == expected_exe_path
+        && status.exe_stamp.as_deref() == expected_exe_stamp
+}
+
+pub fn sanitize_error(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(512));
+    for (idx, part) in raw.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let cleaned = match (part.contains("://"), part.split_once('?')) {
+            (true, Some((head, _))) => head,
+            _ => part,
+        };
+        out.push_str(cleaned);
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        return "unknown error".into();
+    }
+    match trimmed.char_indices().nth(512) {
+        Some((idx, _)) => trimmed[..idx].to_string(),
+        None => trimmed.to_string(),
+    }
+}
+
+pub fn host_log(scope: &str, msg: &str) {
+    let ts = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    let safe = sanitize_error(msg);
+    let line = format!("[{ts}] [{scope}] {safe}\n");
+    let mut err = std::io::stderr().lock();
+    let _ = err.write_all(line.as_bytes());
+    let _ = err.flush();
 }
 
 pub use admission::{
@@ -132,7 +209,9 @@ pub use delivery::{
     MAX_DRIVE_BYTES, MediaKind, OfficeClient, OfficeCommand, ReconcileAction, TenantTokenCache,
     TransportResult, default_broker_rules,
 };
-pub use driver::{ClientConfig, FeishuEvent, FragmentBuffer, Frame, Header, parse_event};
+pub use driver::{
+    ClientConfig, FeishuEvent, FragmentBuffer, Frame, Header, parse_event, run as run_driver,
+};
 pub use host::{
     DeliveryHostRequest, DeliveryHostResponse, HostRequest, HostResponse, serve_delivery_host,
     serve_delivery_host_with, serve_host, serve_ingress_host, serve_ingress_host_with,

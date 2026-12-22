@@ -242,10 +242,21 @@ fn onboard(
 }
 
 async fn push_channel(app: App, runtime: workshop_channel::ChannelRuntimeSpec) {
-    let Ok(Some(host)) = crate::bridge::channel::connect(&app, 0).await else {
-        return;
+    let id = runtime.channel_id;
+    let err = match crate::bridge::channel::connect(&app, u64::MAX).await {
+        Ok(Some(host)) => match host.upsert(runtime).await {
+            Ok(()) => return,
+            Err(err) => format!("channel host upsert failed: {err}"),
+        },
+        Ok(None) if env_disabled() => "channel host disabled".into(),
+        Ok(None) => return,
+        Err(err) => format!("channel host connect failed: {err}"),
     };
-    let _ = host.upsert(runtime).await;
+    crate::bridge::channel::pump::record_error(&app, id, ChannelStatus::Degraded, err).await;
+}
+
+fn env_disabled() -> bool {
+    std::env::var("WORKSHOP_CHANNEL_HOST").is_ok_and(|v| v.eq_ignore_ascii_case("disabled"))
 }
 
 pub(crate) fn run_action(

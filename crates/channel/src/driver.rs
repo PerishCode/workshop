@@ -1,5 +1,8 @@
 pub use crate::pbbp2::{Frame, Header};
-use crate::{ChannelError, ChannelRuntimeSpec, HostEvent, RawIngress, Result, vault::ChannelVault};
+use crate::{
+    ChannelError, ChannelRuntimeSpec, HostEvent, RawIngress, Result, host_log, sanitize_error,
+    vault::ChannelVault,
+};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as ProstMessage;
 use serde::{Deserialize, Serialize};
@@ -13,31 +16,27 @@ use workshop_core::{
     CapabilityScope, ChannelId, ChannelStatus, HostRole, IngressMention, compute_anchor_key,
     normalize_mentions,
 };
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ClientConfig {
     #[serde(rename = "PingInterval", default)]
     pub ping_interval: u64,
     #[serde(rename = "ReconnectCount", default)]
-    pub reconnect_count: u32,
+    pub reconnect_count: i32,
     #[serde(rename = "ReconnectInterval", default)]
     pub reconnect_interval: u64,
     #[serde(rename = "ReconnectNonce", default)]
-    pub reconnect_nonce: String,
+    pub reconnect_nonce: serde_json::Value,
 }
-
 #[derive(Clone, Debug)]
 pub struct FeishuEvent {
     pub event_type: String,
     pub ingress: Option<RawIngress>,
     pub card: Option<(String, serde_json::Value)>,
 }
-
 #[derive(Default)]
 pub struct FragmentBuffer {
     entries: HashMap<(String, u64), (u32, HashMap<u32, Vec<u8>>, Instant)>,
 }
-
 impl FragmentBuffer {
     pub fn insert(
         &mut self,
@@ -63,27 +62,26 @@ impl FragmentBuffer {
         self.entries.remove(&(key, seq));
         Some(out)
     }
-
     pub fn evict(&mut self) {
         self.entries
             .retain(|_, (_, _, at)| at.elapsed() < Duration::from_secs(30));
     }
 }
-
 #[derive(Deserialize)]
 struct EndpointResponse {
     code: i32,
-    data: EndpointData,
+    #[serde(default)]
+    msg: Option<String>,
+    #[serde(default)]
+    data: Option<EndpointData>,
 }
-
 #[derive(Deserialize)]
 struct EndpointData {
     #[serde(rename = "URL")]
     url: String,
-    #[serde(rename = "ClientConfig")]
+    #[serde(rename = "ClientConfig", default)]
     client_config: ClientConfig,
 }
-
 pub async fn run(
     spec: ChannelRuntimeSpec,
     http: reqwest::Client,
@@ -91,20 +89,42 @@ pub async fn run(
     tx: mpsc::UnboundedSender<HostEvent>,
 ) {
     let mut delay = Duration::from_millis(100);
+    let mut last_error;
+    log_driver(spec.channel_id, "driver started");
     send_status(&tx, spec.channel_id, ChannelStatus::Connecting, None);
     loop {
         match connect_once(&spec, &http, &vault, &tx).await {
-            Ok(()) => delay = Duration::from_millis(100),
+            Ok(()) => {
+                delay = Duration::from_millis(100);
+                last_error = None;
+                log_driver(spec.channel_id, "websocket closed, reconnecting");
+            }
             Err(err) => {
-                degraded(&tx, spec.channel_id, err);
+                let msg = sanitize_error(&err.to_string());
+                let note = format!("connect error: {msg} (retry in {}ms)", delay.as_millis());
+                log_driver(spec.channel_id, &note);
+                last_error = Some(msg.clone());
+                send_status(&tx, spec.channel_id, ChannelStatus::Degraded, Some(msg));
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(30));
             }
         }
-        send_status(&tx, spec.channel_id, ChannelStatus::Connecting, None);
+        send_status(
+            &tx,
+            spec.channel_id,
+            ChannelStatus::Connecting,
+            last_error.clone(),
+        );
     }
 }
-
+fn proto_err(prefix: &str, err: impl ToString) -> ChannelError {
+    ChannelError::Protocol(format!("{prefix}: {}", sanitize_error(&err.to_string())))
+}
+#[rustfmt::skip]
+fn endpoint_decode_error(status: u16, body: &str, error: serde_json::Error) -> ChannelError {
+    let safe = serde_json::from_str::<serde_json::Value>(body).ok().and_then(|value| value.as_object().map(|object| format!(" keys={} code={} msg={}", object.keys().cloned().collect::<Vec<_>>().join(","), object.get("code").and_then(serde_json::Value::as_i64).unwrap_or_default(), sanitize_error(object.get("msg").and_then(serde_json::Value::as_str).unwrap_or_default())))).unwrap_or_default();
+    proto_err("endpoint decode failed", format!("http_status={status} serde={error}{safe}"))
+}
 async fn negotiate_endpoint(
     spec: &ChannelRuntimeSpec,
     http: &reqwest::Client,
@@ -123,43 +143,81 @@ async fn negotiate_endpoint(
     let request = http
         .post(format!("{base}/callback/ws/endpoint"))
         .header("locale", "zh")
-        .json(&serde_json::json!({
-            "AppID": secret.app_id,
-            "AppSecret": secret.app_secret,
-        }));
+        .json(&serde_json::json!({"AppID": secret.app_id, "AppSecret": secret.app_secret}));
     drop(secret);
-    let endpoint: EndpointResponse = request.send().await?.json().await?;
-    if endpoint.code != 0 {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| proto_err("endpoint request failed", e))?;
+    let status = response.status();
+    if !status.is_success() {
         return Err(ChannelError::Protocol(format!(
-            "endpoint code {}",
+            "endpoint http status {}",
+            status.as_u16()
+        )));
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|e| proto_err("endpoint decode failed", e))?;
+    let endpoint: EndpointResponse = serde_json::from_str(&body)
+        .map_err(|error| endpoint_decode_error(status.as_u16(), &body, error))?;
+    if endpoint.code != 0 {
+        let hint = endpoint
+            .msg
+            .as_deref()
+            .filter(|m| !m.trim().is_empty())
+            .map(|m| format!(": {}", sanitize_error(m)))
+            .unwrap_or_default();
+        return Err(ChannelError::Protocol(format!(
+            "endpoint code {}{hint}",
             endpoint.code
         )));
     }
-    Ok(endpoint.data)
+    endpoint
+        .data
+        .ok_or_else(|| ChannelError::Protocol("endpoint missing data".into()))
 }
-
 async fn connect_once(
     spec: &ChannelRuntimeSpec,
     http: &reqwest::Client,
     vault: &ChannelVault,
     tx: &mpsc::UnboundedSender<HostEvent>,
 ) -> Result<()> {
+    log_driver(spec.channel_id, "negotiating endpoint");
     let endpoint = negotiate_endpoint(spec, http, vault).await?;
-    let (mut socket, _) = connect_async(endpoint.url).await?;
+    let service_id = endpoint
+        .url
+        .split("service_id=")
+        .nth(1)
+        .and_then(|value| value.split('&').next())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_default();
+    let (mut socket, _) = connect_async(endpoint.url)
+        .await
+        .map_err(|e| proto_err("websocket connect failed", e))?;
+    let ping_secs = if endpoint.client_config.ping_interval == 0 {
+        120
+    } else {
+        endpoint.client_config.ping_interval.clamp(10, 300)
+    };
+    log_driver(
+        spec.channel_id,
+        &format!("connected ping_interval_secs={ping_secs}"),
+    );
     send_status(tx, spec.channel_id, ChannelStatus::Connected, None);
     let mut fragments = FragmentBuffer::default();
-    let ping = Duration::from_millis(endpoint.client_config.ping_interval.max(1000));
-    let mut tick = tokio::time::interval(ping);
-    while step_socket(spec, &mut socket, &mut fragments, tx, &mut tick).await? {}
+    let mut tick = tokio::time::interval(Duration::from_secs(ping_secs));
+    while step_socket(spec, &mut socket, &mut fragments, tx, &mut tick, service_id).await? {}
     Ok(())
 }
-
 async fn step_socket<S>(
     spec: &ChannelRuntimeSpec,
     socket: &mut S,
     fragments: &mut FragmentBuffer,
     tx: &mpsc::UnboundedSender<HostEvent>,
     tick: &mut tokio::time::Interval,
+    service_id: i32,
 ) -> Result<bool>
 where
     S: futures_util::Stream<
@@ -169,7 +227,12 @@ where
 {
     tokio::select! {
         _ = tick.tick() => {
-            socket.send(Message::Ping(Vec::new().into())).await?;
+            let ping = Frame { seq_id: 0, log_id: 0, service: service_id, method: 0, headers: vec![Header { key: "type".into(), value: "ping".into() }], ..Default::default() };
+            if service_id == 0 {
+                socket.send(Message::Ping(Vec::new().into())).await?;
+            } else {
+                socket.send(Message::Binary(ping.encode_to_vec().into())).await?;
+            }
             Ok(true)
         }
         message = socket.next() => {
@@ -177,7 +240,6 @@ where
         }
     }
 }
-
 async fn step_ws<S>(
     spec: &ChannelRuntimeSpec,
     socket: &mut S,
@@ -193,7 +255,6 @@ where
     };
     handle_ws_message(spec, socket, fragments, tx, message?).await
 }
-
 async fn handle_ws_message<S>(
     spec: &ChannelRuntimeSpec,
     socket: &mut S,
@@ -217,7 +278,6 @@ where
         _ => Ok(true),
     }
 }
-
 async fn handle_binary_frame<S>(
     spec: &ChannelRuntimeSpec,
     socket: &mut S,
@@ -229,6 +289,9 @@ where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
     let frame = Frame::decode(bytes).map_err(|e| ChannelError::Protocol(e.to_string()))?;
+    if frame.method == Frame::CONTROL {
+        return Ok(());
+    }
     let Some((id, index, sum, data)) = frame_parts(&frame) else {
         return Ok(());
     };
@@ -243,7 +306,6 @@ where
         .await?;
     emit_parsed(spec, tx, &payload)
 }
-
 fn emit_parsed(
     spec: &ChannelRuntimeSpec,
     tx: &mpsc::UnboundedSender<HostEvent>,
@@ -263,7 +325,6 @@ fn emit_parsed(
     }
     Ok(())
 }
-
 fn frame_parts(frame: &Frame) -> Option<(String, u32, u32, Vec<u8>)> {
     let mut id = frame.seq_id.to_string();
     let mut index = 0;
@@ -278,7 +339,6 @@ fn frame_parts(frame: &Frame) -> Option<(String, u32, u32, Vec<u8>)> {
     }
     Some((id, index, sum, frame.payload.clone()))
 }
-
 pub fn parse_event(
     channel_id: ChannelId,
     bot_open_id: Option<&str>,
@@ -312,7 +372,6 @@ pub fn parse_event(
     }
     parse_message_event(channel_id, bot_open_id, event_type, data)
 }
-
 fn parse_message_event(
     channel_id: ChannelId,
     bot_open_id: Option<&str>,
@@ -386,7 +445,6 @@ fn parse_message_event(
         card: None,
     }))
 }
-
 fn flatten(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(s) => s.clone(),
@@ -399,7 +457,9 @@ fn flatten(value: &serde_json::Value) -> String {
         _ => String::new(),
     }
 }
-
+fn log_driver(channel_id: ChannelId, msg: &str) {
+    host_log("driver", &format!("channel={channel_id} {msg}"));
+}
 fn send_status(
     tx: &mpsc::UnboundedSender<HostEvent>,
     channel_id: ChannelId,
@@ -412,11 +472,6 @@ fn send_status(
         error,
     });
 }
-
-fn degraded(tx: &mpsc::UnboundedSender<HostEvent>, id: ChannelId, err: ChannelError) {
-    send_status(tx, id, ChannelStatus::Degraded, Some(err.to_string()));
-}
-
 fn string_field(value: &serde_json::Value, key: &str) -> String {
     value
         .get(key)
@@ -424,7 +479,6 @@ fn string_field(value: &serde_json::Value, key: &str) -> String {
         .unwrap_or_default()
         .into()
 }
-
 fn parse_mention(value: &serde_json::Value) -> IngressMention {
     IngressMention {
         key: string_field(value, "key"),
