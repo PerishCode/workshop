@@ -58,53 +58,6 @@ pub(crate) fn is_ordinary_leaf(agent: &Agent) -> bool {
     !agent.is_leader() && !agent.tags.iter().any(|tag| tag.starts_with("secretary:"))
 }
 
-fn fatigue_limit(harness: HarnessKind) -> u64 {
-    match harness {
-        HarnessKind::Antigravity => 180_000,
-        HarnessKind::Codex => 130_000,
-        HarnessKind::Pi => 80_000,
-    }
-}
-
-pub(crate) fn context_fatigue(harness: HarnessKind, usage: &TokenUsage) -> Option<String> {
-    if usage.context_used == 0 {
-        return None;
-    }
-    let ratio = if usage.context_limit > 0 {
-        usage.context_used as f64 / usage.context_limit as f64
-    } else {
-        0.0
-    };
-    if ratio < 0.55 && usage.context_used < fatigue_limit(harness) {
-        return None;
-    }
-    let metric = if usage.context_limit > 0 {
-        format!(
-            "{}/{} ({:.0}%)",
-            usage.context_used,
-            usage.context_limit,
-            ratio * 100.0
-        )
-    } else {
-        format!("{} tokens", usage.context_used)
-    };
-    Some(format!(
-        "Context is getting heavy ({metric}). Solidify stage findings into a Material, submit cleanly, retire this seat, and hand off to a fresh clean 3x~8x leaf via --from-material."
-    ))
-}
-
-pub(crate) fn submit_meta(db: &Store, lease: &Lease) -> Api<(&'static str, Option<String>)> {
-    let Some(worker) = db.get_agent(lease.agent_id)?.filter(is_ordinary_leaf) else {
-        return Ok((submit_guidance(), None));
-    };
-    let turn = match db.open_turn(lease.id)? {
-        Some(turn) => Some(turn),
-        None => db.latest_turn(lease.id)?,
-    };
-    let hint = turn.and_then(|item| context_fatigue(worker.harness, &item.usage));
-    Ok((submit_guidance(), hint))
-}
-
 fn step_reminder(db: &Store, agent: &Agent) -> String {
     let secretary_group = db.get_secretary_config().ok().and_then(|c| c.group_id);
     let in_secretary = secretary_group == Some(agent.group_id)
@@ -140,24 +93,14 @@ fn evaluate_steer(db: &Store, agent: Option<Agent>, turn: &mut Turn) -> Option<(
         return None;
     }
     let agent = agent?;
-    if !is_ordinary_leaf(&agent) {
-        if has_steer(turn, "guard:step_budget") || turn.effective_tool_count() < 6 {
-            return None;
-        }
-        let reminder = step_reminder(db, &agent);
-        push_steer(turn, "Step Guard", "guard:step_budget", reminder.clone());
-        return Some((agent, reminder));
-    }
-    if has_steer(turn, "guard:context_fatigue") {
+    if is_ordinary_leaf(&agent) || has_steer(turn, "guard:step_budget") {
         return None;
     }
-    let reminder = context_fatigue(agent.harness, &turn.usage)?;
-    push_steer(
-        turn,
-        "Context Guard",
-        "guard:context_fatigue",
-        reminder.clone(),
-    );
+    if turn.effective_tool_count() < 6 {
+        return None;
+    }
+    let reminder = step_reminder(db, &agent);
+    push_steer(turn, "Step Guard", "guard:step_budget", reminder.clone());
     Some((agent, reminder))
 }
 
@@ -296,47 +239,68 @@ mod tests {
     }
 
     #[test]
-    fn context_fatigue_uses_normalized_context_only() {
-        let huge_cumulative = TokenUsage {
-            input: 2_500_000,
-            output: 90_000,
-            cached: 1_200_000,
-            total: 2_590_000,
-            context_used: 40_000,
-            context_limit: 200_000,
-        };
-        assert!(context_fatigue(HarnessKind::Codex, &huge_cumulative).is_none());
-
-        let zero_context = TokenUsage {
-            input: 999_999,
-            context_used: 0,
-            context_limit: 200_000,
-            ..Default::default()
-        };
-        assert!(context_fatigue(HarnessKind::Pi, &zero_context).is_none());
-
-        let ratio_hit = TokenUsage {
-            context_used: 55_000,
-            context_limit: 100_000,
-            ..Default::default()
-        };
-        assert!(context_fatigue(HarnessKind::Antigravity, &ratio_hit).is_some());
-
-        for (harness, below, at) in [
-            (HarnessKind::Antigravity, 179_999, 180_000),
-            (HarnessKind::Codex, 129_999, 130_000),
-            (HarnessKind::Pi, 79_999, 80_000),
+    fn submit_guidance_keeps_pricing_without_fatigue_language() {
+        let guide = submit_guidance();
+        for needle in [
+            "1x",
+            "~3x",
+            "~8x",
+            "~25x",
+            "codex-light",
+            "agy-light",
+            "--from-material",
         ] {
-            let low = TokenUsage {
-                context_used: below,
-                ..Default::default()
-            };
-            let high = TokenUsage {
-                context_used: at,
-                ..Default::default()
-            };
-            assert!(context_fatigue(harness, &low).is_none());
-            assert!(context_fatigue(harness, &high).is_some());
+            assert!(guide.contains(needle), "missing {needle}");
+        }
+        let lower = guide.to_ascii_lowercase();
+        for forbidden in ["context is getting heavy", "55%", "retire", "fatigue"] {
+            assert!(!lower.contains(forbidden), "unexpected {forbidden}");
+        }
+    }
+
+    #[test]
+    fn high_context_never_triggers_fatigue_steer_for_any_seat() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = test_app(dir.path());
+        let (_, _, leaf) = seed_turn(&app, vec![SYSTEM_WORKER.into()], HarnessKind::Codex);
+        let (_, _, resident) = seed_turn(
+            &app,
+            vec![SYSTEM_WORKER.into(), "scout".into(), "read-only".into()],
+            HarnessKind::Pi,
+        );
+        let (_, _, leader) = seed_turn(&app, vec![SYSTEM_LEADER.into()], HarnessKind::Codex);
+        let (_, _, deputy) = seed_turn(
+            &app,
+            vec![SYSTEM_WORKER.into(), "secretary:deputy".into()],
+            HarnessKind::Antigravity,
+        );
+        let db = app.db.blocking_lock();
+        let heavy = TokenUsage {
+            input: 900_000,
+            context_used: 190_000,
+            context_limit: 200_000,
+            ..Default::default()
+        };
+        for lid in [leaf, resident, leader, deputy] {
+            let mut turn = db.open_turn(lid).unwrap().unwrap();
+            turn.usage = heavy.clone();
+            db.update_turn(&turn).unwrap();
+        }
+        let call = |lid, name: &str| record_tool(&db, lid, "read_file", name).unwrap().1;
+        for lid in [leaf, resident] {
+            for step in 1..=8 {
+                assert!(call(lid, &format!("f{step}.rs")).is_none());
+            }
+            assert!(db.open_turn(lid).unwrap().unwrap().steers.is_empty());
+        }
+        for lid in [leader, deputy] {
+            for step in 1..=5 {
+                assert!(call(lid, &format!("n{step}.rs")).is_none());
+            }
+            assert!(call(lid, "n6.rs").is_some());
+            let steers = db.open_turn(lid).unwrap().unwrap().steers;
+            assert_eq!(steers.len(), 1);
+            assert_eq!(steers[0].source_ref.as_deref(), Some("guard:step_budget"));
         }
     }
 
@@ -390,50 +354,6 @@ mod tests {
         let leaf_turn = db.open_turn(leaf_lease).unwrap().unwrap();
         assert_eq!(leaf_turn.tool_count, 10);
         assert!(leaf_turn.steers.is_empty());
-    }
-
-    #[test]
-    fn context_fatigue_steer_fires_once_for_leaf_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = test_app(dir.path());
-        let (_, _, leaf) = seed_turn(&app, vec![SYSTEM_WORKER.into()], HarnessKind::Codex);
-        let (_, _, leader) = seed_turn(&app, vec![SYSTEM_LEADER.into()], HarnessKind::Codex);
-        let (_, _, deputy) = seed_turn(
-            &app,
-            vec![SYSTEM_WORKER.into(), "secretary:deputy".into()],
-            HarnessKind::Codex,
-        );
-        let db = app.db.blocking_lock();
-        let heavy = TokenUsage {
-            input: 500_000,
-            context_used: 140_000,
-            context_limit: 200_000,
-            ..Default::default()
-        };
-        for lid in [leaf, leader, deputy] {
-            let mut turn = db.open_turn(lid).unwrap().unwrap();
-            turn.usage = heavy.clone();
-            db.update_turn(&turn).unwrap();
-        }
-        let (_, first) = record_tool(&db, leaf, "read_file", "a.rs").unwrap();
-        assert!(first.unwrap().1.contains("--from-material"));
-        let (_, second) = record_tool(&db, leaf, "read_file", "b.rs").unwrap();
-        assert!(second.is_none());
-        assert_eq!(
-            db.open_turn(leaf)
-                .unwrap()
-                .unwrap()
-                .steers
-                .iter()
-                .filter(|s| s.source_ref.as_deref() == Some("guard:context_fatigue"))
-                .count(),
-            1
-        );
-        for lid in [leader, deputy] {
-            let (_, steer) = record_tool(&db, lid, "read_file", "x.rs").unwrap();
-            assert!(steer.is_none());
-            assert!(db.open_turn(lid).unwrap().unwrap().steers.is_empty());
-        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use super::*;
 mod diagnostics;
+mod onboard;
 use reqwest::Method;
 use time::OffsetDateTime;
 use workshop_core::*;
@@ -17,7 +18,6 @@ async fn as_post(env: &Env, tok: &str, path: &str, body: Value) -> u16 {
         .await
         .0
 }
-
 async fn group(env: &Env, title: &str) -> Value {
     let body = json!({"title":title,"harness":"codex","model":"gpt-5"});
     env.post("groups", body, 201).await

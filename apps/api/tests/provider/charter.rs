@@ -355,3 +355,77 @@ async fn p61_rename_wake_deputy_and_local_open() {
     env.post("local/open", json!({"path":"/nonexistent/path/xyz"}), 404)
         .await;
 }
+
+#[tokio::test]
+async fn p81_secretary_bylaws_seed_and_fallback() {
+    let env = setup_env();
+    let sec = make_group(&env, "Office").await;
+    let sec_id = text(&sec, "/group/id");
+    let sec_tok = text(&sec, "/lease_token");
+    assert!(sec["group"]["goal"].is_null());
+    assert_eq!(sec["group"]["bylaws_rev"], 0);
+
+    env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
+        .await;
+    let seeded = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{sec_id}?brief=true"),
+                &sec_tok,
+            ),
+            200,
+        )
+        .await;
+    assert_eq!(seeded["group"]["bylaws_rev"], 1);
+    assert_eq!(
+        seeded["group"]["goal"],
+        workshop_core::default_secretary_bylaws()
+    );
+
+    env.send(
+        authed(&env, Method::PATCH, &format!("groups/{sec_id}"), &sec_tok)
+            .json(&json!({"bylaws": ""})),
+        200,
+    )
+    .await;
+    let preview = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{sec_id}/prompt"),
+                &sec_tok,
+            ),
+            200,
+        )
+        .await;
+    for role in ["leader", "deputy", "worker"] {
+        let rendered = preview["prompts"][role].as_str().unwrap();
+        assert!(rendered.contains("Efficiency / Quota Deputy"));
+        assert!(!rendered.contains("(No group bylaws configured.)"));
+    }
+
+    let custom = "Custom secretary rules.";
+    env.send(
+        authed(&env, Method::PATCH, &format!("groups/{sec_id}"), &sec_tok)
+            .json(&json!({"bylaws": custom})),
+        200,
+    )
+    .await;
+    env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
+        .await;
+    let kept = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{sec_id}?brief=true"),
+                &sec_tok,
+            ),
+            200,
+        )
+        .await;
+    assert_eq!(kept["group"]["goal"], custom);
+}

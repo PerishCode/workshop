@@ -9,7 +9,7 @@ mod office;
 use crate::{auth::Mode, bridge::channel, *};
 use axum::{
     Router,
-    extract::{Path, Query, State},
+    extract::{Json, Path, Query, State},
     routing::{get, patch, post},
 };
 use serde::Deserialize;
@@ -46,6 +46,10 @@ pub struct IngressQuery {
 pub struct Onboard {
     pub ttl_secs: Option<u64>,
     pub title: Option<String>,
+}
+#[derive(Deserialize, Default)]
+pub struct Resume {
+    pub mode: Option<ChannelMode>,
 }
 pub(super) fn admin(mode: &Mode, db: &Store) -> Api<()> {
     if matches!(mode, Mode::Operator) || mode.secretary_leader(db)?.is_some() {
@@ -325,8 +329,37 @@ pub async fn delete_route(
 pub async fn pause(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     change_mode(&app, &mode, id, ChannelMode::Paused).await
 }
-pub async fn resume(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
-    change_mode(&app, &mode, id, ChannelMode::IngressOnly).await
+pub async fn resume(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<ChannelId>,
+    req: Option<Json<Resume>>,
+) -> Api {
+    let db = app.db.lock().await;
+    executive(&mode, &db)?;
+    let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let requested = req.and_then(|Json(value)| value.mode);
+    if requested == Some(ChannelMode::Paused) {
+        return Err(Failure(
+            StatusCode::BAD_REQUEST,
+            "resume mode cannot be paused".into(),
+        ));
+    }
+    let value = requested.unwrap_or_else(|| {
+        if c.mode != ChannelMode::Paused {
+            c.mode
+        } else if c.delivery_policy != DeliveryPolicy::Disabled {
+            ChannelMode::IngressAndDelivery
+        } else {
+            ChannelMode::IngressOnly
+        }
+    });
+    c.mode = value;
+    c.status = ChannelStatus::Connecting;
+    c.updated_at = now();
+    db.save_channel(&c)?;
+    app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
+    Ok(Json(json!({"channel":c})))
 }
 async fn change_mode(app: &App, mode: &Mode, id: ChannelId, value: ChannelMode) -> Api {
     let db = app.db.lock().await;
@@ -367,7 +400,18 @@ pub async fn onboard(
     let db = app.db.lock().await;
     executive(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    let schema = json!({"type":"object","properties":{"app_id":{"type":"string"},"app_secret":{"type":"string","writeOnly":true,"format":"secret"},"bot_open_id":{"type":"string"},"admin_open_id":{"type":"string"},"encrypt_key":{"type":"string","writeOnly":true,"format":"secret"},"verification_token":{"type":"string","writeOnly":true,"format":"secret"}},"required":["app_id","app_secret"]});
+    let mut properties = json!({"app_id":{"type":"string"},"app_secret":{"type":"string","writeOnly":true,"format":"secret"},"bot_open_id":{"type":"string"},"admin_open_id":{"type":"string"},"encrypt_key":{"type":"string","writeOnly":true,"format":"secret"},"verification_token":{"type":"string","writeOnly":true,"format":"secret"}});
+    for (key, value) in [
+        ("app_id", c.app_id.as_deref()),
+        ("bot_open_id", c.bot_open_id.as_deref()),
+        ("admin_open_id", c.admin_open_id.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            properties[key]["default"] = json!(value);
+        }
+    }
+    let schema =
+        json!({"type":"object","properties":properties,"required":["app_id","app_secret"]});
     let t = now();
     let i = Interaction {
         id: InteractionId::new(),

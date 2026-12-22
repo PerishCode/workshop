@@ -22,11 +22,19 @@ pub async fn patch_config(
     mode.operator()?;
     let db = app.db.lock().await;
     let mut cfg = db.get_secretary_config()?;
+    let mut seeded = None;
     if let Some(value) = input.group_id {
         if let Some(id) = value {
-            let group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
+            let mut group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
             if group.is_retired() || group.is_child() {
                 return Err(StatusCode::BAD_REQUEST.into());
+            }
+            if group.goal.as_deref().is_none_or(|g| g.trim().is_empty()) {
+                group.goal = Some(default_secretary_bylaws().into());
+                group.bylaws_rev = group.bylaws_rev.saturating_add(1);
+                group.updated_at = Clock::now_utc();
+                db.update_group(&group)?;
+                seeded = Some(group);
             }
         }
         cfg.group_id = value;
@@ -36,6 +44,9 @@ pub async fn patch_config(
     }
     db.save_secretary_config(&cfg)?;
     app.emit(&db, None, EventPayload::SecretaryConfigChanged(cfg.clone()))?;
+    if let Some(group) = seeded {
+        app.emit(&db, Some(group.id), EventPayload::GroupChanged(group))?;
+    }
     Ok(Json(json!({"secretary": cfg})))
 }
 fn agent_error(a: &Agent) -> bool {

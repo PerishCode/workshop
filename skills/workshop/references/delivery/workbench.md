@@ -51,12 +51,16 @@ workshop group prompt [<group>] [--role leader|worker]
 
 Sessions report `in-sync` when their injected Charter and Bylaws revisions match the current revisions. They report `stale` after a revision changes. Updates take effect for new sessions and for `rebind`, while active turns continue without interruption.
 
+Configuring a Secretary group with empty bylaws seeds the 4-tier default Secretary bylaws (`bylaws_rev = 1`), and prompt preview/composition falls back to them whenever stored bylaws are empty. See [architecture](architecture.md) for the full 4-tier model, patrol scheduling (`workshop group wake set --agent`), and 2-hop handoff rules.
+
 ## Leader loop and orchestration shortcuts
 
 Use `dispatch` and `settle` to replace multi-call spawn/assign/verify/cleanup waves, and `workshop scout` (`pi-light`, zero-worktree ephemeral) for read-only investigation and verification across all groups including `core-business`:
 
 ```sh
-workshop scout --help
+workshop scout --group <id> --title "<t>" --prompt "<query>"
+workshop scout --group <id> --title "<t>" --target <dir-a> --target <dir-b> --prompt "<query>"
+workshop scout --group <id> --title "<t>" --watch-pr "<owner/repo#pr>" --interval 60 --max-checks 20
 workshop dispatch --name <w> --branch <br> --title "<t>" --item P-1
 workshop settle --task <id> --verdict "<ok>" --item P-1 --verify-cmd "<cmd>" --retire <w> --remove-worktree <path> --push
 workshop workspace push [--repo-root <path>] [--branch <br>] [--remote origin] [--timeout 15]
@@ -139,11 +143,15 @@ workshop channel office doc-create|doc-append|doc-update [--channel <ch>] ...
 workshop channel office wiki-spaces|wiki-nodes|wiki-get|wiki-create [--channel <ch>] ...
 workshop channel office drive-list|drive-meta|drive-mkdir|drive-upload|drive-download [--channel <ch>] ...
 workshop channel office raw [--channel <ch>] --payload '<office-action-json>'
+workshop channel draft create [<ch>] --from-material <id> [--chat-id <id>|--open-id <id>] [--title "<t>"]
+workshop channel draft list [<ch>] [--status <st>] [--limit <n>]
+workshop channel draft show|publish <ch> <draft-id>
+workshop channel draft discard <ch> <draft-id> [--reason "<why>"]
 workshop channel broker rules [--channel <ch>]
 workshop channel broker call [--channel <ch>] --method <GET|POST|PUT|PATCH|DELETE> --path <open-apis-path> [--query k=v]... [--body '<json>'|--body-file <path>] [--idempotency-key <key>] [--scope <scope>]...
 ```
 
-`<channel>` accepts positional `<NAME|UUID>` or `--channel <NAME|UUID>`; `ingress show` accepts positional `<INGRESS_ID>` or `--ingress <UUID>`. Routes default to `allow_wake: false` (default quarantine); only routes with `--allow-wake` wake agents after passing 0-token static rules, quota-floor shedding (`25%` default), and the 4-tier sliding-window circuit breaker. `route update` sends omission-safe partial `PATCH` payloads with only explicitly passed fields.
+`<channel>` accepts positional `<NAME|UUID>` or `--channel <NAME|UUID>`; `ingress show` accepts positional `<INGRESS_ID>` or `--ingress <UUID>`. Routes default to `allow_wake: false` (default quarantine); only routes with `--allow-wake` wake agents after passing 0-token static rules, quota-floor shedding (`25%` default), and the 4-tier sliding-window circuit breaker. Outbound messages flow through the Draft Editorial Gate (`draft create` -> Chief Secretary `draft publish`); see [architecture](architecture.md).
 
 ### Group spinout
 
@@ -167,7 +175,7 @@ Active L1 groups labeled `resident` or `inspect:auto` are periodically audited b
 
 ### Agent routing and board discipline
 
-- **Relative pricing & split model**: `1x` `workshop scout` (`pi-light`, zero-worktree ephemeral) read-only/watch; `~3x` `codex-light` ⇄ `agy-light` bounded deterministic edits (auto-balanced by live 7d remaining quota, preferring `codex-light` on ties); `~8x` omit `--template` / `agy-standard` (`gemini-helium-high`) cross-module; `~25x` `codex-standard` (`gpt-6.3-astra`) heavy engineering. Split via `1x` scout -> focused Material -> `--from-material` into a clean short-context `3x~8x` leaf for higher first-pass rate and ~70% quota savings.
-- **Leaf coding tier**: Ordinary leaf workers MUST NOT use `agy-neon-standard` (reserved for non-leaf Leaders and Secretary Deputies). Explicit `Standard`/`Heavy` requests and `core-business` groups are never downgraded.
-- **Zero-noise board discipline**: Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
-- **Optional `routing:light-canary` label**: `workshop group update --label routing:light-canary` opts bounded implementation and repair tasks into dual-pool `codex-light` ⇄ `agy-light` quota balance when available.
+- **3-tier contract & relative pricing**: `1x` Scout (`workshop scout` / `pi-light`, zero-worktree) read-only, `--target` fan-out, and `--watch-pr`; `3x` Light-Edit (`codex-light` [`gpt-6.2-sol`] ⇄ `agy-light` [`gemini-helium-medium`]) spec-locked edits; `8x / 25x` Standard (`agy-standard` [`gemini-helium-high`, `8x`] default workhorse; `codex-standard` [`gpt-6.3-astra`, `25x`] heavy backend/concurrency/RCA). `agy-neon-standard` is strictly non-leaf (Leaders & Secretary Deputies only).
+- **Scout-first & natural auto-compact**: split via `1x` scout -> localization Material -> `--from-material` into a clean short-context `3x/8x` leaf. Same-task leaves and resident seats rely on native Harness auto-compact (preserving warm prefix cache, identity, and wake routes); one-shot leaves retire strictly on task semantic completion (`verify --settle`), and use `1x` `--watch-pr` / `--watch-ci` scouts instead of parking coding seats on CI loops.
+- **Zero-noise board discipline**: pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
+- **Optional `routing:light-canary` label**: `workshop group update --label routing:light-canary` opts bounded edits into dual-pool `codex-light` ⇄ `agy-light` quota balance when available.

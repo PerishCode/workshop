@@ -60,6 +60,23 @@ pub enum Mode {
     Paused,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum ResumeMode {
+    #[value(name = "ingress_only", alias = "ingress-only")]
+    IngressOnly,
+    #[value(name = "ingress_and_delivery", alias = "ingress-and-delivery")]
+    IngressAndDelivery,
+}
+
+impl ResumeMode {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::IngressOnly => "ingress_only",
+            Self::IngressAndDelivery => "ingress_and_delivery",
+        }
+    }
+}
+
 impl Mode {
     fn wire(self) -> &'static str {
         match self {
@@ -125,6 +142,8 @@ pub enum Channel {
     Resume {
         #[command(flatten)]
         target: Target,
+        #[arg(long, value_enum)]
+        mode: Option<ResumeMode>,
     },
     Retire {
         #[command(flatten)]
@@ -334,9 +353,14 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             let id = resolve_target(c, target).await?;
             c.post(&format!("channels/{id}/pause"), json!({})).await
         }
-        Channel::Resume { target } => {
+        Channel::Resume { target, mode } => {
             let id = resolve_target(c, target).await?;
-            c.post(&format!("channels/{id}/resume"), json!({})).await
+            let mut body = Map::new();
+            if let Some(value) = mode {
+                body.insert("mode".into(), json!(value.wire()));
+            }
+            c.post(&format!("channels/{id}/resume"), Value::Object(body))
+                .await
         }
         Channel::Retire { target } => {
             let id = resolve_target(c, target).await?;
@@ -414,5 +438,14 @@ mod tests {
             "--clear-chat-ids",
         ]);
         assert!(conflict.is_err());
+        Cli::try_parse_from([
+            "workshop",
+            "channel",
+            "resume",
+            "channel-id",
+            "--mode",
+            "ingress_and_delivery",
+        ])
+        .unwrap();
     }
 }

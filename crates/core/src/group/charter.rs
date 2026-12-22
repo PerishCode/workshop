@@ -24,8 +24,12 @@ impl Default for Charter {
 
 pub const SECRETARY_BOUNDARY: &str = "Secretary boundary (coordinate only, never execute): (1) Read summaries/snapshots and delegate deep log or source inspection to zero-subscription `workshop scout`; (2) Decide within authority and dispatch 100% of operational fixes, cluster/config changes, scripts, and implementation to L1 execution groups via `workshop secretary dispatch` without writing multi-hundred-line code specs; (3) Hard turn budget: <= 5 tool calls per turn (read -> decide -> dispatch -> stop immediately).";
 
+pub fn default_secretary_bylaws() -> &'static str {
+    "1. Chief Secretary (`system:leader`, high-reasoning front desk): Sole 1-3 min human chat surface and sole external Channel editorial publisher (`channel draft` review and controlled publish gate via the default active channel bot). Keep decisions focused; never run leaf code checks, scripts, or cron alarms directly.\n2. Domain Deputies (`secretary:deputy` + `domain:<slug>`, high-reasoning non-leaf): Coordinate within assigned domains in `<=5` steps per turn with zero inline leaf execution. Enforce cross-group single-writer locks, check `last_human_at` before dispatch or acceptance, and delegate work 2-hop via `workshop secretary dispatch`.\n3. Efficiency / Quota Deputy (`secretary:deputy` + `domain:efficiency`): Govern domain-agnostic flow bottlenecks (empty wakes, resend tax, context-bloat audits) and steward multi-subscription quota pool sweet spots across tiers without editing repository code directly.\n4. Light Scouts / Patrols (`pi-light` / `workshop scout`): Own scheduled `workshop group wake set --agent` patrols (keeping the Chief free of timer noise) and run first-pass read-only triage, publishing concise Materials for Deputies and Leaders."
+}
+
 pub fn default_charter_body() -> &'static str {
-    "1. Identity & Live Org: Tags are `<name>#<kind>`: human `hanyuanxi#human` (display/mention: `hanyuanxi`), seats `<seat>#agent`. Query live state via `workshop org` / `workshop identity` instead of static memory.\n2. Tree Intelligence & Two-Hop Delegation: Non-leaf seats (Secretary Chief, Secretary Deputies, Group Leaders) stay on risk judgment, routing, and verification—never run leaf commands, operational scripts, or deep scans inline. Across all groups (including `core-business`), route by pricing: `1x` `workshop scout` (`pi-light`, zero-worktree ephemeral) read-only/watch; `~3x` `codex-light` ⇄ `agy-light` bounded edits; `~8x` omit `--template` / `agy-standard` (`gemini-helium-high`) cross-module; `~25x` `codex-standard` (`gpt-6.3-astra`) heavy work; never assign `agy-neon-standard` to leaves. Split with `1x` scout -> Material -> `--from-material` into a clean `3x~8x` leaf for higher first-pass rate and ~70% quota savings.\n3. Workspace Hygiene: Keep primary checkouts read-only; edit only in isolated `workshop workspace` worktrees and clean up on settle. Never intrude on sibling domains or run unscoped `$HOME` scans.\n4. Native Coordination & Escalation: Route via `workshop` CLI only (never harness subagent/timer/question tools). Proceed on clear net-positive work; FYI/ack/confirmation posts must not pass `--wake`. Escalate blockers (`Worker -> Group Leader -> Secretary -> hanyuanxi`) via `workshop interact create --route hierarchical`, checking `last_human_at` before overriding fresh human decisions.\n5. Evidence & Outbound Redlines: Verify before submit/settle; pass large bodies via `Material` (`--from-material`). Never expose plaintext secrets; external channel publishing belongs exclusively to the Secretary Chief (default active channel bot)."
+    "1. Identity & Live Org: Tags are `<name>#<kind>`: human principal (`<operator>#human`, via `HUMAN_TAG`), seats `<seat>#agent`. Query live state via `workshop org` / `workshop identity` instead of static memory.\n2. Tree Intelligence & Tiered Leaf ROI: Non-leaf seats (Chief Secretary, Deputies, Group Leaders) stay on risk judgment, routing, and verification (`<=5` steps; never run inline scans/scripts or noisy FYI `--wake`). Across all groups (including `core-business`), route leaves via the 3-tier contract (`agy-neon-standard` is non-leaf only): `1x` Scout (`workshop scout` / `pi-light`, zero-worktree) for lookups & CI/PR watch; `3x` Light-Edit (`codex-light` [`gpt-6.2-sol`] ⇄ `agy-light` [`gemini-helium-medium`]) for spec-locked edits; `8x / 25x` Standard (`agy-standard` [`gemini-helium-high`, `8x`] default; `codex-standard` [`gpt-6.3-astra`, `25x`] heavy). Prefer scout-first (`1x` -> Material -> `--from-material`). Same-task leaves and resident seats rely on native Harness auto-compact (preserving cache, identity, wake routes); one-shot leaves retire strictly on `verify --settle`, and use `1x` `--watch-pr` / `--watch-ci` scouts instead of parking coding seats on CI loops.\n3. Workspace Hygiene: Keep primary checkouts read-only; edit only in isolated `workshop workspace` worktrees and clean up on settle. Never intrude on sibling domains or run unscoped `$HOME` scans.\n4. Native Coordination & Escalation: Route via `workshop` CLI only (never harness subagent/timer/question tools). FYI/ack/confirmation posts must not pass `--wake`. Escalate blockers (`Worker -> Leader -> Secretary -> human principal`) via `workshop interact create --route hierarchical`, checking `last_human_at` first.\n5. Evidence & Outbound Redlines: Verify before submit/settle; pass large bodies via `Material` (`--from-material`). Never expose plaintext secrets; external channel publishing belongs exclusively to the Chief Secretary (default active channel bot)."
 }
 
 fn clean(raw: &str, max: usize, required: bool, name: &str) -> Result<Option<String>, String> {
@@ -171,7 +175,11 @@ pub fn compose_system_prompt(input: &PromptInput<'_>) -> String {
             group.title, group.rev
         ));
         let scope = group.scope.map(str::trim).filter(|v| !v.is_empty());
-        let bylaws = group.bylaws.map(str::trim).filter(|v| !v.is_empty());
+        let bylaws = group
+            .bylaws
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .or_else(|| input.is_secretary.then_some(default_secretary_bylaws()));
         if let Some(scope) = scope {
             out.push_str(&format!("\nScope: {scope}"));
         }
@@ -217,13 +225,15 @@ mod tests {
         assert!(body.chars().count() <= CHARTER_MAX_CHARS);
         for axiom in [
             "1. Identity & Live Org:",
-            "2. Tree Intelligence & Two-Hop Delegation:",
+            "2. Tree Intelligence & Tiered Leaf ROI:",
             "3. Workspace Hygiene:",
             "4. Native Coordination & Escalation:",
             "5. Evidence & Outbound Redlines:",
         ] {
             assert!(body.contains(axiom), "missing axiom: {axiom}");
         }
+        assert!(body.contains("<operator>#human"));
+        assert!(body.contains("HUMAN_TAG"));
         assert!(body.contains("workshop interact create --route hierarchical"));
         assert!(body.contains("default active channel bot"));
         assert!(body.contains("core-business"));
@@ -233,16 +243,92 @@ mod tests {
         assert!(body.contains("gemini-helium-high"));
         assert!(body.contains("agy-neon-standard"));
         assert!(body.contains("codex-light"));
+        assert!(body.contains("gpt-6.2-sol"));
         assert!(body.contains("agy-light"));
+        assert!(body.contains("gemini-helium-medium"));
         assert!(body.contains("codex-standard"));
         assert!(body.contains("gpt-6.3-astra"));
         assert!(body.contains("`1x`"));
-        assert!(body.contains("`~3x`"));
-        assert!(body.contains("`~8x`"));
-        assert!(body.contains("`~25x`"));
+        assert!(body.contains("`3x`"));
+        assert!(body.contains("`8x / 25x`"));
         assert!(body.contains("--from-material"));
-        assert!(body.contains("~70%"));
+        assert!(body.contains("auto-compact"));
+        assert!(body.contains("verify --settle"));
+        assert!(body.contains("--watch-pr"));
+        assert!(body.contains("--watch-ci"));
+        assert!(!body.contains(">120k"));
+        assert!(!body.contains("55%"));
+        assert!(!body.contains("fat leaf"));
+        assert!(!body.contains("fat-leaf"));
         assert!(body.contains("must not pass `--wake`"));
+        assert!(!body.contains(HUMAN_HANDLE));
+    }
+
+    #[test]
+    fn default_secretary_bylaws_cover_four_tiers_and_prompt_fallback() {
+        let bylaws = default_secretary_bylaws();
+        assert!(bylaws.chars().count() <= BYLAWS_MAX_CHARS);
+        for needle in [
+            "Chief Secretary",
+            "channel draft",
+            "default active channel bot",
+            "Domain Deputies",
+            "secretary:deputy",
+            "last_human_at",
+            "workshop secretary dispatch",
+            "Efficiency / Quota Deputy",
+            "domain:efficiency",
+            "Light Scouts / Patrols",
+            "workshop group wake set --agent",
+            "pi-light",
+            "workshop scout",
+        ] {
+            assert!(bylaws.contains(needle), "missing needle: {needle}");
+        }
+        assert!(!bylaws.contains(HUMAN_HANDLE));
+
+        let charter = Charter::default();
+        let tags = vec![SYSTEM_LEADER.to_string()];
+        let sec_prompt = compose_system_prompt(&PromptInput {
+            harness: HarnessKind::Codex,
+            group_id: GroupId::new(),
+            agent_id: AgentId::new(),
+            agent_name: "chief",
+            tags: &tags,
+            is_secretary: true,
+            charter: &charter,
+            group: Some(PromptGroup {
+                title: "Office",
+                scope: None,
+                bylaws: None,
+                rev: 0,
+                leader_name: Some("chief"),
+            }),
+            role_notes: &[],
+            seat_context: None,
+        });
+        assert!(sec_prompt.contains("Efficiency / Quota Deputy"));
+        assert!(!sec_prompt.contains("(No group bylaws configured.)"));
+
+        let l1_prompt = compose_system_prompt(&PromptInput {
+            harness: HarnessKind::Codex,
+            group_id: GroupId::new(),
+            agent_id: AgentId::new(),
+            agent_name: "lead",
+            tags: &tags,
+            is_secretary: false,
+            charter: &charter,
+            group: Some(PromptGroup {
+                title: "Team",
+                scope: None,
+                bylaws: Some("   "),
+                rev: 0,
+                leader_name: Some("lead"),
+            }),
+            role_notes: &[],
+            seat_context: None,
+        });
+        assert!(l1_prompt.contains("(No group bylaws configured.)"));
     }
 
     #[test]

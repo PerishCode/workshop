@@ -6,6 +6,7 @@
       ".forgejo/ISSUE_TEMPLATE/*.md",
       ".gitignore",
       "AGENTS.md",
+      "README.md",
       "biome.json",
       "guard.json",
       "rustfmt.toml",

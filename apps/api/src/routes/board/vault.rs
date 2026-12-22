@@ -306,8 +306,8 @@ pub(crate) fn run_action(
                 retired_at: None,
             });
             channel.app_id = Some(app_id.clone());
-            channel.bot_open_id = text(payload, "bot_open_id");
-            channel.admin_open_id = text(payload, "admin_open_id");
+            channel.bot_open_id = text(payload, "bot_open_id").or(channel.bot_open_id);
+            channel.admin_open_id = text(payload, "admin_open_id").or(channel.admin_open_id);
             channel.has_credentials = true;
             let prefix = &app_secret[..app_secret.len().min(4)];
             let suffix = if app_secret.len() > 4 {

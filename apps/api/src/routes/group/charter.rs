@@ -181,14 +181,20 @@ pub(crate) async fn prompt(
     let l_refs: Vec<&str> = l_notes.iter().map(String::as_str).collect();
     let w_notes = crate::bridge::role_notes(feedback_enabled, &crate::bridge::HierarchyHint::None);
     let w_refs: Vec<&str> = w_notes.iter().map(String::as_str).collect();
+    let is_secretary = !group.is_child() && db.get_secretary_config()?.group_id == Some(group.id);
+    let effective_bylaws = group
+        .goal
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| is_secretary.then_some(workshop_core::default_secretary_bylaws()));
     let pg = workshop_core::PromptGroup {
         title: &group.title,
         scope: group.scope.as_deref(),
-        bylaws: group.goal.as_deref(),
+        bylaws: effective_bylaws,
         rev: group.bylaws_rev,
         leader_name: leader_agent.as_ref().map(|a| a.name.as_str()),
     };
-    let is_secretary = !group.is_child() && db.get_secretary_config()?.group_id == Some(group.id);
     let l_tags = vec![SYSTEM_LEADER.to_string()];
     let w_tags = vec![SYSTEM_WORKER.to_string()];
     let d_tags = vec![SYSTEM_WORKER.to_string(), "secretary:deputy".to_string()];

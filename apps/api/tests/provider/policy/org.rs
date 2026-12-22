@@ -417,18 +417,28 @@ async fn p74_group_prompt_roles_and_dedup() {
     let chief = sec_prompt["prompts"]["leader"].as_str().unwrap();
     let deputy = sec_prompt["prompts"]["deputy"].as_str().unwrap();
     let sec_worker = sec_prompt["prompts"]["worker"].as_str().unwrap();
-    assert!(chief.contains("role: Secretary Chief"));
-    assert_eq!(chief.matches("<= 5 tool calls").count(), 1);
+    let (chief_head, chief_bylaws) = chief.split_once("\n\n[Group Bylaws").unwrap();
+    let (deputy_head, deputy_bylaws) = deputy.split_once("\n\n[Group Bylaws").unwrap();
+    let (sec_worker_head, sec_worker_bylaws) = sec_worker.split_once("\n\n[Group Bylaws").unwrap();
+    assert!(chief_head.contains("role: Secretary Chief"));
+    assert_eq!(chief_head.matches("<= 5 tool calls").count(), 1);
     assert!(!chief.contains("[Secretary Boundary]"));
-    assert!(deputy.contains("role: Secretary Deputy"));
-    assert!(!deputy.contains("role: Worker"));
-    assert!(!deputy.contains("workshop task submit"));
-    assert_eq!(deputy.matches("<= 5 tool calls").count(), 1);
-    assert_eq!(deputy.matches("workshop secretary dispatch").count(), 1);
+    assert!(deputy_head.contains("role: Secretary Deputy"));
+    assert!(!deputy_head.contains("role: Worker"));
+    assert!(!deputy_head.contains("workshop task submit"));
+    assert_eq!(deputy_head.matches("<= 5 tool calls").count(), 1);
+    assert_eq!(
+        deputy_head.matches("workshop secretary dispatch").count(),
+        1
+    );
     assert!(!deputy.contains("[Secretary Boundary]"));
-    assert!(sec_worker.contains("role: Leaf Worker"));
-    assert!(sec_worker.contains("workshop task submit"));
-    assert!(!sec_worker.contains("workshop secretary dispatch"));
+    assert!(sec_worker_head.contains("role: Leaf Worker"));
+    assert!(sec_worker_head.contains("workshop task submit"));
+    assert!(!sec_worker_head.contains("workshop secretary dispatch"));
+    for bylaws in [chief_bylaws, deputy_bylaws, sec_worker_bylaws] {
+        assert!(bylaws.contains("Efficiency / Quota Deputy"));
+        assert!(!bylaws.contains("(No group bylaws configured.)"));
+    }
     let deputy_only = env
         .send(
             authed(
