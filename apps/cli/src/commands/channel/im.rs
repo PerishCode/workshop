@@ -249,7 +249,11 @@ fn markdown_body(
         return Ok(None);
     };
     let mut card = json!({"schema":"2.0","config":{"wide_screen_mode":true},"body":{"elements":[{"tag":"markdown","content":raw}]}});
-    if let Some(title) = title {
+    if let Some(title) = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         card["header"] = json!({"title":{"tag":"plain_text","content":title}});
     }
     Ok(Some(("interactive".into(), card.to_string())))
@@ -455,6 +459,23 @@ mod tests {
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["schema"], "2.0");
         assert_eq!(parsed["header"]["title"]["content"], "Update");
+        assert!(parsed["body"].get("header").is_none());
         assert_eq!(parsed["body"]["elements"][0]["content"], "**Hello**");
+    }
+
+    #[test]
+    fn markdown_omits_blank_title() {
+        let (_, raw) = message_body(
+            &Some("text".into()),
+            &None,
+            &Some("  ".into()),
+            &None,
+            &None,
+            &None,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert!(parsed.get("header").is_none());
+        assert!(parsed["body"].get("header").is_none());
     }
 }

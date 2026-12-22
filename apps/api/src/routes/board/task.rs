@@ -348,7 +348,7 @@ pub async fn transition(
         "cancel" => Cancelled,
         _ => return Err(StatusCode::BAD_REQUEST.into()),
     };
-    let (updated, wake, submitted) = {
+    let (updated, wake, submitted, retired) = {
         let mut db = app.db.lock().await;
         let worker = mode.scope_or_parent_leader(&db, id)?;
         let task = db
@@ -377,7 +377,6 @@ pub async fn transition(
             updated.verdict = t.verdict
         }
         db.update_task(&updated)?;
-        app.emit(&db, Some(id), EventPayload::TaskChanged(updated.clone()))?;
         let wake = if let Some(target) = recipient {
             Some(notify::submitted(&app, &mut db, &updated, target)?)
         } else if t.wake && next == Rejected {
@@ -400,14 +399,29 @@ pub async fn transition(
             None
         };
         let submitted = next == Submitted;
-        (updated, wake, submitted)
+        let retired = if submitted {
+            scout::auto_settle(&app, &mut db, id, &lease, &mut updated)?
+        } else {
+            None
+        };
+        app.emit(&db, Some(id), EventPayload::TaskChanged(updated.clone()))?;
+        (updated, wake, submitted, retired)
     };
     if let Some((post, targets, materials, notice)) = wake {
         enqueue_wake(&app, id, &post, targets, materials, notice).await;
     }
+    let auto_settled = retired.is_some();
+    if let Some(scout_agent) = retired {
+        scout::cleanup_retired(app.clone(), id, scout_agent);
+    }
     if submitted {
         let guide = crate::routes::agent::guidance::submit_guidance();
-        return Ok(Json(json!({"task": updated, "guidance": guide})));
+        let body = if auto_settled {
+            json!({"task": updated, "auto_settled": true, "guidance": guide})
+        } else {
+            json!({"task": updated, "guidance": guide})
+        };
+        return Ok(Json(body));
     }
     Ok(Json(json!({"task": updated})))
 }

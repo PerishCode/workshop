@@ -171,7 +171,10 @@ fn leader_alerts(
     let mut read_heavy_turns = 0u64;
     let mut recent: Vec<(OffsetDateTime, LeaderStreakAlert)> = Vec::new();
     for (turn, summary) in turns.iter().zip(summaries.iter()) {
-        if !agents.get(&turn.agent_id).is_some_and(|a| a.is_leader()) {
+        if !agents
+            .get(&turn.agent_id)
+            .is_some_and(|a| super::is_non_leaf(a))
+        {
             continue;
         }
         let (tool_calls, read_calls) = turn_tool_counts(turn, summary);

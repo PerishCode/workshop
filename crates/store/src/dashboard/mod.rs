@@ -11,6 +11,34 @@ use std::collections::{BTreeMap, HashMap};
 use time::OffsetDateTime;
 use workshop_core::*;
 
+pub(super) fn is_deputy(agent: &Agent) -> bool {
+    agent.tags.iter().any(|t| t == "secretary:deputy")
+}
+
+pub(super) fn is_non_leaf(agent: &Agent) -> bool {
+    agent.is_leader() || is_deputy(agent)
+}
+
+pub(super) fn role_of(
+    agent: Option<&Agent>,
+    secretary_group_id: Option<GroupId>,
+) -> (&'static str, &'static str) {
+    let Some(a) = agent else {
+        return ("worker", "Worker");
+    };
+    if a.is_leader() {
+        if secretary_group_id == Some(a.group_id) {
+            ("chief", "Chief")
+        } else {
+            ("leader", "Leader")
+        }
+    } else if is_deputy(a) {
+        ("deputy", "Deputy")
+    } else {
+        ("worker", "Worker")
+    }
+}
+
 pub(crate) fn duration_ms(start: OffsetDateTime, end: OffsetDateTime) -> u64 {
     let diff = (end - start).whole_milliseconds();
     if diff > 0 { diff as u64 } else { 0 }
@@ -190,6 +218,7 @@ impl Store {
     ) -> Result<Dashboard> {
         let now = OffsetDateTime::now_utc();
         let cutoff = window.cutoff(now);
+        let secretary_group_id = self.get_secretary_config()?.group_id;
         let groups: Vec<Group> = match group_id {
             Some(id) => self.get_group(id)?.into_iter().collect(),
             None => self.list_groups()?,
@@ -254,15 +283,10 @@ impl Store {
                 .unwrap_or_else(|| gkey.clone());
             bucket(&mut by_group, gkey, glabel, turn, &usage, dur);
             let agent = agent_map.get(&turn.agent_id).copied();
-            let is_leader = agent.is_some_and(|a| a.is_leader());
-            if is_leader {
+            if agent.is_some_and(is_non_leaf) {
                 leader_direct_edits = leader_direct_edits.saturating_add(summary.edit_ops);
             }
-            let (rkey, rlabel) = if is_leader {
-                ("leader", "Leader")
-            } else {
-                ("worker", "Worker")
-            };
+            let (rkey, rlabel) = role_of(agent, secretary_group_id);
             bucket(&mut by_role, rkey.into(), rlabel.into(), turn, &usage, dur);
             let (lkey, llabel) = lane(agent, Some(turn));
             bucket(&mut by_lane, lkey.into(), llabel.into(), turn, &usage, dur);
@@ -297,11 +321,7 @@ impl Store {
                 .cloned()
                 .unwrap_or_else(|| gkey.clone());
             task_at(&mut by_group, gkey, glabel, task);
-            let (rkey, rlabel) = if agent.is_leader() {
-                ("leader", "Leader")
-            } else {
-                ("worker", "Worker")
-            };
+            let (rkey, rlabel) = role_of(Some(agent), secretary_group_id);
             task_at(&mut by_role, rkey.into(), rlabel.into(), task);
             let tkey = agent.tier.slug().to_string();
             task_at(&mut by_tier, tkey, tier_label(agent.tier).into(), task);
@@ -336,6 +356,14 @@ impl Store {
         let uncached_input = total.input.saturating_sub(total.cached);
         let (canary_comparison, tier_overprovisioning_alerts) =
             canary::aggregate(&groups, &agents, &tasks, &turns, now);
+        let stalled_groups = fleet::detect_stalled_groups(
+            self,
+            &groups,
+            &agents,
+            secretary_group_id,
+            now,
+            Self::stall_threshold_mins(),
+        )?;
         Ok(Dashboard {
             fleet: fleet::fleet(
                 &groups,
@@ -344,6 +372,7 @@ impl Store {
                 &turns,
                 &summaries,
                 inbox_timeouts,
+                secretary_group_id,
                 now,
             ),
             usage: UsageMetrics {
@@ -387,6 +416,7 @@ impl Store {
             window: window.slug().to_string(),
             canary_comparison,
             tier_overprovisioning_alerts,
+            stalled_groups,
         })
     }
 }

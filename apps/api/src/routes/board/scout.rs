@@ -65,15 +65,91 @@ fn settle(app: &App, db: &Store, group: GroupId, mut task: Task) -> Task {
     task
 }
 
-fn retire(app: &App, db: &Store, group: GroupId, mut agent: Agent) {
+fn retire(app: &App, db: &Store, group: GroupId, agent: Agent) {
+    retire_with(app, db, group, agent, "scout fan-out completed");
+}
+
+fn retire_with(app: &App, db: &Store, group: GroupId, mut agent: Agent, reason: &str) {
     if agent.is_retired() {
         return;
     }
     agent.retired_at = Some(Clock::now_utc());
-    agent.retire_reason = Some("scout fan-out completed".into());
+    agent.retire_reason = Some(reason.into());
     if db.update_agent(&agent).is_ok() {
         let _ = app.emit(db, Some(group), EventPayload::AgentChanged(agent));
     }
+}
+
+fn is_ephemeral_scout(agent: &Agent, task: &Task) -> bool {
+    task.kind == TaskKind::Investigate
+        && !agent.is_leader()
+        && !agent.tags.iter().any(|t| t.starts_with("secretary:"))
+        && agent.tags.iter().any(|t| t == "scout")
+        && agent.tags.iter().any(|t| t == "read-only")
+        && !agent.tags.iter().any(|t| t.starts_with("fanout:"))
+}
+
+pub(super) fn auto_settle(
+    app: &App,
+    db: &mut Store,
+    group: GroupId,
+    lease: &Lease,
+    task: &mut Task,
+) -> Api<Option<Agent>> {
+    let Some(agent) = db.get_agent(task.assignee_agent_id)? else {
+        return Ok(None);
+    };
+    if !is_ephemeral_scout(&agent, task) {
+        return Ok(None);
+    }
+    db.transition_task(task.id, TaskStatus::Verified, lease.id, lease.generation)?;
+    *task = db.transition_task(task.id, TaskStatus::Settled, lease.id, lease.generation)?;
+    app.inbox.clear(agent.id);
+    retire_with(
+        app,
+        db,
+        group,
+        agent.clone(),
+        "read-only scout auto-settled on submit",
+    );
+    Ok(Some(agent))
+}
+
+async fn wait_idle(app: &App, lease: LeaseId) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while tokio::time::Instant::now() < deadline {
+        let busy = {
+            let db = app.db.lock().await;
+            db.open_turn(lease).ok().flatten().is_some()
+        };
+        if !busy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+pub(super) fn cleanup_retired(app: App, group: GroupId, agent: Agent) {
+    tokio::spawn(async move {
+        if let Some(lease) = agent.active_lease {
+            wait_idle(&app, lease).await;
+        }
+        let _ = app.bridge.stop_agent(&agent).await;
+        let mut db = app.db.lock().await;
+        let Ok(Some(current)) = db.get_agent(agent.id) else {
+            return;
+        };
+        if let Some(lease) = current.active_lease {
+            let _ = crate::pump::retire(&app, &mut db, lease, false);
+        }
+        retire_with(
+            &app,
+            &db,
+            group,
+            current,
+            "read-only scout auto-settled on submit",
+        );
+    });
 }
 
 fn all_terminal(db: &Store, ids: &[TaskId]) -> bool {

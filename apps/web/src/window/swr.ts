@@ -2,11 +2,11 @@ import type { Dashboard, Dashboardwindow } from "@workshop/client";
 
 const cache = new Map<string, Dashboard>();
 
-export function key(groupid: string, window: Dashboardwindow = "all") {
+export function key(groupid: string, window: Dashboardwindow = "24h") {
   return groupid + "|" + window;
 }
 
-export function recall(groupid: string, window: Dashboardwindow = "all") {
+export function recall(groupid: string, window: Dashboardwindow = "24h") {
   return cache.get(key(groupid, window)) ?? null;
 }
 

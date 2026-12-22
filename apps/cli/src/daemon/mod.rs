@@ -70,20 +70,42 @@ pub enum Daemon {
 pub fn agent() -> Result<PathBuf> {
     Ok(env::home_dir().ok_or("missing home")?.join(AGENT_PLIST))
 }
+pub(crate) fn target_user_ids(
+    euid: u32,
+    sudo_uid: Option<&str>,
+    sudo_gid: Option<&str>,
+) -> Option<(u32, Option<u32>)> {
+    if euid != 0 {
+        return Some((euid, None));
+    }
+    let uid = sudo_uid?.parse().ok().filter(|uid| *uid != 0)?;
+    let gid = sudo_gid.and_then(|gid| gid.parse().ok());
+    Some((uid, gid))
+}
+fn current_euid() -> Result<u32> {
+    let uid = Command::new("/usr/bin/id").arg("-u").output()?;
+    if !uid.status.success() {
+        return Err("cannot determine uid".into());
+    }
+    Ok(String::from_utf8(uid.stdout)?.trim().parse()?)
+}
 fn legacy_agent() -> Result<PathBuf> {
     Ok(env::home_dir()
         .ok_or("missing home")?
         .join(LEGACY_AGENT_PLIST))
 }
-fn domain() -> Result<String> {
-    let uid = Command::new("/usr/bin/id").arg("-u").output()?;
-    if !uid.status.success() {
-        return Err("cannot determine uid".into());
-    }
-    Ok(format!(
-        "gui/{}",
-        String::from_utf8(uid.stdout)?.trim().parse::<u32>()?
-    ))
+fn domain() -> Result<Option<String>> {
+    let ids = target_user_ids(
+        current_euid()?,
+        env::var("SUDO_UID").ok().as_deref(),
+        env::var("SUDO_GID").ok().as_deref(),
+    );
+    Ok(ids.map(|(uid, _)| format!("gui/{uid}")))
+}
+fn root_message() {
+    eprintln!(
+        "system network configured; run 'workshop daemon up' as your normal user to start the daemon"
+    );
 }
 pub fn checked(cmd: &mut Command) -> Result<()> {
     if !cmd.stdout(Stdio::null()).status()?.success() {
@@ -149,6 +171,7 @@ pub(crate) fn up_with<F>(
     current: &Path,
     legacy: &Path,
     content: &str,
+    owner: Option<(u32, Option<u32>)>,
     mut run: F,
 ) -> Result<()>
 where
@@ -156,6 +179,9 @@ where
 {
     down_with(domain, legacy, &mut run)?;
     fs::write(current, content)?;
+    if let Some((uid, gid)) = owner {
+        std::os::unix::fs::chown(current, Some(uid), gid)?;
+    }
     let target = current.to_str().ok_or("invalid path")?;
     if !run("/bin/launchctl", &["bootstrap", domain, target])? {
         return Err("/bin/launchctl failed".into());
@@ -163,7 +189,11 @@ where
     Ok(())
 }
 pub fn down() -> Result<()> {
-    down_with(&domain()?, &legacy_agent()?, &mut run_cmd)
+    let Some(domain) = domain()? else {
+        root_message();
+        return Ok(());
+    };
+    down_with(&domain, &legacy_agent()?, &mut run_cmd)
 }
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -213,16 +243,39 @@ pub fn plist(dir: &Path) -> Result<String> {
     ))
 }
 pub fn up(dir: &Path) -> Result<()> {
+    let Some(domain) = domain()? else {
+        root_message();
+        return Ok(());
+    };
     if !daemon_binary(dir, &env::current_exe()?).is_file() {
         return Err("install workshopd beside workshop".into());
     }
     let path = agent()?;
     let legacy = legacy_agent()?;
-    let dom = domain()?;
     let content = plist(dir)?;
     fs::create_dir_all(dir)?;
     fs::create_dir_all(path.parent().unwrap())?;
-    up_with(&dom, &path, &legacy, &content, run_cmd)?;
+    let euid = current_euid()?;
+    let owner = target_user_ids(
+        euid,
+        env::var("SUDO_UID").ok().as_deref(),
+        env::var("SUDO_GID").ok().as_deref(),
+    )
+    .filter(|_| euid == 0);
+    up_with(&domain, &path, &legacy, &content, owner, run_cmd)?;
+    if let Some((uid, gid)) = owner {
+        std::os::unix::fs::chown(dir, Some(uid), gid)?;
+        for file in [
+            CertPaths::new(dir).ca_cert,
+            CertPaths::new(dir).ca_key,
+            CertPaths::new(dir).leaf_cert,
+            CertPaths::new(dir).leaf_key,
+        ] {
+            if file.try_exists()? {
+                std::os::unix::fs::chown(file, Some(uid), gid)?;
+            }
+        }
+    }
     if let Some(hint) = system::legacy_network_hint(Path::new(system::LEGACY_NETWORK)) {
         eprintln!("{hint}");
     }

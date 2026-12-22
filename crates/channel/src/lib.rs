@@ -199,7 +199,8 @@ pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verif
 pub use card::{
     AlertCard, ButtonStyle, CallbackSignature, CardOption, FeishuCard, ParsedCardAction,
     alert_fingerprint, assert_non_secret_schema, build_custom_card, build_interaction_card,
-    parse_alert, parse_card_callback, verify_and_parse_callback, verify_feishu_signature,
+    markdown_card, parse_alert, parse_card_callback, verify_and_parse_callback,
+    verify_feishu_signature,
 };
 pub use client::{ChannelClient, DeliveryClient};
 pub use delivery::{

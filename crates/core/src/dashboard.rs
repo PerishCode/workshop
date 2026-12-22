@@ -1,18 +1,13 @@
 use crate::*;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     System,
     Light,
+    #[default]
     Dark,
-}
-
-impl Default for Theme {
-    fn default() -> Self {
-        Self::Dark
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -413,10 +408,14 @@ pub struct Dashboard {
     pub canary_comparison: CanaryComparison,
     #[serde(default)]
     pub tier_overprovisioning_alerts: Vec<TierOverprovisioningAlert>,
+    #[serde(default)]
+    pub stalled_groups: Vec<StalledGroup>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DashboardWindow {
+    Hours1,
+    Hours6,
     Hours24,
     Days7,
     Days30,
@@ -427,6 +426,8 @@ pub enum DashboardWindow {
 impl DashboardWindow {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "1h" => Some(Self::Hours1),
+            "6h" => Some(Self::Hours6),
             "24h" => Some(Self::Hours24),
             "7d" => Some(Self::Days7),
             "30d" => Some(Self::Days30),
@@ -437,6 +438,8 @@ impl DashboardWindow {
 
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Hours1 => "1h",
+            Self::Hours6 => "6h",
             Self::Hours24 => "24h",
             Self::Days7 => "7d",
             Self::Days30 => "30d",
@@ -446,6 +449,8 @@ impl DashboardWindow {
 
     pub fn cutoff(self, now: time::OffsetDateTime) -> Option<time::OffsetDateTime> {
         let span = match self {
+            Self::Hours1 => time::Duration::hours(1),
+            Self::Hours6 => time::Duration::hours(6),
             Self::Hours24 => time::Duration::hours(24),
             Self::Days7 => time::Duration::days(7),
             Self::Days30 => time::Duration::days(30),

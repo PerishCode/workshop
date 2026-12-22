@@ -39,6 +39,18 @@ pub struct FeishuCard {
     pub body: Value,
 }
 
+pub fn markdown_card(title: Option<&str>, markdown: &str) -> Value {
+    let mut card = json!({
+        "schema": "2.0",
+        "config": {"wide_screen_mode": true},
+        "body": {"elements": [{"tag": "markdown", "content": markdown}]}
+    });
+    if let Some(title) = title.map(str::trim).filter(|value| !value.is_empty()) {
+        card["header"] = json!({"title": {"tag": "plain_text", "content": title}});
+    }
+    card
+}
+
 impl FeishuCard {
     pub fn to_value(&self) -> Result<Value> {
         Ok(serde_json::to_value(self)?)

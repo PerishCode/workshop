@@ -489,3 +489,12 @@ it("builds trackmix attribution, enforces light guardrail, and falls back smooth
   expect(src).toContain("const target = groupid;");
   expect(src).not.toContain("const target = detail.group.id;");
 });
+it("hides empty stalled_groups and renders stalled alerts on Governance", () => {
+  const data = fixture();
+  const base = demodashboard(data);
+  const props = { data, tab: "governance" as const, refresh: vi.fn(), opengroup: vi.fn() };
+  expect(render(Dashboard, { props: { ...props, dashboard: base } }).body).not.toContain("Stalled Ephemeral Groups");
+  const g1 = { group_id: "g1", group_title: "CI", reason: "silent_stall", idle_mins: 95, fingerprint: "f1" };
+  const d = { ...base, stalled_groups: [{ ...g1, last_leader_seq: 42, excerpt: "Stuck" }] };
+  expect(render(Dashboard, { props: { ...props, dashboard: d } }).body).toMatch(/Silent Stall.*1h 35m.*#42.*Stuck/s);
+});

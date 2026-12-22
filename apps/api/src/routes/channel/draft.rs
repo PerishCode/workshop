@@ -3,7 +3,7 @@ use crate::bridge::channel::im as bridge;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use time::OffsetDateTime;
-use workshop_channel::{gate_content, gate_target};
+use workshop_channel::{gate_content, gate_target, markdown_card};
 
 #[derive(Debug, Deserialize, Default)]
 pub struct DraftQuery {
@@ -209,7 +209,7 @@ pub async fn publish(
             receive_id_type,
             receive_id,
             msg_type: "interactive".into(),
-            content: serde_json::json!({"schema":"2.0","body":{"elements":[{"tag":"markdown","content":draft.markdown}],"header":{"title":{"tag":"plain_text","content":draft.title.clone().unwrap_or_default()}}}}).to_string(),
+            content: markdown_card(draft.title.as_deref(), &draft.markdown).to_string(),
         },
         DraftTarget::ReplyMessage {
             message_id,
@@ -217,21 +217,57 @@ pub async fn publish(
         } => workshop_channel::DeliveryAction::ReplyMessage {
             message_id,
             msg_type: "interactive".into(),
-            content: serde_json::json!({"schema":"2.0","body":{"elements":[{"tag":"markdown","content":draft.markdown}]}}).to_string(),
+            content: markdown_card(None, &draft.markdown).to_string(),
             reply_in_thread,
         },
     };
-    let intent = bridge::deliver(&app, &channel, format!("draft:{}", draft.id), action).await?;
+    let key = format!(
+        "draft:{}:{}",
+        draft.id,
+        draft.updated_at.unix_timestamp_nanos()
+    );
+    let intent = bridge::deliver(&app, &channel, key, action).await?;
     let db = app.db.lock().await;
-    draft.status = DraftStatus::Published;
     draft.delivery_id = Some(intent.intent_id.clone());
     draft.safe_receipt = intent
         .receipt
         .as_ref()
         .and_then(|receipt| receipt.external_message_id.clone());
+    if !matches!(
+        intent.outcome,
+        workshop_core::DeliveryOutcome::Applied { .. }
+    ) {
+        let (code, reason) = match &intent.outcome {
+            workshop_core::DeliveryOutcome::FailedTerminal { code, reason } => {
+                draft.updated_at = OffsetDateTime::now_utc();
+                (Some(code.clone()), reason.clone())
+            }
+            workshop_core::DeliveryOutcome::Unknown { reason, .. } => (None, reason.clone()),
+            value => (None, format!("delivery outcome: {:?}", value.status())),
+        };
+        db.update_channel_draft(&draft)?;
+        return Err(Failure(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":reason,"code":code,"draft":draft,"intent":intent}).to_string(),
+        ));
+    }
+    draft.updated_at = OffsetDateTime::now_utc();
+    draft.status = DraftStatus::Published;
     draft.published_by = Some(actor);
     draft.published_at = Some(OffsetDateTime::now_utc());
-    draft.updated_at = OffsetDateTime::now_utc();
     db.update_channel_draft(&draft)?;
     Ok(Json(json!({"draft":draft,"intent":intent})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_card_header_is_root_only() {
+        let card = markdown_card(Some("Title"), "hi");
+        assert_eq!(card["header"]["title"]["content"], "Title");
+        assert!(card["body"].get("header").is_none());
+        assert!(markdown_card(None, "hi").get("header").is_none());
+    }
 }

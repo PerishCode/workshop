@@ -8,6 +8,7 @@ import {
   type Compactrecoveryoverhead,
   type Dashboard,
   type Humanturnlatency,
+  type Stalledgroup,
   type Leadertoolstreakalerts,
   type Operationsmetrics,
   type Stalledturn,
@@ -298,4 +299,73 @@ it("parses canary_comparison and tier_overprovisioning_alerts on dashboard", asy
   expect(res.dashboard.canary_comparison?.control.avg_billable_per_task).toBe(12600);
   expect(res.dashboard.tier_overprovisioning_alerts?.[0].kind).toBe("heavy_worker_in_canary");
   expect(res.dashboard.tier_overprovisioning_alerts?.[0].agent_name).toBe("HeavyWorker");
+});
+
+it("sends 1h, 6h, 24h, 7d window queries and omits window for all", async () => {
+  const fetcher = vi.fn(async () => Response.json({ dashboard: { usage: { by_role: [] } } }));
+  vi.stubGlobal("fetch", fetcher);
+  const client = new WorkshopClient("https://workshop.perish");
+  for (const win of ["1h", "6h", "24h", "7d", "30d", "all"] as const) {
+    await client.getDashboard(undefined, win);
+  }
+  expect(
+    fetcher.mock.calls.map(
+      (call) => new URL((call as unknown as [string])[0]).pathname + new URL((call as unknown as [string])[0]).search,
+    ),
+  ).toEqual([
+    "/api/v1/dashboard?window=1h",
+    "/api/v1/dashboard?window=6h",
+    "/api/v1/dashboard?window=24h",
+    "/api/v1/dashboard?window=7d",
+    "/api/v1/dashboard?window=30d",
+    "/api/v1/dashboard",
+  ]);
+});
+
+it("parses 4-role by_role buckets for chief, deputy, leader and worker", async () => {
+  const usage = { input: 100, output: 20, cached: 10, total: 120 };
+  const roles: Bucket[] = ["chief", "deputy", "leader", "worker"].map((role) => ({
+    key: role,
+    label: role[0].toUpperCase() + role.slice(1),
+    turns: 2,
+    usage,
+    duration_ms: 4000,
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ dashboard: { usage: { by_role: roles } } })),
+  );
+  const client = new WorkshopClient("https://workshop.perish");
+  const res = await client.getDashboard(undefined, "24h");
+  expect(res.dashboard.usage.by_role?.map((row) => row.key)).toEqual(["chief", "deputy", "leader", "worker"]);
+});
+
+it("parses stalled_groups with silent_stall and unescalated_blocker entries", async () => {
+  const stalled: Stalledgroup[] = [
+    {
+      group_id: "g-silent",
+      group_title: "Nightly CI",
+      reason: "silent_stall",
+      idle_mins: 95,
+      last_leader_seq: 42,
+      excerpt: "Waiting for worker",
+      fingerprint: "fp-silent",
+    },
+    {
+      group_id: "g-blocked",
+      group_title: "Release Hotfix",
+      reason: "unescalated_blocker",
+      idle_mins: 35,
+      last_leader_seq: null,
+      excerpt: null,
+      fingerprint: "fp-blocked",
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ dashboard: { stalled_groups: stalled } })),
+  );
+  const client = new WorkshopClient("https://workshop.perish");
+  const res = await client.getDashboard(undefined, "24h");
+  expect(res.dashboard.stalled_groups).toEqual(stalled);
 });

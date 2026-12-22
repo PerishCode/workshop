@@ -1,6 +1,8 @@
 import type { Channelmetric, Channeloverview, Channelrule, Dashboardwindow } from "@workshop/client";
 
 const factor: Record<Dashboardwindow, number> = {
+  "1h": 0.1,
+  "6h": 0.35,
   "24h": 1,
   "7d": 5,
   "30d": 18,

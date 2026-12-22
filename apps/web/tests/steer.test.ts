@@ -9,6 +9,9 @@ import Groupdash from "@/views/Groupdash.svelte";
 import Interactpane from "@/dock/Interactpane.svelte";
 import { previewtext, unwrap } from "@/chat/envelope";
 import { pushsteer, queued, segments, splitprompt, steering } from "@/chat/steer";
+import Dashboard from "@/views/Dashboard.svelte";
+import { windowlabel } from "@/window/kpi";
+import { agentrole } from "@/views/group/sub/metrics";
 import { forget, key, recall, remember } from "@/window/swr";
 import { demodashboard, fixture } from "@/lib/fixture";
 import { load } from "@/lib/load";
@@ -99,7 +102,50 @@ it("keeps group metrics across refreshes instead of resetting them", () => {
   remember("release", "all", demodashboard(data, "release"));
   expect(recall("release", "all")).not.toBeNull();
   expect(recall("release", "7d")).toBeNull();
-  expect(key("release")).toBe("release|all");
+  expect(key("release")).toBe("release|24h");
+  expect(windowlabel()).toBe("24h");
+  expect(windowlabel("1h")).toBe("1h");
+  expect(windowlabel("6h")).toBe("6h");
+  expect(windowlabel("all")).toBe("All");
+});
+
+it("renders 4-role attribution and suppresses zero-alert badges and canary card", () => {
+  const data = fixture();
+  const base = demodashboard(data);
+  const roles = ["worker", "leader", "deputy", "chief"].map((role) => ({
+    key: role,
+    label: role,
+    turns: 2,
+    usage: { input: 100, output: 20, cached: 0, total: 120 },
+    duration_ms: 5000,
+  }));
+  const dash = { ...base, usage: { ...base.usage, by_role: roles }, tier_overprovisioning_alerts: [] };
+  const ops = render(Dashboard, { props: { data, dashboard: dash, tab: "operations", refresh: vi.fn() } }).body;
+  const tel = render(Dashboard, { props: { data, dashboard: dash, tab: "telemetry", refresh: vi.fn() } }).body;
+  const ov = render(Dashboard, { props: { data, dashboard: dash, tab: "overview", refresh: vi.fn() } }).body;
+  for (const label of ["Chief", "Deputy", "Leader", "Worker"]) {
+    expect(ops).toContain(label);
+    expect(tel).toContain(label);
+  }
+  const section = ops.slice(ops.indexOf("By Role"));
+  expect(section.indexOf("Chief")).toBeLessThan(section.indexOf("Deputy"));
+  expect(section.indexOf("Deputy")).toBeLessThan(section.indexOf("Leader"));
+  expect(section.indexOf("Leader")).toBeLessThan(section.indexOf("Worker"));
+  expect(tel).not.toContain("Canary vs Control");
+  expect(tel).not.toContain("Tier Overprovisioning Alerts");
+  expect(ov).not.toContain("tier overprovisioning");
+  expect(ov).toContain("Uncached input + output · 24h");
+  const g2 = { group_id: "g2", group_title: "Hotfix", reason: "unescalated_blocker", idle_mins: 35, fingerprint: "f2" };
+  const gprops = { data, dashboard: { ...dash, stalled_groups: [g2] }, tab: "governance" as const, refresh: vi.fn() };
+  const gov = render(Dashboard, { props: { ...gprops, opengroup: vi.fn() } }).body;
+  expect(gov).toMatch(/data-mark="danger"[\s\S]*Hotfix[\s\S]*Unescalated Blocker[\s\S]*35m idle[\s\S]*Open/);
+  expect(source("../src/dashboard/Governance.svelte")).toContain("() => opengroup(row.group_id)");
+  const sec = { ...data.agents[0], group_id: "sec", tags: ["system:leader"] };
+  const dep = { ...data.agents[1], group_id: "sec", tags: ["system:worker", "secretary:deputy"] };
+  expect(agentrole(sec, "sec")).toEqual(["chief", "Chief"]);
+  expect(agentrole(dep, "sec")).toEqual(["deputy", "Deputy"]);
+  expect(agentrole(data.agents[0], "sec")).toEqual(["leader", "Leader"]);
+  expect(agentrole(data.agents[1], "sec")).toEqual(["worker", "Worker"]);
 });
 
 it("seeds the focused group dashboard in parallel with group details on load", async () => {

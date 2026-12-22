@@ -15,7 +15,7 @@ let {
   data,
   dashboard,
   scope = $bindable(""),
-  window = $bindable("all"),
+  window = $bindable("24h"),
   tab: initialtab,
   ontab,
   initialdispatches,
@@ -122,7 +122,7 @@ function selecttab(next: string) {
       {inspectionsunavailable}
     />
   {:else if activetab === "governance"}
-    <Governance {store} {data} {opengroup} {openharnesses} {opentemplates} />
+    <Governance {store} {data} {dashboard} {opengroup} {openharnesses} {opentemplates} />
   {:else}
     <Overview {store} {data} {dashboard} {window} {opengroup} {openchannels} opentab={selecttab} />
   {/if}

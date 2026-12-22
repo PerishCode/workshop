@@ -55,6 +55,55 @@ const verifiers = [
   " build",
 ];
 const bucketorder = ["1", "2-3", "4-6", "7+"] as const;
+const roleorder: Record<string, number> = { chief: 0, deputy: 1, leader: 2, worker: 3 };
+const rolelabels: Record<string, string> = { chief: "Chief", deputy: "Deputy", leader: "Leader", worker: "Worker" };
+const roletones: Record<string, "accent" | "warn" | "ok" | "neutral"> = {
+  chief: "accent",
+  deputy: "warn",
+  leader: "ok",
+  worker: "neutral",
+};
+
+export function rolekey(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  if (key.includes("chief")) return "chief";
+  if (key.includes("deputy")) return "deputy";
+  if (key.includes("leader")) return "leader";
+  if (key.includes("worker")) return "worker";
+  return key;
+}
+
+export function rolename(row: Pick<Bucket, "key" | "label">): string {
+  const key = rolekey(row.key);
+  return rolelabels[key] ?? (row.label || row.key);
+}
+
+export function roletone(raw: string): "accent" | "warn" | "ok" | "neutral" {
+  return roletones[rolekey(raw)] ?? "neutral";
+}
+
+export function rolemeter(raw: string): "accent" | "warn" | "ok" {
+  const tone = roletone(raw);
+  return tone === "neutral" ? "accent" : tone;
+}
+
+export function sortroles(rows: Bucket[]): Bucket[] {
+  return [...rows].sort(
+    (a, b) => (roleorder[rolekey(a.key)] ?? 9) - (roleorder[rolekey(b.key)] ?? 9) || b.usage.total - a.usage.total,
+  );
+}
+
+export function agentrole(agent: Agent | undefined, secid?: string | null): [string, string] {
+  if (!agent) return ["worker", "Worker"];
+  const issec = Boolean(secid && agent.group_id === secid);
+  const leader = agent.tags.includes("system:leader");
+  const deputy = agent.tags.includes("secretary:deputy");
+  const sectag = agent.tags.some((tag) => tag.startsWith("secretary:"));
+  if (issec && leader) return ["chief", "Chief"];
+  if (deputy || (issec && sectag && !leader)) return ["deputy", "Deputy"];
+  if (leader) return ["leader", "Leader"];
+  return ["worker", "Worker"];
+}
 
 export function addusage(left: Usage, right: Usage): Usage {
   return {
@@ -291,7 +340,7 @@ function buildops(
   };
 }
 
-function stalledlist(turns: Turn[], agentmap: Map<string, Agent>): Stalledturn[] {
+function stalledlist(turns: Turn[], agentmap: Map<string, Agent>, secid?: string | null): Stalledturn[] {
   const now = Date.now();
   const list: Stalledturn[] = [];
   for (const turn of turns) {
@@ -306,7 +355,7 @@ function stalledlist(turns: Turn[], agentmap: Map<string, Agent>): Stalledturn[]
       group_id: turn.group_id,
       agent_id: turn.agent_id,
       agent_name: agent?.name ?? turn.agent_id,
-      role: agent?.tags.includes("system:leader") ? "leader" : "worker",
+      role: agentrole(agent, secid)[0],
       elapsed_ms: elapsed,
       tool_count: turn.ops_summary?.total_ops ?? turn.tools.length,
     });
@@ -337,6 +386,7 @@ export function computedashboard(data: Snapshot, groupid?: string): Dashboard {
   const timeouts = posts.filter(
     (row) => row.system_event === "inbox_timeout" || row.body.trimStart().startsWith("[Inbox Timeout]"),
   ).length;
+  const secid = data.secretary?.group_id;
 
   return {
     fleet: {
@@ -349,7 +399,7 @@ export function computedashboard(data: Snapshot, groupid?: string): Dashboard {
       active_agents: activeagents.length,
       retired_agents: retiredagents.length,
       inbox_timeouts: timeouts,
-      stalled_turns: stalledlist(turns, agentmap),
+      stalled_turns: stalledlist(turns, agentmap, secid),
     },
     usage: {
       total,
@@ -358,9 +408,7 @@ export function computedashboard(data: Snapshot, groupid?: string): Dashboard {
       by_harness: makebucket(turns, (row) => [row.harness, row.harness]),
       by_model: makebucket(turns, (row) => [row.model, row.model]),
       by_group: makebucket(turns, (row) => [row.group_id, labels.get(row.group_id) ?? row.group_id]),
-      by_role: makebucket(turns, (row) =>
-        agentmap.get(row.agent_id)?.tags.includes("system:leader") ? ["leader", "Leader"] : ["worker", "Worker"],
-      ),
+      by_role: sortroles(makebucket(turns, (row) => agentrole(agentmap.get(row.agent_id), secid))),
       by_tier: makebucket(turns, (row) => {
         const tier = agentmap.get(row.agent_id)?.tier ?? "standard";
         return [tier, tier];

@@ -12,7 +12,7 @@ let {
   store,
   data,
   dashboard,
-  window = "all",
+  window = "24h",
   opengroup,
   openchannels,
   opentab,

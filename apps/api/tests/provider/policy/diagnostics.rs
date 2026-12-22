@@ -118,3 +118,192 @@ async fn quota_snapshots_policy_allows_operator_and_secretary() {
         .await;
     assert_eq!(code, 403);
 }
+
+#[tokio::test]
+async fn p85_scout_auto_settle_retires_and_wakes_leader() {
+    let env = setup_env();
+    let grp = group(&env, "ScoutAuto").await;
+    let gid = text(&grp, "/group/id");
+    let leader_id = text(&grp, "/leader/id");
+    let leader_tok = text(&grp, "/lease_token");
+    let mat = env
+        .send(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/materials"),
+                &leader_tok,
+            )
+            .json(&json!({"name": "findings", "kind": "report", "content": "ok"})),
+            201,
+        )
+        .await;
+    let mid = text(&mat, "/material/id");
+    let scout = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "solo-scout", "harness": "pi", "model": "gpt-5", "tags": ["scout", "read-only"], "worktree": false}),
+            201,
+        )
+        .await;
+    let sid = text(&scout, "/agent/id");
+    let stok = text(&scout, "/lease_token");
+    let task = env
+        .send(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/tasks"),
+                &leader_tok,
+            )
+            .json(&json!({
+                "kind": "investigate",
+                "assignee_agent_id": sid,
+                "title": "probe",
+                "summary": "read-only check",
+                "wake": false
+            })),
+            201,
+        )
+        .await;
+    let tid = text(&task, "/task/id");
+    let submitted = env
+        .send(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/tasks/{tid}/transition"),
+                &stok,
+            )
+            .json(&json!({"action": "submit", "wake": true, "verdict": "found", "material_ids": [mid]})),
+            200,
+        )
+        .await;
+    assert_eq!(submitted["auto_settled"], true);
+    assert_eq!(submitted["task"]["status"], "settled");
+    assert_eq!(submitted["task"]["phase"], "done");
+    assert!(submitted["task"]["settled_at"].is_string());
+    let detail = env
+        .send(
+            authed(&env, Method::GET, &format!("groups/{gid}"), &leader_tok),
+            200,
+        )
+        .await;
+    let retired = detail["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == sid)
+        .unwrap();
+    assert!(retired["retired_at"].is_string());
+    assert_eq!(
+        retired["retire_reason"],
+        "read-only scout auto-settled on submit"
+    );
+    let post = detail["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["system_event"] == "task_submitted")
+        .unwrap();
+    assert_eq!(post["woke_agent_ids"], json!([leader_id]));
+    assert_eq!(post["material_ids"], json!([mid]));
+
+    let fanout = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "fan-scout", "harness": "pi", "model": "gpt-5", "tags": ["scout", "read-only", "fanout:b1"], "worktree": false}),
+            201,
+        )
+        .await;
+    let fid = text(&fanout, "/agent/id");
+    let ftok = text(&fanout, "/lease_token");
+    let ftask = env
+        .send(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/tasks"),
+                &leader_tok,
+            )
+            .json(&json!({
+                "kind": "investigate",
+                "assignee_agent_id": fid,
+                "title": "fan",
+                "summary": "batch",
+                "wake": false
+            })),
+            201,
+        )
+        .await;
+    let ftid = text(&ftask, "/task/id");
+    let fsub = env
+        .send(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/tasks/{ftid}/transition"),
+                &ftok,
+            )
+            .json(&json!({"action": "submit", "wake": false, "verdict": "batch-done"})),
+            200,
+        )
+        .await;
+    assert_eq!(fsub["task"]["status"], "submitted");
+    assert!(fsub.get("auto_settled").is_none());
+
+    for win in ["1h", "6h"] {
+        let req = env
+            .client
+            .get(format!("{}/dashboard?window={win}", env.api));
+        let res = env.send(req, 200).await;
+        assert_eq!(res["dashboard"]["window"], win);
+    }
+}
+
+#[tokio::test]
+async fn p85_dashboard_exposes_stalled_ephemeral_groups() {
+    let env = setup_env();
+    let res_grp = group(&env, "ResidentGroup").await;
+    let res_id = text(&res_grp, "/group/id");
+    let res_tok = text(&res_grp, "/lease_token");
+    env.patch(
+        &format!("groups/{res_id}"),
+        json!({"add_labels": ["resident"]}),
+        200,
+    )
+    .await;
+    env.send(
+        authed(
+            &env,
+            Method::POST,
+            &format!("groups/{res_id}/posts"),
+            &res_tok,
+        )
+        .json(&json!({"body": "BLOCKED resident"})),
+        201,
+    )
+    .await;
+    let eph = group(&env, "EphemeralStalled").await;
+    let eph_id = text(&eph, "/group/id");
+    let eph_tok = text(&eph, "/lease_token");
+    env.send(
+        authed(
+            &env,
+            Method::POST,
+            &format!("groups/{eph_id}/posts"),
+            &eph_tok,
+        )
+        .json(&json!({"body": "BLOCKED waiting on review"})),
+        201,
+    )
+    .await;
+    let req = env.client.get(format!("{}/dashboard", env.api));
+    let dash = env.send(req, 200).await;
+    let stalled = dash["dashboard"]["stalled_groups"].as_array().unwrap();
+    assert_eq!(stalled.len(), 1, "{stalled:?}");
+    assert_eq!(stalled[0]["group_id"], eph_id);
+    assert_eq!(stalled[0]["reason"], "unescalated_blocker");
+    assert_eq!(stalled[0]["excerpt"], "BLOCKED waiting on review");
+    assert!(stalled[0]["fingerprint"].is_string());
+}

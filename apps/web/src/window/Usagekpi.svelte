@@ -4,7 +4,7 @@ import type { Usagemetrics } from "@workshop/client";
 import { percent, tokens } from "../lib/format";
 import { billable, maxcontext, uncached } from "./kpi";
 
-let { usage, label = "All time" }: { usage: Usagemetrics; label?: string } = $props();
+let { usage, label = "24h" }: { usage: Usagemetrics; label?: string } = $props();
 
 let peak = $derived(maxcontext(usage));
 let p90 = $derived(usage.p90_tokens_per_step ?? 0);

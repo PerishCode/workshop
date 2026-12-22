@@ -14,6 +14,8 @@ import Agentchat from "@/views/Agentchat.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import Groupdash from "@/views/Groupdash.svelte";
 import Hintmenu from "@/views/group/Hintmenu.svelte";
+import Telemetry from "@/dashboard/Telemetry.svelte";
+import { formatcost, quotalegend, quotavalue, quotaweight } from "@/dashboard/quota";
 import Project from "@/views/Project.svelte";
 import Retiregroup from "@/views/group/Retiregroup.svelte";
 
@@ -464,4 +466,34 @@ it("moves group summaries to a subtitle and drops duplicate liveness on leader r
   const groups = tree.match(/data-node="group:[^"]*"/g) ?? [];
   expect((tree.match(/class="badge[ "]/g) ?? []).length).toBeLessThanOrEqual(groups.length);
   expect((tree.match(/class="signal[ "]/g) ?? []).length).toBeLessThanOrEqual(groups.length + agents.length);
+});
+
+it("maps quota weights and converts usage totals", () => {
+  const cases: [Parameters<typeof quotaweight>[0], number][] = [
+    [{ harness: "pi", model: "deepseek-flash" }, 1],
+    [{ key: "pi:deepseek-flash" }, 1],
+    [{ key: "pi-light" }, 1],
+    [{ model: "deepseek-chat", tier: "light" }, 1],
+    [{ key: "codex:gpt-6.2-sol" }, 3],
+    [{ model: "codex-light" }, 3],
+    [{ key: "antigravity:gemini-helium-medium" }, 3],
+    [{ model: "agy-light" }, 3],
+    [{ key: "antigravity:gemini-helium-high" }, 8],
+    [{ model: "agy-standard" }, 8],
+    [{ key: "codex:gpt-6.3-astra" }, 25],
+    [{ model: "codex-standard" }, 25],
+    [{ key: "antigravity:gemini-4-neon-high" }, 25],
+    [{ model: "agy-neon-standard" }, 25],
+    [{ model: "gemini-4-carbon-high" }, 25],
+    [{ model: "carbon-high" }, 25],
+    [{ model: "custom", tier: "heavy" }, 25],
+    [{ model: "custom", tier: "light" }, 3],
+    [{ model: "custom", tier: "standard" }, 8],
+    [{ key: "antigravity:custom-api-model" }, 8],
+  ];
+  for (const [input, expected] of cases) expect(quotaweight(input)).toBe(expected);
+  expect([quotavalue(200, 25), quotavalue(-5, 8)]).toEqual([5000, 0]);
+  expect([formatcost(1500, "tokens"), formatcost(1500, "quota")]).toEqual(["1.5K", "1.5Ku"]);
+  expect(quotalegend).toContain("1x pi-light");
+  expect(Telemetry).toBeTruthy();
 });

@@ -10,6 +10,8 @@ import { emptydrafts, groupdraft, loaddrafts, savedrafts } from "@/lib/drafts";
 import { demodashboard, demodaemon, demoharnesses, fixture } from "@/lib/fixture";
 import { load } from "@/lib/load";
 import { Store, view } from "@/lib/store";
+import Telemetry from "@/dashboard/Telemetry.svelte";
+import { quotalegend } from "@/dashboard/quota";
 import Agentchat, { guard } from "@/views/Agentchat.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import {
@@ -469,4 +471,25 @@ it("classifies worker jank/freeze stalls, degrades cleanly, and flushes safely w
   expect(ring.peek(1)[0].event.kind).toBe("freeze");
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("defaults telemetry to Physical Tokens and toggles Est. Quota Units", () => {
+  const base = demodashboard(fixture());
+  const b = (k: string, t = 1, n = 100) => ({
+    key: k,
+    label: k,
+    turns: t,
+    usage: { input: n, cached: 0, output: 0, total: n },
+    duration_ms: 1000,
+  });
+  const models = "pi:deepseek-flash|agy-light|agy-standard|codex:gpt-6.3-astra".split("|").map((k) => b(k));
+  const harnesses = [b("pi"), b("antigravity", 2, 200), b("codex")];
+  const usage = { ...base.usage, turns: 4, total: b("t", 4, 400).usage, by_model: models, by_harness: harnesses };
+  const dash = { ...base, usage };
+  const raw = render(Telemetry, { props: { dashboard: dash } }).body;
+  expect(raw).toMatch(/aria-pressed="true"[^>]*>Physical Tokens/);
+  expect(raw).toMatch(/aria-pressed="false"[^>]*>Est\. Quota Units/);
+  const quota = render(Telemetry, { props: { dashboard: dash, mode: "quota" } }).body;
+  expect(quota).toMatch(/aria-pressed="true"[^>]*>Est\. Quota Units/);
+  for (const s of [quotalegend, "3.7Ku", "25x"]) expect(quota).toContain(s);
 });

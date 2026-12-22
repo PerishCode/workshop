@@ -2,7 +2,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use workshop_channel::{
-    AlertCard, CallbackSignature, ChannelError, build_interaction_card, parse_alert,
+    AlertCard, CallbackSignature, ChannelError, build_interaction_card, markdown_card, parse_alert,
     verify_and_parse_callback,
 };
 use workshop_core::{
@@ -38,6 +38,16 @@ fn base_interaction(schema: serde_json::Value, action: Option<InteractionAction>
         updated_at: now,
         resolved_at: None,
     }
+}
+
+#[test]
+fn markdown_card_places_and_omits_header_correctly() {
+    let card = markdown_card(Some("  Title  "), "body");
+    assert_eq!(card["schema"], "2.0");
+    assert!(card["body"].get("header").is_none());
+    assert_eq!(card["header"]["title"]["content"], "Title");
+    assert!(markdown_card(None, "body").get("header").is_none());
+    assert!(markdown_card(Some("  "), "body").get("header").is_none());
 }
 
 #[test]

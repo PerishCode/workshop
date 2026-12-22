@@ -2,6 +2,7 @@
 import { Button, Card, Grid, Line, Meter, Rule, Stack, Tag, Text } from "@workshop/components";
 import type { Bucket, Dashboard, Stalledturn } from "@workshop/client";
 import { duration, percent, tokens } from "../../lib/format";
+import { rolemeter, rolename, roletone, sortroles } from "./sub/metrics";
 
 let {
   dashboard,
@@ -24,12 +25,12 @@ let leaderratio = $derived(eff.leader_edit_ratio ?? 0);
 let wastedms = $derived(qual.wasted_ms ?? 0);
 let wastedratio = $derived(qual.wasted_time_ratio ?? 0);
 let wastedtokens = $derived(qual.wasted_tokens ?? 0);
-let byrole = $derived(usage.by_role ?? []);
+let byrole = $derived(sortroles(usage.by_role ?? []));
 let bytier = $derived(usage.by_tier ?? []);
 let maxrole = $derived(Math.max(1, ...byrole.map((row) => row.usage.total)));
 let maxtier = $derived(Math.max(1, ...bytier.map((row) => row.usage.total)));
 
-function rolelabel(row: Bucket) {
+function tierlabel(row: Bucket) {
   return row.label + " · " + row.turns + " turns · " + duration(row.duration_ms);
 }
 
@@ -90,6 +91,24 @@ function harnesslabel(row: Bucket) {
   </Card>
 {/snippet}
 
+{#snippet roleitem(row: Bucket)}
+  <Stack gap="0.2rem">
+    <Line flow="fold" justify="space-between" gap="0.35rem">
+      <Tag tone={roletone(row.key)}>{rolename(row)}</Tag>
+      {#if row.settled_tasks !== undefined}
+        <Text kind="muted">{row.settled_tasks} settled</Text>
+      {/if}
+    </Line>
+    <Meter
+      label={row.turns + " turns · " + duration(row.duration_ms)}
+      value={row.usage.total}
+      max={maxrole}
+      format={tokens}
+      tone={rolemeter(row.key)}
+    />
+  </Stack>
+{/snippet}
+
 {#snippet delegationcard()}
   <Card mark={leaderratio >= 0.3 && leaderedits > 0 ? "warn" : "accent"}>
     <Line flow="fold" justify="space-between" gap="0.4rem">
@@ -104,13 +123,13 @@ function harnesslabel(row: Bucket) {
     </Line>
     <Rule label="By Role" />
     {#each byrole as row (row.key)}
-      <Meter label={rolelabel(row)} value={row.usage.total} max={maxrole} format={tokens} />
+      {@render roleitem(row)}
     {:else}
       <Text kind="muted">No role attribution yet</Text>
     {/each}
     <Rule label="By Tier" />
     {#each bytier as row (row.key)}
-      <Meter label={rolelabel(row)} value={row.usage.total} max={maxtier} format={tokens} />
+      <Meter label={tierlabel(row)} value={row.usage.total} max={maxtier} format={tokens} />
     {:else}
       <Text kind="muted">No tier attribution yet</Text>
     {/each}

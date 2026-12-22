@@ -121,6 +121,34 @@ fn draft_path(id: &str, status: Option<&str>, limit: u32) -> String {
         status.map(|v| format!("&status={v}")).unwrap_or_default()
     )
 }
+fn delivery_error(value: &Value) -> String {
+    value["intent"]["outcome"]["reason"]
+        .as_str()
+        .or_else(|| value["intent"]["outcome"]["code"].as_str())
+        .unwrap_or("delivery did not succeed")
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivery_error_preserves_provider_reason() {
+        let value = json!({
+            "intent": {"outcome": {"state": "failed_terminal", "code": "200621", "reason": "invalid card"}}
+        });
+        assert_eq!(delivery_error(&value), "invalid card");
+    }
+
+    #[test]
+    fn delivery_error_falls_back_to_provider_code() {
+        let value = json!({
+            "intent": {"outcome": {"state": "failed_terminal", "code": "200621"}}
+        });
+        assert_eq!(delivery_error(&value), "200621");
+    }
+}
 pub async fn execute(c: &Client, cmd: &Draft) -> Result {
     match cmd {
         Draft::Create {
@@ -150,11 +178,12 @@ pub async fn execute(c: &Client, cmd: &Draft) -> Result {
         }
         Draft::Publish { channel, draft_id } => {
             let id = resolve_channel(c, Some(channel)).await?;
-            c.post(
-                &format!("channels/{id}/drafts/{draft_id}/publish"),
-                json!({}),
-            )
-            .await
+            let path = format!("channels/{id}/drafts/{draft_id}/publish");
+            let result = c.post(&path, json!({})).await?;
+            if result["intent"]["outcome"]["state"] != "applied" {
+                return Err(delivery_error(&result).into());
+            }
+            Ok(result)
         }
         Draft::Discard {
             channel,

@@ -88,6 +88,19 @@ impl GroupInspection {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StalledGroup {
+    pub group_id: GroupId,
+    pub group_title: String,
+    pub reason: String,
+    pub idle_mins: u64,
+    #[serde(default)]
+    pub last_leader_seq: Option<i64>,
+    #[serde(default)]
+    pub excerpt: Option<String>,
+    pub fingerprint: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +178,17 @@ mod tests {
         let raw = serde_json::to_string(&item).unwrap();
         let back: GroupInspection = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, item);
+        let stalled = StalledGroup {
+            group_id: item.group_id,
+            group_title: "Ephemeral".into(),
+            reason: "silent_stall".into(),
+            idle_mins: 65,
+            last_leader_seq: Some(4),
+            excerpt: None,
+            fingerprint: format!("{}:silent_stall:4", item.group_id),
+        };
+        let sraw = serde_json::to_string(&stalled).unwrap();
+        let sback: StalledGroup = serde_json::from_str(&sraw).unwrap();
+        assert_eq!(sback, stalled);
     }
 }

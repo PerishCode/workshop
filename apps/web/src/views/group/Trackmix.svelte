@@ -1,6 +1,6 @@
 <script lang="ts">
 import { Button, Card, Grid, Line, Meter, Rule, Stack, Tag, Text } from "@workshop/components";
-import type { Canarycohort, Dashboard, Tieralert } from "@workshop/client";
+import type { Dashboard, Tieralert } from "@workshop/client";
 import { duration, percent, tokens } from "../../lib/format";
 import { buildmix, type Lanerow, type Lightcompare, type Providerrow, type Tierrow } from "./sub/trackmix";
 
@@ -15,23 +15,7 @@ let {
 } = $props();
 
 let mix = $derived(buildmix(dashboard.usage));
-let canary = $derived(dashboard.canary_comparison);
-let hascanary = $derived(Boolean(canary && (canary.canary.groups > 0 || canary.control.groups > 0)));
 let alerts = $derived(dashboard.tier_overprovisioning_alerts ?? []);
-let canarydelta = $derived.by(() => {
-  if (!canary) return null;
-  const a = canary.canary.avg_billable_per_task;
-  const b = canary.control.avg_billable_per_task;
-  if (a <= 0 || b <= 0) return null;
-  const ratio = b / a;
-  return {
-    leaner: ratio >= 1,
-    text:
-      ratio >= 1
-        ? `Canary ${tokens(a)}/task vs Control ${tokens(b)}/task · ${ratio.toFixed(1)}x leaner`
-        : `Canary ${tokens(a)}/task vs Control ${tokens(b)}/task · ${(a / b).toFixed(1)}x heavier`,
-  };
-});
 let offloadbadge = $derived.by(() => {
   const share = mix.totalsettled > 0 ? " (" + percent(mix.offload.taskshare) + ")" : "";
   return "Valid Offload · " + mix.offload.tasks + " first-pass" + share + " · " + tokens(mix.offload.billable);
@@ -208,52 +192,6 @@ function tiertone(row: Tierrow) {
   </Card>
 {/snippet}
 
-{#snippet cohortblock(title: string, cohort: Canarycohort, kind: "canary" | "control")}
-  {@const warn = kind === "canary" && cohort.settled_tasks >= 5 && cohort.first_pass_rate < 0.75}
-  <Stack gap="0.35rem">
-    <Line flow="fold" justify="space-between" gap="0.35rem">
-      <Text kind="heading" as="span">{title}</Text>
-      <Tag tone={kind === "canary" ? "warn" : "accent"}>{cohort.groups} groups</Tag>
-    </Line>
-    <Meter
-      label={"First-pass · " +
-        percent(cohort.first_pass_rate) +
-        " (" +
-        cohort.first_pass_tasks +
-        "/" +
-        cohort.settled_tasks +
-        ")"}
-      value={Math.round(cohort.first_pass_rate * 100)}
-      max={100}
-      tone={warn ? "warn" : kind === "canary" ? "ok" : "accent"}
-    />
-    <Line flow="fold" gap="0.3rem">
-      <Tag tone={warn ? "warn" : "ok"}>{cohort.settled_tasks} settled</Tag>
-      <Tag tone={cohort.repair_tasks > 0 ? "warn" : "neutral"}>
-        {cohort.repair_tasks} repairs ({percent(cohort.repair_rate)})
-      </Tag>
-      <Tag>Avg {duration(cohort.avg_duration_ms)}</Tag>
-      <Tag tone={kind === "canary" ? "ok" : "neutral"}>{tokens(cohort.avg_billable_per_task)}/task</Tag>
-      <Tag>Billable {tokens(cohort.billable_tokens)}</Tag>
-    </Line>
-  </Stack>
-{/snippet}
-
-{#snippet canarycard(data: NonNullable<Dashboard["canary_comparison"]>)}
-  <Card mark={canarydelta?.leaner === false ? "warn" : "ok"}>
-    <Line flow="fold" justify="space-between" gap="0.4rem">
-      <Text kind="heading">Canary vs Control · Light-First Routing</Text>
-      {#if canarydelta}
-        <Tag tone={canarydelta.leaner ? "ok" : "warn"}>{canarydelta.text}</Tag>
-      {/if}
-    </Line>
-    <Grid columns={2}>
-      {@render cohortblock("Canary (routing:light-canary)", data.canary, "canary")}
-      {@render cohortblock("Control (Standard)", data.control, "control")}
-    </Grid>
-  </Card>
-{/snippet}
-
 {#snippet alertitem(row: Tieralert)}
   <Line flow="fold" justify="space-between" gap="0.4rem">
     <Line flow="fold" gap="0.35rem">
@@ -291,9 +229,6 @@ function tiertone(row: Tierrow) {
     {@render lanecard()}
     {@render tiercard()}
   </Grid>
-  {#if hascanary && canary}
-    {@render canarycard(canary)}
-  {/if}
   {#if alerts.length > 0}
     {@render alertscard()}
   {/if}

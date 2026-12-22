@@ -446,11 +446,12 @@ it("switches Global Dashboard 4-tab lazy IA, persists tabs, and mounts each pane
   const tel = render(Dashboard, {
     props: { store, data: store.data, dashboard: richdash, tab: "telemetry", refresh: vi.fn() },
   }).body;
-  for (const label of "Token Usage Mix|data-chart|Canary vs Control · Light-First Routing|Canary 4K/task vs Control 12K/task · 3.0x leaner|Tier Overprovisioning Alerts|heavy_worker_in_canary".split(
+  for (const label of "Token Usage Mix|data-chart|Tier Overprovisioning Alerts|heavy_worker_in_canary|Usage by Role".split(
     "|",
   )) {
     expect(tel).toContain(label);
   }
+  expect(tel).not.toContain("Canary vs Control");
   expect(tel).not.toContain("Workshop Charter");
 
   const inspection: Groupinspection = {
@@ -489,5 +490,9 @@ it("switches Global Dashboard 4-tab lazy IA, persists tabs, and mounts each pane
   }).body;
   for (const label of ["Workshop Charter", "Harnesses", "Templates", "1 light-canary"]) expect(gov).toContain(label);
   expect(gov).not.toContain("Global Active Tasks");
-  expect(render(Trackmix, { props: { dashboard: demodashboard(data) } }).body).not.toContain("Canary vs Control");
+  const clean = render(Trackmix, {
+    props: { dashboard: { ...demodashboard(data), tier_overprovisioning_alerts: [] } },
+  }).body;
+  expect(clean).not.toContain("Canary vs Control");
+  expect(clean).not.toContain("Tier Overprovisioning Alerts");
 });

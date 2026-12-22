@@ -4,7 +4,7 @@ import type { Dashboardwindow } from "@workshop/client";
 import { windows } from "./kpi";
 
 let {
-  value = $bindable("all"),
+  value = $bindable("24h"),
   change,
 }: {
   value?: Dashboardwindow;

@@ -20,7 +20,29 @@ const VERIFY_PATTERNS: &[&str] = &[
     " build",
 ];
 
+const SCRATCH_PATTERNS: &[&str] = &[
+    "/tmp/",
+    "/private/tmp/",
+    "/var/folders/",
+    "$tmpdir",
+    "${tmpdir}",
+    "/scratch/",
+    "/.system_generated/",
+    "/brain/",
+    "/artifacts/",
+    "/.local/state/workshop/",
+    "/.gemini/",
+    "/.codex/",
+];
+
+const SCRATCH_PREFIXES: &[&str] = &["tmp/", "scratch/", "brain/", "artifacts/"];
+
 const TAIL_ALLOWANCE_MS: u64 = 10_000;
+
+fn is_scratch_path(detail: &str) -> bool {
+    SCRATCH_PATTERNS.iter().any(|p| detail.contains(p))
+        || SCRATCH_PREFIXES.iter().any(|p| detail.starts_with(p))
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct OpEvent {
@@ -69,7 +91,7 @@ pub(crate) fn classify(tool: &str, detail: &str) -> Option<&'static str> {
             | "edit"
             | "write"
     ) {
-        return Some("edit");
+        return Some(if is_scratch_path(&d) { "other" } else { "edit" });
     }
     if matches!(
         t.as_str(),

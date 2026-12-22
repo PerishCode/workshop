@@ -147,7 +147,7 @@ export interface Operationsmetrics {
   "top_streaks": Topstreak[];
 }
 
-export type Dashboardwindow = "24h" | "7d" | "30d" | "all";
+export type Dashboardwindow = "1h" | "6h" | "24h" | "7d" | "30d" | "all";
 
 export type Quotastatus = "ok" | "stale" | "error" | "unavailable";
 
@@ -247,6 +247,16 @@ export interface Tieralert {
   detail: string;
 }
 
+export interface Stalledgroup {
+  "group_id": string;
+  "group_title": string;
+  reason: string;
+  "idle_mins": number;
+  "last_leader_seq"?: number | null;
+  excerpt?: string | null;
+  fingerprint: string;
+}
+
 export interface Dashboard {
   window?: Dashboardwindow;
   fleet: Fleet;
@@ -259,6 +269,7 @@ export interface Dashboard {
   "compact_recovery_overhead"?: Compactrecoveryoverhead;
   "canary_comparison"?: Canarycomparison;
   "tier_overprovisioning_alerts"?: Tieralert[];
+  "stalled_groups"?: Stalledgroup[];
 }
 
 export type Diagkind =

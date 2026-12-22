@@ -1,5 +1,14 @@
 import type { Bucket, Dashboard, Topstreak } from "@workshop/client";
 import { baroption, donutoption, splitoption, streakoption, type Option, type Tone } from "@workshop/chart";
+import {
+  bucketweight,
+  costusage,
+  formatcost,
+  quotaratio,
+  weightedusage,
+  weighttag,
+  type Costmode,
+} from "../../dashboard/quota";
 import { duration, percent, tokens } from "../../lib/format";
 
 export function hasusage(dash: Dashboard): boolean {
@@ -10,17 +19,17 @@ function uncached(usage: { input: number; cached: number }): number {
   return Math.max(0, usage.input - usage.cached);
 }
 
-export function tokenoption(dash: Dashboard): Option {
-  const usage = dash.usage.total;
+export function tokenoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
+  const usage = costusage(dash, mode);
   return donutoption({
     items: [
       { name: "Uncached", value: uncached(usage), tone: "accent" },
       { name: "Cached", value: usage.cached, tone: "ok" },
       { name: "Output", value: usage.output, tone: "warn" },
     ],
-    total: tokens(usage.total),
-    caption: "total tokens",
-    unit: "tokens",
+    total: formatcost(usage.total, mode),
+    caption: mode === "quota" ? "est. quota units" : "total tokens",
+    unit: mode === "quota" ? "count" : "tokens",
     legend: true,
   });
 }
@@ -65,48 +74,61 @@ function spendrows(dash: Dashboard, limit = 8): Bucket[] {
   return byusage(chosen);
 }
 
-function bucketmeta(rows: Bucket[]): string[] {
-  return rows.map((row) => `${row.turns} turns · ${duration(row.duration_ms)}`);
+function bucketmeta(rows: Bucket[], prefix = ""): string[] {
+  return rows.map((row) => `${prefix}${row.turns} turns · ${duration(row.duration_ms)}`);
 }
 
-function modelmeta(rows: Bucket[]): string[] {
+function modelmeta(rows: Bucket[], mode: Costmode): string[] {
   return rows.map((row) => {
     const sep = row.key.indexOf(":");
-    const prefix = sep > 0 ? `${row.key.slice(0, sep)} · ` : "";
-    return `${prefix}${row.turns} turns · ${duration(row.duration_ms)}`;
+    const harness = sep > 0 ? `${row.key.slice(0, sep)} · ` : "";
+    const weight = mode === "quota" ? `${weighttag(bucketweight(row))} · ` : "";
+    return `${weight}${harness}${row.turns} turns · ${duration(row.duration_ms)}`;
   });
 }
 
-export function spendoption(dash: Dashboard): Option {
-  const rows = spendrows(dash);
-  const meta = modelmeta(rows);
+function sortweighted(rows: Bucket[]): Bucket[] {
+  return [...rows].sort((a, b) => {
+    const diff = b.usage.total * bucketweight(b) - a.usage.total * bucketweight(a);
+    return diff || b.turns - a.turns || a.key.localeCompare(b.key);
+  });
+}
+
+export function spendoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
+  const picked = spendrows(dash);
+  const rows = mode === "quota" ? sortweighted(picked) : picked;
+  const meta = modelmeta(rows, mode);
+  const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, bucketweight(row)) : row.usage));
   return baroption({
     categories: rows.map((row) => row.label),
     horizontal: true,
     stacked: true,
-    unit: "tokens",
+    unit: mode === "quota" ? "count" : "tokens",
     legend: true,
     series: [
-      { name: "Uncached", data: rows.map((row) => uncached(row.usage)), tone: "accent", meta },
-      { name: "Cached", data: rows.map((row) => row.usage.cached), tone: "ok", meta },
-      { name: "Output", data: rows.map((row) => row.usage.output), tone: "warn", meta },
+      { name: "Uncached", data: usages.map((row) => uncached(row)), tone: "accent", meta },
+      { name: "Cached", data: usages.map((row) => row.cached), tone: "ok", meta },
+      { name: "Output", data: usages.map((row) => row.output), tone: "warn", meta },
     ],
   });
 }
 
-export function groupoption(dash: Dashboard): Option {
+export function groupoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
   const rows = bucketrows(dash.usage.by_group);
-  const meta = bucketmeta(rows);
+  const ratio = mode === "quota" ? quotaratio(dash) : 1;
+  const prefix = mode === "quota" ? `est. ~${ratio.toFixed(1)}x mix · ` : "";
+  const meta = bucketmeta(rows, prefix);
+  const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, ratio) : row.usage));
   return baroption({
     categories: rows.map((row) => row.label),
     horizontal: true,
     stacked: true,
-    unit: "tokens",
+    unit: mode === "quota" ? "count" : "tokens",
     legend: true,
     series: [
-      { name: "Uncached", data: rows.map((row) => uncached(row.usage)), tone: "accent", meta },
-      { name: "Cached", data: rows.map((row) => row.usage.cached), tone: "ok", meta },
-      { name: "Output", data: rows.map((row) => row.usage.output), tone: "warn", meta },
+      { name: "Uncached", data: usages.map((row) => uncached(row)), tone: "accent", meta },
+      { name: "Cached", data: usages.map((row) => row.cached), tone: "ok", meta },
+      { name: "Output", data: usages.map((row) => row.output), tone: "warn", meta },
     ],
   });
 }

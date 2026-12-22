@@ -231,7 +231,7 @@ it("surfaces billable and uncached usage with a derived fallback", () => {
     Math.max(0, input) + usage.total.output,
   );
   expect(billable({ ...usage, billable_tokens: 42 })).toBe(42);
-  expect(windows.map((row) => row.label)).toEqual(["24h", "7d", "30d", "All"]);
+  expect(windows.map((row) => row.label)).toEqual(["1h", "6h", "24h", "7d", "All"]);
 });
 
 it("renders the dashboard window selector, billable kpis and global active tasks", () => {
@@ -239,16 +239,8 @@ it("renders the dashboard window selector, billable kpis and global active tasks
   const overview = render(Dashboard, {
     props: { data, dashboard: demodashboard(data), refresh: vi.fn(), openagent: vi.fn() },
   }).body;
-  for (const label of [
-    "24h",
-    "30d",
-    "Time window",
-    "Billable Tokens",
-    "Uncached Input",
-    "Max Context",
-    "Telemetry",
-    "Channels",
-  ]) {
+  const wanted = "1h|6h|24h|7d|Time window|Billable Tokens|Uncached Input|Max Context|Telemetry|Channels".split("|");
+  for (const label of wanted) {
     expect(overview).toContain(label);
   }
   expect(overview).not.toContain("Global Active Tasks");

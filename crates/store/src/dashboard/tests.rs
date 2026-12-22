@@ -432,4 +432,32 @@ mod tests {
             [("codex:gpt-6.3-astra", 1), ("pi:deepseek-flash", 1)]
         );
     }
+
+    #[test]
+    fn scratch_paths_are_excluded_from_edit_category() {
+        for path in [
+            "/tmp/plan.md",
+            "/private/tmp/note.txt",
+            "/var/folders/ab/cd/T/out.json",
+            "$TMPDIR/draft.md",
+            "/repo/scratch/notes.md",
+            "/repo/.system_generated/log.txt",
+            "/home/u/brain/item/plan.md",
+            "/repo/artifacts/out.md",
+            "/home/u/.local/state/workshop/cache/x.rs",
+            "/home/u/.gemini/tmp/a.txt",
+            "/home/u/.codex/skills/x.md",
+            "scratch/temp.md",
+        ] {
+            assert_eq!(ops::classify("write_file", path), Some("other"), "{path}");
+            assert_eq!(ops::classify("edit_file", path), Some("other"), "{path}");
+        }
+        for path in ["c.rs", "", "/repo/src/lib.rs", "/worktrees/a/src/lib.rs"] {
+            assert_eq!(ops::classify("edit_file", path), Some("edit"), "{path}");
+        }
+        assert_eq!(
+            ops::classify("run_command", "cd /tmp/workshop && cargo test"),
+            Some("verify")
+        );
+    }
 }

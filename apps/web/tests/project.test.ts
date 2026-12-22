@@ -20,7 +20,9 @@ import {
   updateitem,
   verifyitem,
 } from "@/lib/project";
-import { demoharnesses } from "@/lib/fixture";
+import { harnesscost, quotaratio, weightedmix } from "@/dashboard/quota";
+import { demodashboard, demoharnesses, fixture } from "@/lib/fixture";
+import { groupoption, spendoption, tokenoption } from "@/views/group/charts";
 import { formathash, parsehash } from "@/lib/route";
 import { Store, view } from "@/lib/store";
 import Groupchat from "@/views/Groupchat.svelte";
@@ -472,4 +474,26 @@ it("iconizes builtin group labels and agent tags with text fallback and renders 
     "heartbeat",
     "feather",
   ]);
+});
+
+it("weights quota mix, harness tags, and chart options", () => {
+  const b = (k: string, t = 1, n = 100) => {
+    const usage = { input: n, cached: 0, output: 0, total: n };
+    return { key: k, label: k, turns: t, usage, duration_ms: 1000 };
+  };
+  const base = demodashboard(fixture());
+  const keys = "pi:deepseek-flash|antigravity:agy-light|antigravity:agy-standard|codex:gpt-6.3-astra";
+  const models = keys.split("|").map((k) => b(k));
+  const harnesses = [b("pi"), b("antigravity", 2, 200), b("codex")];
+  const usage = { ...base.usage, turns: 4, total: b("t", 4, 400).usage, by_model: models, by_harness: harnesses };
+  const dash = { ...base, usage };
+  expect([weightedmix(dash).total, quotaratio(dash)]).toEqual([3700, 9.25]);
+  expect(harnesscost(dash, harnesses[1], "quota")).toEqual({ total: 1100, weight: "3x/8x" });
+  expect((tokenoption(dash, "quota") as { title: object }).title).toMatchObject({
+    text: "3.7Ku",
+    subtext: "est. quota units",
+  });
+  const bars = spendoption(dash, "quota") as { series: { data: number[] }[] };
+  expect(bars.series[0].data).toEqual([2500, 800, 300, 100]);
+  expect((groupoption(dash, "quota") as { series: unknown[] }).series).toHaveLength(3);
 });

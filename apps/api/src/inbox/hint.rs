@@ -169,6 +169,7 @@ pub async fn tick(app: &App) {
         deliver_hint(app, group_id, agent_id, message).await;
     }
     super::secretary::tick_wakes_and_dispatches(app).await;
+    super::stall::tick(app).await;
 }
 
 #[cfg(test)]

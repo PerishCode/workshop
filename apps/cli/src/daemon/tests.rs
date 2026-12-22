@@ -160,6 +160,31 @@ fn agent_path_uses_new_label() {
 }
 
 #[test]
+fn target_user_ids_resolves_sudo_and_root() {
+    assert_eq!(target_user_ids(501, None, None), Some((501, None)));
+    assert_eq!(
+        target_user_ids(0, Some("501"), Some("20")),
+        Some((501, Some(20)))
+    );
+    assert_eq!(target_user_ids(0, Some("0"), Some("20")), None);
+    assert_eq!(target_user_ids(0, Some("abc"), Some("20")), None);
+    assert_eq!(target_user_ids(0, None, None), None);
+    assert_eq!(
+        target_user_ids(0, Some("501"), Some("abc")),
+        Some((501, None))
+    );
+}
+
+#[test]
+fn domain_uses_target_sudo_uid() {
+    assert_eq!(
+        target_user_ids(0, Some("501"), Some("20")).map(|(uid, _)| format!("gui/{uid}")),
+        Some("gui/501".to_string())
+    );
+    assert!(target_user_ids(0, None, None).is_none());
+}
+
+#[test]
 fn up_migrates_legacy_agent_before_bootstrap() {
     let dir = tempfile::tempdir().unwrap();
     let legacy = dir.path().join("test.workshop.daemon.plist");
@@ -173,6 +198,7 @@ fn up_migrates_legacy_agent_before_bootstrap() {
         &current,
         &legacy,
         "<plist>new</plist>",
+        None,
         |prog, args| {
             calls.push(format!("{prog} {}", args.join(" ")));
             if args == ["print", "gui/501/test.workshop.daemon"] {
@@ -199,7 +225,7 @@ fn up_migrates_legacy_agent_before_bootstrap() {
         .unwrap();
     let bootstrap_idx = calls
         .iter()
-        .position(|c| c.starts_with("/bin/launchctl bootstrap gui/501 "))
+        .position(|c| c == &format!("/bin/launchctl bootstrap gui/501 {}", current.display()))
         .unwrap();
     assert!(bootout_idx < bootstrap_idx);
 }
@@ -216,6 +242,7 @@ fn up_ignores_not_loaded_legacy_bootout_and_removes_plist() {
         &current,
         &legacy,
         "<plist>new</plist>",
+        None,
         |prog, args| {
             calls.push(format!("{prog} {}", args.join(" ")));
             if args == ["bootout", "gui/501/test.workshop.daemon"] {

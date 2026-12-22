@@ -13,6 +13,7 @@ pub mod inspect;
 pub mod interact;
 mod retention;
 pub mod secretary;
+mod stall;
 
 #[derive(Clone)]
 pub struct TaskNotice {

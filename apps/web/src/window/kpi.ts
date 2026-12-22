@@ -1,9 +1,10 @@
 import type { Dashboardwindow, Usagemetrics } from "@workshop/client";
 
 export const windows: Array<{ label: string; value: Dashboardwindow }> = [
+  { label: "1h", value: "1h" },
+  { label: "6h", value: "6h" },
   { label: "24h", value: "24h" },
   { label: "7d", value: "7d" },
-  { label: "30d", value: "30d" },
   { label: "All", value: "all" },
 ];
 
@@ -22,5 +23,7 @@ export function maxcontext(usage: Usagemetrics) {
 }
 
 export function windowlabel(value?: Dashboardwindow) {
-  return windows.find((row) => row.value === (value ?? "all"))?.label ?? "All";
+  const target = value ?? "24h";
+  if (target === "30d") return "30d";
+  return windows.find((row) => row.value === target)?.label ?? "24h";
 }

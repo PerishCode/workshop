@@ -86,6 +86,39 @@ fn bare_alert(group: &Group, agent: &Agent) -> TierOverprovisioningAlert {
     )
 }
 
+fn is_ordinary_leaf(agent: &Agent) -> bool {
+    !agent.is_leader() && !agent.tags.iter().any(|t| t.starts_with("secretary:"))
+}
+
+fn forbidden_leaf_model(group: &Group, agent: &Agent) -> Option<TierOverprovisioningAlert> {
+    if agent.group_id != group.id || agent.is_retired() || !is_ordinary_leaf(agent) {
+        return None;
+    }
+    let model = agent.model.to_ascii_lowercase();
+    if model == "agy-neon-standard" || model.contains("gemini-4-neon-high") {
+        return Some(alert(
+            group,
+            "leaf_non_leaf_model",
+            Some(agent),
+            format!("ordinary leaf seat uses reserved model {}", agent.model),
+        ));
+    }
+    let frontier =
+        group.has_label("research:frontier") || agent.tags.iter().any(|t| t == "research:frontier");
+    if model.contains("carbon-high") && !frontier {
+        return Some(alert(
+            group,
+            "leaf_carbon_high",
+            Some(agent),
+            format!(
+                "ordinary leaf seat uses {} without research:frontier",
+                agent.model
+            ),
+        ));
+    }
+    None
+}
+
 fn is_bare(group: &Group, agent: &Agent) -> bool {
     agent.group_id == group.id
         && !agent.is_leader()
@@ -157,6 +190,9 @@ pub(super) fn aggregate(
         target.repair_tasks += values.repair_tasks;
         target.billable_tokens += values.billable_tokens;
         target.avg_duration_ms += values.avg_duration_ms * values.settled_tasks;
+        for agent in agents {
+            alerts.extend(forbidden_leaf_model(group, agent));
+        }
         if is_canary {
             let high = settled
                 .iter()
