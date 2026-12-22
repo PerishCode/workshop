@@ -167,7 +167,7 @@ async fn p54_manual_inspect_ephemeral_pi_light_and_pulse_summary() {
     env.post(
         "templates",
         json!({
-            "name": "pi-light",
+            "name": "pi-test",
             "harness": "pi",
             "tier": "light",
             "model": "pi-mini",

@@ -133,6 +133,7 @@ use usage::*;
 
 fn tier_label(tier: Tier) -> &'static str {
     match tier {
+        Tier::Micro => "Micro",
         Tier::Heavy => "Heavy",
         Tier::Standard => "Standard",
         Tier::Light => "Light",
@@ -143,7 +144,8 @@ fn tier_order(key: &str) -> u8 {
     match key {
         "heavy" => 0,
         "standard" => 1,
-        _ => 2,
+        "light" => 2,
+        _ => 3,
     }
 }
 

@@ -462,12 +462,15 @@ fn agent_spawn_task_kind_normalizes_case() {
                 "Worker",
                 "--task-kind",
                 raw,
+                "--tier-reason",
+                "explicit test reason",
             ],
         );
         let (line, body) = last(&log);
         assert_eq!(line, format!("POST /api/v1/groups/{GA}/agents"));
         let parsed: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["task_kind"], want);
+        assert_eq!(parsed["tier_reason"], "explicit test reason");
     }
     run_ok(
         dir.path(),

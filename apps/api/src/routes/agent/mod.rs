@@ -168,6 +168,7 @@ pub struct Spawn {
     item_id: Option<ItemId>,
     checkout_id: Option<CheckoutId>,
     task_kind: Option<TaskKind>,
+    #[serde(default)]
     tier_reason: Option<String>,
 }
 fn routing_warning(input: &Spawn, group: &Group, tier: Tier) -> Option<String> {
@@ -213,6 +214,7 @@ pub async fn spawn(
         if input.name.trim().is_empty() || is_reserved_agent_name(&input.name) {
             return Err(StatusCode::BAD_REQUEST.into());
         }
+        routing::validate_spawn_contract(&db, &input, &quota)?;
         if db
             .list_agents(id)?
             .iter()
@@ -220,10 +222,7 @@ pub async fn spawn(
         {
             return Err(StatusCode::CONFLICT.into());
         }
-        let template = input
-            .template
-            .clone()
-            .or_else(|| routing::resolve_template(&db, &group, &input, &quota));
+        let template = input.template.clone();
         let warning_input = input.clone();
         let mut a = build(
             &db,

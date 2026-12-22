@@ -341,7 +341,7 @@ function toggle(value: boolean) {
 {#snippet modelcontrols()}
   <Grid columns={2}>
     <Pick label="Harness" options={options("codex", "antigravity", "pi")} bind:value={() => harness, applyharness} />
-    <Pick label="Tier" options={options("light", "standard", "heavy")} bind:value={tier} />
+    <Pick label="Tier" options={options("micro", "light", "standard", "heavy")} bind:value={tier} />
     <Pick label="Effort" options={options("low", "medium", "high", "xhigh")} bind:value={effort} />
     {#if candidates.length}
       <Pick

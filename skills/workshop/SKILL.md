@@ -10,7 +10,7 @@ Generic Workshop platform workflows for Workbench orchestration, isolated Git wo
 ## Workbench and workspaces
 
 - Inside a Workshop group (as Leader or Worker) or when setting up local orchestration (`workshop` CLI and Workbench at `https://workshop.perish`), follow [workbench](references/delivery/workbench.md).
-- For the 4-tier Secretary organization, 3-tier `1x/3x/8x/25x` deterministic routing contract, scout fan-out/watchers, and decoupled Channel Draft Editorial Gate, follow [architecture](references/delivery/architecture.md).
+- For the 4-tier Secretary organization and `1x/3x/8x/25x` deterministic routing contract, scout fan-out/watchers, and decoupled Channel Draft Editorial Gate, follow [architecture](references/delivery/architecture.md).
 - Treat primary repository checkouts as read-only inspection roots: follow [repository safety](references/delivery/repository-safety.md).
 - Use an owned worktree for edits, installs, tests, builds, and generated files, including during diagnosis: follow [worktrees](references/delivery/worktrees.md) (`workshop workspace open/check`), [cleanup](references/delivery/cleanup.md) for selective artifact recovery inside active checkouts, and [finishing](references/delivery/finishing.md) (`workshop workspace finish`) at delivery, review wait, handoff, or pause.
 
@@ -32,7 +32,7 @@ When a new action comes up mid-task, read its guide before acting and follow its
 
 ## Agent routing and board discipline
 
-- **3-tier deterministic contract (all groups, including `core-business`)**: `1x` Scout (`workshop scout` / `pi-light`, zero-worktree) for read-only lookups, `--target` fan-out, and `--watch-pr`; `3x` Light-Edit (`codex-light` [`gpt-6.2-sol`] ⇄ `agy-light` [`gemini-helium-medium`]) for spec-locked edits; `8x / 25x` Standard (`agy-standard` [`gemini-helium-high`, `8x`] default workhorse; `codex-standard` [`gpt-6.3-astra`, `25x`] heavy backend/concurrency/RCA). `agy-neon-standard` is strictly non-leaf (Leaders & Secretary Deputies only).
+- **4-tier deterministic contract**: `1x` Micro (`pi-light`) for single-hop grep/watch; `3x` Light (`codex-light` [`gpt-6.2-sol`] ⇄ `agy-light` [`gemini-helium-medium`]) for bounded edits and reasoning investigate; `8x` Standard (`agy-standard` [`gemini-helium-high`]) for multi-module work; `25x` Heavy (`codex-standard` [`gpt-6.3-astra`]) for heavy surgery. `agy-neon-standard` is strictly non-leaf.
 - **Scout-first & natural auto-compact**: prefer `1x scout` -> localization Material -> `--from-material` into a clean short-context `3x/8x` leaf. Same-task leaves and resident seats rely on native Harness auto-compact (preserving warm prefix cache, identity, and wake routes); one-shot leaves retire strictly on task semantic completion (`verify --settle`), and use `1x` `--watch-pr` / `--watch-ci` scouts instead of parking coding seats on CI loops.
 - **Zero-noise board discipline**: pure FYI, ack, and confirmation posts MUST NOT pass `--wake`.
-- Optional `routing:light-canary` (`workshop group update --label routing:light-canary`) opts bounded edits into dual-pool `codex-light` ⇄ `agy-light` quota balance; scouting uses `workshop scout` regardless of group labels.
+- Spawn ordinary leaves with explicit `--template` or `--model` plus `--task-kind`. Use micro `pi-light` only for single-hop grep/watch, light for bounded edits or investigate, and standard/heavy investigate only with `--tier-reason`. Add `--tier-reason` for micro implement, repair, or verify and for `codex-standard`.

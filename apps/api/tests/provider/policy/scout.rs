@@ -56,7 +56,7 @@ async fn p78_scout_full_flow_and_boundaries() {
         .await;
     env.post(
         "templates",
-        json!({"name": "pi-light", "harness": "pi", "tier": "light", "model": "gpt-5"}),
+        json!({"name": "pi-test", "harness": "pi", "tier": "micro", "model": "deepseek-flash"}),
         201,
     )
     .await;
@@ -196,7 +196,7 @@ async fn p78b_neon_sync_guard_and_task_kind_routing() {
     let pi = env
         .post(
             "templates",
-            json!({"name": "pi-light", "harness": "pi", "tier": "light", "model": "gpt-5"}),
+            json!({"name": "pi-test", "harness": "pi", "tier": "micro", "model": "deepseek-flash"}),
             201,
         )
         .await;
@@ -243,12 +243,12 @@ async fn p78b_neon_sync_guard_and_task_kind_routing() {
     }
 
     for (name, kind) in [("ReadInv", "investigate"), ("ReadVer", "verify")] {
+        let mut request = json!({"name": name, "template": "pi-test", "task_kind": kind});
+        if kind == "verify" {
+            request["tier_reason"] = json!("single command poll");
+        }
         let spawned = env
-            .post(
-                &format!("groups/{gid}/agents"),
-                json!({"name": name, "task_kind": kind}),
-                201,
-            )
+            .post(&format!("groups/{gid}/agents"), request, 201)
             .await;
         assert_eq!(spawned["agent"]["template_id"], pi_id);
         assert_eq!(spawned["agent"]["harness"], "pi");
@@ -273,7 +273,7 @@ async fn p78b_neon_sync_guard_and_task_kind_routing() {
         let spawned = env
             .post(
                 &format!("groups/{gid}/agents"),
-                json!({"name": name, "task_kind": kind}),
+                json!({"name": name, "template": "agy-standard", "task_kind": kind, "tier_reason": "multi module implementation"}),
                 201,
             )
             .await;

@@ -66,7 +66,7 @@ pub(crate) fn enforce_leaf_template(
     };
     if tpl.name == "agy-neon-standard" {
         return Err(bad_request(
-            "agy-neon-standard is reserved for Group Leaders and Secretary Deputies; omit --template or use agy-standard (gemini-helium-high) / codex-standard for leaf workers",
+            "agy-neon-standard is reserved for Group Leaders and Secretary Deputies; use --template agy-standard or --template codex-standard for leaf workers",
         ));
     }
     Ok(())
@@ -142,21 +142,21 @@ pub(super) fn resolve_cwd(app: &App, agent: &Agent) -> Api<PathBuf> {
 
 pub(super) fn resolve_template(
     db: &Store,
-    group: &Group,
+    _group: &Group,
     input: &Spawn,
     quota: &QuotaSnapshot,
 ) -> Option<String> {
     if input.template_id.is_some() || input.model.is_some() || input.harness.is_some() {
         return None;
     }
-    let explicit_standard = matches!(input.tier, Some(Tier::Standard | Tier::Heavy));
-    let light_canary = group.has_label("routing:light-canary") && !group.has_label("core-business");
-    let preferred = if matches!(
+    let preferred = if input.tier == Some(Tier::Micro) {
+        ["pi-light", "pi-light", "pi-light"]
+    } else if matches!(
         input.task_kind,
         Some(TaskKind::Investigate | TaskKind::Verify)
     ) {
         ["pi-light", "agy-light", "codex-light"]
-    } else if input.tier == Some(Tier::Light) || (light_canary && !explicit_standard) {
+    } else if input.tier == Some(Tier::Light) {
         guidance::light_pool(quota)
     } else {
         let remaining = |id: &str| guidance::quota_remaining(quota, id);
@@ -170,6 +170,105 @@ pub(super) fn resolve_template(
         .into_iter()
         .find(|name| db.find_template(name).ok().flatten().is_some())
         .map(str::to_string)
+}
+
+pub(crate) fn spawn_contract(quota: &QuotaSnapshot) -> String {
+    let weekly = |id: &str| {
+        quota_weekly(quota, id)
+            .map(|value| format!("{value:.0}"))
+            .unwrap_or_else(|| "?".into())
+    };
+    format!(
+        "micro: pi-light (1x, single-hop grep/watch) | light: codex-light (gpt-6.2-sol, ~3x) ⇄ agy-light (gemini-helium-medium, ~3x) [bounded edits/verify/reasoning investigate; live 7d remaining: Codex {}% vs AGY {}%] | standard: agy-standard (gemini-helium-high, ~8x, multi-module) | heavy: codex-standard (gpt-6.3-astra, ~25x, heavy surgery — requires --tier-reason)",
+        weekly("codex"),
+        weekly("antigravity")
+    )
+}
+
+fn quota_weekly(quota: &QuotaSnapshot, id: &str) -> Option<f64> {
+    let provider = quota.providers.iter().find(|provider| provider.id == id)?;
+    let values = provider
+        .buckets
+        .iter()
+        .filter(|bucket| {
+            bucket.window.eq_ignore_ascii_case("7d") || bucket.window.eq_ignore_ascii_case("weekly")
+        })
+        .map(|bucket| bucket.remaining_pct);
+    values.reduce(f64::min)
+}
+
+pub(crate) fn validate_spawn_contract(db: &Store, input: &Spawn, quota: &QuotaSnapshot) -> Api<()> {
+    let exempt = input
+        .tags
+        .iter()
+        .any(|tag| tag == SYSTEM_LEADER || tag.starts_with("secretary:") || tag == "scout");
+    if exempt {
+        return Ok(());
+    }
+    let contract = spawn_contract(quota);
+    let has_template = input.template_id.is_some()
+        || input
+            .template
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+        || input
+            .model
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty());
+    if !has_template {
+        return Err(bad_request(&format!(
+            "ordinary leaf spawns require explicit --template or --model and --task-kind. Selection contract: {contract}"
+        )));
+    }
+    if input.task_kind.is_none() {
+        return Err(bad_request(&format!(
+            "ordinary leaf spawns require explicit --task-kind. Selection contract: {contract}"
+        )));
+    }
+    let reason_ok = input
+        .tier_reason
+        .as_deref()
+        .is_some_and(|value| value.trim().chars().count() >= 12);
+    let codex_standard = input.template.as_deref() == Some("codex-standard")
+        || input.model.as_deref() == Some("gpt-6.3-astra");
+    if codex_standard && !reason_ok {
+        return Err(bad_request(
+            "codex-standard requires --tier-reason with at least 12 trimmed characters explaining why 3x sol / 8x helium cannot handle it",
+        ));
+    }
+    let resolved_tier = input
+        .template
+        .as_deref()
+        .and_then(|name| db.find_template(name).ok().flatten())
+        .map(|template| template.tier);
+    let micro = input.template.as_deref() == Some("pi-light")
+        || input.model.as_deref() == Some("deepseek-flash")
+        || input.tier == Some(Tier::Micro)
+        || resolved_tier == Some(Tier::Micro);
+    let light = input.tier == Some(Tier::Light)
+        || matches!(input.template.as_deref(), Some("codex-light" | "agy-light"))
+        || matches!(
+            input.model.as_deref(),
+            Some("gpt-6.2-sol" | "gemini-helium-medium")
+        )
+        || resolved_tier == Some(Tier::Light);
+    if micro
+        && matches!(
+            input.task_kind,
+            Some(TaskKind::Implement | TaskKind::Repair | TaskKind::Verify)
+        )
+        && !reason_ok
+    {
+        return Err(bad_request(
+            "micro pi-light is limited to single-hop grep/watch and status polling. Use ~3x codex-light (gpt-6.2-sol) or agy-light (gemini-helium-medium), or provide --tier-reason with at least 12 trimmed characters explaining the pure single-command poll",
+        ));
+    }
+    if input.task_kind == Some(TaskKind::Investigate) && !micro && !light && !reason_ok {
+        return Err(bad_request(
+            "standard or heavy investigate requires --tier-reason with at least 12 trimmed characters. Prefer workshop scout (1x pi-light) or a light worker",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn provider_id(
@@ -374,11 +473,11 @@ pub(super) mod tests {
         let impl_auto = spawn_input(None, Some(TaskKind::Implement));
         assert_eq!(
             resolve_template(&db, &canary, &impl_auto, &quota(30.0, 70.0)).as_deref(),
-            Some("agy-light")
+            Some("agy-standard")
         );
         assert_eq!(
             resolve_template(&db, &canary, &impl_auto, &quota(70.0, 30.0)).as_deref(),
-            Some("codex-light")
+            Some("codex-standard")
         );
         assert_eq!(
             resolve_template(&db, &core, &impl_auto, &quota(70.0, 30.0)).as_deref(),

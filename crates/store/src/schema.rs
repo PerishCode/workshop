@@ -91,7 +91,7 @@ fn prune_stale_builtin(db: &Connection, defaults: &[Template]) -> rusqlite::Resu
         let Ok(tpl) = serde_json::from_str::<Template>(&raw) else {
             continue;
         };
-        if !names.contains(&tpl.name.as_str()) {
+        if !names.contains(&tpl.name.as_str()) && tpl.name != "pi-light" {
             db.execute("DELETE FROM templates WHERE id=?", [id])?;
         }
     }

@@ -45,16 +45,18 @@ Two-hop handoff keeps non-leaf seats lean:
 human principal (<operator>#human) -> Chief Secretary / Deputy -> workshop secretary dispatch -> L1 Group Leader -> Leaf Worker
 ```
 
-### 2. 3-Tier Deterministic Contract & Relative Pricing
+### 2. 4-Tier Deterministic Contract & Relative Pricing
 
 Across all groups (including `core-business`), Leaders route leaf work by task shape and relative cost. `agy-neon-standard` is strictly non-leaf (Leaders and Secretary Deputies only):
 
 | Cost | Tier | Template / Model | Use For |
 | --- | --- | --- | --- |
-| `1x` | Scout | `workshop scout` (`pi-light`, zero-worktree ephemeral) | Read-only lookups, log/code triage, multi-target fan-out, PR/CI watch |
+| `1x` | Micro | `pi-light` (`deepseek-flash`) | Single-hop grep, watch, and status polling |
 | `3x` | Light-Edit | `codex-light` (`gpt-6.2-sol`) ⇄ `agy-light` (`gemini-helium-medium`) | Spec-locked edits with known files and verification commands |
 | `8x` | Standard | `agy-standard` (`gemini-helium-high`, default workhorse) | Multi-file implementation, refactors, integration work |
 | `25x` | Heavy Standard | `codex-standard` (`gpt-6.3-astra`) | Heavy backend, concurrency, and deep root-cause analysis |
+
+Ordinary leaves require explicit `--template` or `--model` and `--task-kind`. Standard/heavy investigate, micro implement/repair/verify, and codex-standard require `--tier-reason` with at least 12 trimmed characters.
 
 Two context-lifecycle rules preserve quality, cache warmth, and quota:
 

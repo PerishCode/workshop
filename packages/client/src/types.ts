@@ -94,7 +94,7 @@ export interface Daemonstatus extends Health {
   "busy_names": string[];
   "upgrade_error": string | null;
 }
-export type Tier = "light" | "standard" | "heavy";
+export type Tier = "micro" | "light" | "standard" | "heavy";
 export type Effort = "low" | "medium" | "high" | "xhigh";
 export interface Enventry {
   key: string;

@@ -134,7 +134,7 @@ async fn pi_provider_validation_and_runtime_isolation() {
     let gid = group["group"]["id"].as_str().unwrap().to_string();
     env.post(
         &format!("groups/{gid}/agents"),
-        json!({"name": "PiWorker", "template_id": tid}),
+        json!({"name": "PiWorker", "template_id": tid, "task_kind": "implement"}),
         201,
     )
     .await;

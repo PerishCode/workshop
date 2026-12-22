@@ -9,7 +9,6 @@ use std::{
     process::{Child, Command, Stdio},
     time::Duration,
 };
-
 struct Process(Child, PathBuf);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -18,7 +17,6 @@ impl Drop for Process {
         pi::stop_runtime_host(&self.1);
     }
 }
-
 struct Env {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -27,7 +25,26 @@ struct Env {
     api: String,
     _daemon: Process,
 }
-
+fn normalize_spawn(mut body: Value) -> Value {
+    let Some(object) = body.as_object_mut() else {
+        return body;
+    };
+    let missing = ["template", "model", "template_id"]
+        .iter()
+        .all(|key| !object.contains_key(*key));
+    if missing {
+        let template = match object.get("harness").and_then(Value::as_str) {
+            Some("pi") => "pi-light",
+            Some("antigravity") => "agy-light",
+            _ => "codex-light",
+        };
+        object.insert("template".into(), json!(template));
+    }
+    object
+        .entry("task_kind")
+        .or_insert_with(|| json!("implement"));
+    body
+}
 impl Env {
     async fn send_raw(&self, req: RequestBuilder) -> (u16, String) {
         let reply = req.send().await.unwrap();
@@ -41,6 +58,11 @@ impl Env {
         serde_json::from_str(&data).unwrap()
     }
     async fn post(&self, path: &str, body: Value, status: u16) -> Value {
+        let body = if status == 201 && path.contains("/agents") {
+            normalize_spawn(body)
+        } else {
+            body
+        };
         let req = self.client.post(format!("{}/{path}", self.api)).json(&body);
         self.send(req, status).await
     }
@@ -55,7 +77,6 @@ impl Env {
             .json(&body);
         self.send(req, status).await
     }
-
     async fn patch_raw(&self, path: &str, body: Value) -> (u16, String) {
         let req = self
             .client
@@ -64,7 +85,6 @@ impl Env {
         self.send_raw(req).await
     }
 }
-
 const SCRIPT: &str = r#"#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ["MOCK_ROOT"])
@@ -98,12 +118,10 @@ reply(req, thread=dict(id="codex-forked" if req.get("method") == "thread/fork" e
 while True:
     read()
 "#;
-
 fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().port()
 }
-
 fn setup_env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -165,9 +183,7 @@ fn setup_env() -> Env {
         _daemon: Process(child, state),
     }
 }
-
 struct Feed(reqwest::Response, Vec<u8>);
-
 impl Feed {
     async fn next_kind(&mut self, kind: &str) -> String {
         loop {
@@ -185,14 +201,12 @@ impl Feed {
             }
         }
     }
-
     async fn next(&mut self, kind: &str) -> String {
         tokio::time::timeout(Duration::from_secs(5), self.next_kind(kind))
             .await
             .unwrap()
     }
 }
-
 fn read_spawns(path: &PathBuf) -> Vec<Value> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
@@ -202,7 +216,6 @@ fn read_spawns(path: &PathBuf) -> Vec<Value> {
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .collect()
 }
-
 async fn wait_spawns(path: &PathBuf, count: usize) -> Vec<Value> {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -216,7 +229,6 @@ async fn wait_spawns(path: &PathBuf, count: usize) -> Vec<Value> {
     .await
     .unwrap()
 }
-
 #[tokio::test]
 async fn provider_crud_secrets_redaction_and_delete_guard() {
     let env = setup_env();
@@ -227,7 +239,6 @@ async fn provider_crud_secrets_redaction_and_delete_guard() {
         .await
         .unwrap();
     let mut feed = Feed(stream, Vec::new());
-
     let (bad_name, _) = env
         .post_raw(
             "providers",
@@ -235,7 +246,6 @@ async fn provider_crud_secrets_redaction_and_delete_guard() {
         )
         .await;
     assert_eq!(bad_name, 400);
-
     let (bad_url, _) = env
         .post_raw(
             "providers",
@@ -243,7 +253,6 @@ async fn provider_crud_secrets_redaction_and_delete_guard() {
         )
         .await;
     assert_eq!(bad_url, 400);
-
     let (bad_harness, _) = env
         .post_raw(
             "providers",
@@ -251,7 +260,6 @@ async fn provider_crud_secrets_redaction_and_delete_guard() {
         )
         .await;
     assert_eq!(bad_harness, 400);
-
     let created = env
         .post(
             "providers",
@@ -265,7 +273,6 @@ async fn provider_crud_secrets_redaction_and_delete_guard() {
     assert_eq!(p["has_api_key"], true);
     assert_eq!(p["api_key_hint"], "sk-…1234");
     assert!(p.get("api_key").is_none());
-
     let secrets_dir = env.state.join("secrets");
     let secrets_file = secrets_dir.join("providers.json");
     assert_eq!(
@@ -428,7 +435,7 @@ async fn agent_provider_inheritance_isolation_rebind_and_missing_secret() {
     let worker = env
         .post(
             &format!("groups/{gid}/agents"),
-            json!({"name": "RelayWorker", "template_id": tid}),
+            json!({"name": "RelayWorker", "template_id": tid, "task_kind": "implement"}),
             201,
         )
         .await;
@@ -472,7 +479,7 @@ async fn agent_provider_inheritance_isolation_rebind_and_missing_secret() {
             .all(|v| v.as_str() != Some("model_provider=\"workshop\""))
     );
     fs::remove_file(env.state.join("secrets/providers.json")).unwrap();
-    let broken = json!({"name": "BrokenWorker", "template_id": tid});
+    let broken = json!({"name": "BrokenWorker", "template_id": tid, "task_kind": "implement"});
     let (missing_code, missing_body) = env.post_raw(&format!("groups/{gid}/agents"), broken).await;
     assert_eq!(missing_code, 400, "{missing_body}");
     assert!(

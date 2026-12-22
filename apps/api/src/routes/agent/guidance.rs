@@ -1,6 +1,6 @@
 use super::*;
 
-const SUBMIT_GUIDANCE: &str = "Pricing: 1x workshop scout (pi-light) read-only/watch; ~3x codex-light ⇄ agy-light bounded deterministic edits; ~8x omit --template / agy-standard (gemini-helium-high) cross-module; ~25x codex-standard (gpt-6.3-astra) heavy engineering. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for higher first-pass rate and ~70% quota savings.";
+const SUBMIT_GUIDANCE: &str = "Pricing: 1x micro pi-light for single-hop grep/watch; ~3x codex-light ⇄ agy-light bounded edits and reasoning investigate; ~8x agy-standard cross-module; ~25x codex-standard heavy engineering. Spawn leaves with explicit --template and --task-kind. Add --tier-reason for heavy tiers or micro implement, repair, or verify. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for ~70% quota savings.";
 
 pub(crate) fn submit_guidance() -> &'static str {
     SUBMIT_GUIDANCE
@@ -58,14 +58,23 @@ pub(crate) fn is_ordinary_leaf(agent: &Agent) -> bool {
     !agent.is_leader() && !agent.tags.iter().any(|tag| tag.starts_with("secretary:"))
 }
 
-fn step_reminder(db: &Store, agent: &Agent) -> String {
+fn step_reminder(db: &Store, agent: &Agent, step: u64) -> String {
+    let lead = if step == 6 {
+        "Reminder"
+    } else {
+        "Strong reminder"
+    };
     let secretary_group = db.get_secretary_config().ok().and_then(|c| c.group_id);
     let in_secretary = secretary_group == Some(agent.group_id)
         || agent.tags.iter().any(|t| t.starts_with("secretary:"));
     if in_secretary {
-        "Step 6 reached. Use workshop scout for read-only investigation, and hand hands-on execution to a leaf worker or workshop secretary dispatch.".into()
+        format!(
+            "{lead}: step {step} reached. Hand off via workshop scout or workshop secretary dispatch with explicit --template and --task-kind."
+        )
     } else {
-        "Step 6 reached. Spawn/assign a leaf worker via \"workshop agent spawn --template <codex-standard|agy-standard|pi-light>\" + \"workshop task create --assignee <name> --wake\", or run read-only \"workshop scout\".".into()
+        format!(
+            "{lead}: step {step} reached. Hand off via workshop scout or workshop agent spawn --template <codex-light|agy-light|agy-standard> --task-kind <kind>, then assign the task."
+        )
     }
 }
 
@@ -88,19 +97,34 @@ fn has_steer(turn: &Turn, source_ref: &str) -> bool {
         .any(|item| item.source_ref.as_deref() == Some(source_ref))
 }
 
+#[cfg(test)]
+fn is_guard_steer(steer: &TurnSteer) -> bool {
+    steer
+        .source_ref
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("guard:step_budget")
+}
+
 fn evaluate_steer(db: &Store, agent: Option<Agent>, turn: &mut Turn) -> Option<(Agent, String)> {
     if !matches!(turn.state, TurnState::Started | TurnState::Streaming) {
         return None;
     }
     let agent = agent?;
-    if is_ordinary_leaf(&agent) || has_steer(turn, "guard:step_budget") {
+    let step = turn.effective_tool_count();
+    if is_ordinary_leaf(&agent) || (step < 6) || (step > 6 && (step < 10 || (step - 10) % 4 != 0)) {
         return None;
     }
-    if turn.effective_tool_count() < 6 {
+    let source_ref = if step == 6 {
+        "guard:step_budget".into()
+    } else {
+        format!("guard:step_budget:{step}")
+    };
+    if has_steer(turn, &source_ref) {
         return None;
     }
-    let reminder = step_reminder(db, &agent);
-    push_steer(turn, "Step Guard", "guard:step_budget", reminder.clone());
+    let reminder = step_reminder(db, &agent, step);
+    push_steer(turn, "Step Guard", &source_ref, reminder.clone());
     Some((agent, reminder))
 }
 
@@ -323,7 +347,7 @@ mod tests {
             assert!(recorded);
             if step < 6 {
                 assert!(steer.is_none());
-            } else if step == 6 {
+            } else if step == 6 || (step >= 10 && (step - 10) % 4 == 0) {
                 let (_, msg) = steer.unwrap();
                 assert!(msg.contains("workshop secretary dispatch"));
                 assert!(msg.contains("workshop scout"));
@@ -332,19 +356,17 @@ mod tests {
                 assert!(steer.is_none());
             }
         }
-        assert_eq!(steer_hits, 1);
+        assert_eq!(steer_hits, 17);
         let deputy_turn = db.open_turn(deputy_lease).unwrap().unwrap();
         assert_eq!(deputy_turn.tools.len(), 64);
         assert_eq!(deputy_turn.tool_count, 70);
         assert_eq!(deputy_turn.effective_tool_count(), 70);
-        assert_eq!(
-            deputy_turn
-                .steers
-                .iter()
-                .filter(|s| s.source_ref.as_deref() == Some("guard:step_budget"))
-                .count(),
-            1
-        );
+        let guard_count = deputy_turn
+            .steers
+            .iter()
+            .filter(|steer| is_guard_steer(steer))
+            .count();
+        assert_eq!(guard_count, 17);
 
         for step in 1..=10 {
             let (_, steer) =

@@ -88,6 +88,7 @@ pub struct Provider {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
+    Micro,
     Light,
     Standard,
     Heavy,
@@ -96,6 +97,7 @@ pub enum Tier {
 impl Tier {
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Micro => "micro",
             Self::Light => "light",
             Self::Standard => "standard",
             Self::Heavy => "heavy",

@@ -1,6 +1,7 @@
 use super::*;
 mod diagnostics;
 mod onboard;
+mod p89;
 use reqwest::Method;
 use time::OffsetDateTime;
 use workshop_core::*;
@@ -22,7 +23,6 @@ async fn group(env: &Env, title: &str) -> Value {
     let body = json!({"title":title,"harness":"codex","model":"gpt-5"});
     env.post("groups", body, 201).await
 }
-
 #[tokio::test]
 async fn p41_policy_retire_radar_and_last_human() {
     let env = setup_env();
@@ -51,7 +51,6 @@ async fn p41_policy_retire_radar_and_last_human() {
             .await;
         assert_eq!(code, 400);
     }
-
     let ok_tpl = env
         .post(
             "templates",
@@ -96,7 +95,6 @@ async fn p41_policy_retire_radar_and_last_human() {
         )
         .await;
     let worker_id = text(&worker, "/agent/id");
-
     {
         let db = Store::open(env.state.join("workshop.db")).unwrap();
         let legacy_id = AgentId::new();
@@ -129,7 +127,6 @@ async fn p41_policy_retire_radar_and_last_human() {
         streaming.turn_state = TurnState::Streaming;
         db.update_agent(&streaming).unwrap();
     }
-
     let all_agents = env
         .send(
             env.client.get(format!(
@@ -146,7 +143,6 @@ async fn p41_policy_retire_radar_and_last_human() {
             .iter()
             .any(|a| a["name"] == "LegacyClaude" && a["model"] == "claude-sonnet-5-5-medium")
     );
-
     env.post(
         &format!("groups/{l1_id}/posts"),
         json!({"body": "human ping"}),
@@ -185,7 +181,6 @@ async fn p41_policy_retire_radar_and_last_human() {
     assert!(row["last_human_at"].is_string());
     assert_eq!(full["group"]["last_human_at"], row["last_human_at"]);
     assert_eq!(brief["group"]["last_human_at"], row["last_human_at"]);
-
     let l1_child = env
         .send(
             authed(&env, Method::POST, "groups", &l1_tok)
@@ -249,7 +244,6 @@ async fn p41_policy_retire_radar_and_last_human() {
         200
     );
 }
-
 #[tokio::test]
 async fn p44_preferences_pulse_dispatch_and_slim_group() {
     let env = setup_env();
@@ -266,7 +260,6 @@ async fn p44_preferences_pulse_dispatch_and_slim_group() {
     let l1 = group(&env, "Ops").await;
     let l1_id = text(&l1, "/group/id");
     let l1_tok = text(&l1, "/lease_token");
-
     let initial = env
         .send(env.client.get(format!("{}/preferences", env.api)), 200)
         .await;
@@ -296,7 +289,6 @@ async fn p44_preferences_pulse_dispatch_and_slim_group() {
         .send(authed(&env, Method::GET, "preferences", &l1_tok), 200)
         .await;
     assert_eq!(read_back["preferences"]["theme"], "system");
-
     env.post(
         &format!("groups/{l1_id}/materials"),
         json!({"name": "big", "kind": "report", "content": "x".repeat(4000)}),
@@ -326,7 +318,6 @@ async fn p44_preferences_pulse_dispatch_and_slim_group() {
         with_mat["materials"][0]["content"].as_str().unwrap().len(),
         4000
     );
-
     env.post(
         &format!("groups/{l1_id}/posts"),
         json!({"body": "live human chat"}),

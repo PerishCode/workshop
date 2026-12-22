@@ -279,7 +279,7 @@ async fn p79_scout_fanout_auth_validation_and_spawn() {
     let env = setup_env();
     env.post(
         "templates",
-        json!({"name":"pi-light","harness":"pi","tier":"light","model":"gpt-5"}),
+        json!({"name":"pi-test","harness":"pi","tier":"micro","model":"deepseek-flash"}),
         201,
     )
     .await;
