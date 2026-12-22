@@ -9,14 +9,17 @@ export interface Inspectcontext {
   route: string;
 }
 
-export interface Inspecttarget {
+export interface Hovertarget {
   selector: string;
   component: string;
+  bounds: string;
+  rect: Rect;
+}
+
+export interface Inspecttarget extends Hovertarget {
   excerpt: string;
   html: string;
-  bounds: string;
   styles: string;
-  rect: Rect;
 }
 
 export interface Loupeanchor {
@@ -151,17 +154,37 @@ export function styles(el: Element): string {
     .join("; ");
 }
 
+function measure(node: Element): { rect: Rect; bounds: string } {
+  const r = node.getBoundingClientRect?.() ?? { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+  const rect: Rect = { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+  return {
+    rect,
+    bounds: `${Math.round(rect.width)}x${Math.round(rect.height)} @ (${Math.round(rect.left)},${Math.round(rect.top)})`,
+  };
+}
+
+export function hover(el: Element | null): Hovertarget | null {
+  const node = picknode(el);
+  if (!node) return null;
+  const { rect, bounds } = measure(node);
+  return {
+    selector: selector(node),
+    component: component(node),
+    bounds,
+    rect,
+  };
+}
+
 export function inspect(el: Element | null): Inspecttarget | null {
   const node = picknode(el);
   if (!node) return null;
-  const r = node.getBoundingClientRect?.() ?? { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
-  const rect: Rect = { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+  const { rect, bounds } = measure(node);
   return {
     selector: selector(node),
     component: component(node),
     excerpt: clip(node.textContent ?? "", 160),
     html: sanitize(node),
-    bounds: `${Math.round(rect.width)}x${Math.round(rect.height)} @ (${Math.round(rect.left)},${Math.round(rect.top)})`,
+    bounds,
     styles: styles(node),
     rect,
   };

@@ -14,7 +14,7 @@ vi.mock("svelte", () => ({
 
 import { bindtelemetry, flush, settelemetry, telemetry, telemetryscope, type Telemetryevent } from "@/telemetry/index";
 import Loupe from "@/ui/layer/Loupe.svelte";
-import { buildanchor, component, inspect, picknode, sanitize, selector } from "@/ui/layer/inspect";
+import { buildanchor, component, hover, inspect, picknode, sanitize, selector } from "@/ui/layer/inspect";
 import Prose from "@/ui/mark/Prose.svelte";
 import Brief from "@/ui/focus/Brief.svelte";
 
@@ -219,6 +219,11 @@ it("renders Loupe global inspector trigger, Prose code-block copy button, and cl
   expect(loupesrc).toContain("[data-ws-pick-list]");
   expect(loupesrc).toContain("Target secretary");
   expect(loupesrc).toContain("selectedlabel");
+  expect(loupesrc).toContain("requestAnimationFrame");
+  expect(loupesrc).toContain("cancelAnimationFrame");
+  expect(loupesrc).toContain("hovered = hover(el)");
+  expect(loupesrc).toContain("const target = inspect(");
+  expect(loupesrc).not.toContain("hovered = inspect(");
   expect(loupesrc).not.toMatch(/emit\(\{[^}]*:\s*(comment|html|excerpt|payload)\b/);
 
   const prose = render(Prose, { props: { text: "```ts\nconst ok = true;\n```" } }).body;
@@ -238,4 +243,50 @@ it("renders Loupe global inspector trigger, Prose code-block copy button, and cl
   }).body;
   expect(brief).toContain("Core");
   expect(brief).not.toContain('aria-label="Feedback:');
+});
+
+it("keeps hover inspection lightweight and runs heavy serialization only in inspect", () => {
+  const clone = vi.fn(() => {
+    throw new Error("cloneNode must not run on hover");
+  });
+  const htmlget = vi.fn(() => {
+    throw new Error("outerHTML must not run on hover");
+  });
+  const styleget = vi.fn(() => ({
+    display: "block",
+    position: "static",
+    fontSize: "13px",
+    color: "rgb(0, 0, 0)",
+    backgroundColor: "transparent",
+  }));
+  vi.stubGlobal("getComputedStyle", styleget);
+  const el = {
+    tagName: "SECTION",
+    id: "",
+    attributes: [{ name: "data-ws-component", value: "Panel" }],
+    classList: [],
+    parentElement: null,
+    cloneNode: clone,
+    getAttribute: (name: string) => (name === "data-ws-component" ? "Panel" : null),
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 4, right: 104, top: 8, bottom: 58, width: 100, height: 50 }),
+  };
+  Object.defineProperty(el, "textContent", {
+    get: () => {
+      throw new Error("textContent must not run on hover container");
+    },
+  });
+  Object.defineProperty(el, "outerHTML", { get: htmlget });
+
+  const lightweight = hover(el as unknown as Element)!;
+  expect(lightweight).toEqual({
+    selector: 'section[data-ws-component="Panel"]',
+    component: "Panel",
+    bounds: "100x50 @ (4,8)",
+    rect: { left: 4, right: 104, top: 8, bottom: 58, width: 100, height: 50 },
+  });
+  expect(clone).not.toHaveBeenCalled();
+  expect(htmlget).not.toHaveBeenCalled();
+  expect(styleget).not.toHaveBeenCalled();
+  expect(hover(null)).toBeNull();
 });

@@ -6,7 +6,8 @@ import { bindtelemetry } from "../../telemetry";
 import Pick from "../focus/Pick.svelte";
 import Icon from "../mark/Icon.svelte";
 import { place, type Rect } from "./place";
-import { buildanchor, inspect, type Inspectcontext, type Inspecttarget, type Loupeanchor } from "./inspect";
+import { buildanchor, hover, inspect, type Hovertarget, type Inspectcontext, type Inspecttarget } from "./inspect";
+import type { Loupeanchor } from "./inspect";
 
 let {
   context,
@@ -29,7 +30,7 @@ let {
 
 const emit = bindtelemetry();
 let active = $state(false);
-let hovered = $state<Inspecttarget | null>(null);
+let hovered = $state<Hovertarget | null>(null);
 let locked = $state<Inspecttarget | null>(null);
 let comment = $state("");
 let targetid = $state<string | undefined>(undefined);
@@ -162,8 +163,27 @@ $effect(() => {
   if (!active || locked || typeof document === "undefined") return;
   const prev = document.body.style.cursor;
   document.body.style.cursor = "crosshair";
+  let frame = 0;
+  let pending: Element | null = null;
+  let last: Element | null = null;
+  const cancel = () => {
+    if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+    frame = 0;
+    pending = null;
+  };
+  const flush = () => {
+    const el = pending;
+    frame = 0;
+    pending = null;
+    if (el === last) return;
+    last = el;
+    hovered = hover(el);
+  };
   const onmove = (event: Event) => {
-    if (!isown(event.target)) hovered = inspect(event.target instanceof Element ? event.target : null);
+    if (isown(event.target)) return;
+    pending = event.target instanceof Element ? event.target : null;
+    if (typeof requestAnimationFrame !== "function") flush();
+    else if (!frame) frame = requestAnimationFrame(flush);
   };
   const shield = (event: Event) => {
     if (isown(event.target)) return;
@@ -174,6 +194,7 @@ $effect(() => {
   const onclick = (event: Event) => {
     if (isown(event.target)) return;
     shield(event);
+    cancel();
     const target = inspect(event.target instanceof Element ? event.target : null);
     if (target) void lock(target);
   };
@@ -182,6 +203,7 @@ $effect(() => {
   document.addEventListener("mousedown", shield, true);
   document.addEventListener("click", onclick, true);
   return () => {
+    cancel();
     document.body.style.cursor = prev;
     document.removeEventListener("pointermove", onmove, true);
     document.removeEventListener("pointerdown", shield, true);
@@ -203,7 +225,7 @@ $effect(() => {
 
 <svelte:window onkeydown={handlekey} />
 
-{#snippet overlay(target: Inspecttarget)}
+{#snippet overlay(target: Hovertarget)}
   {@const hud = hudbox(target.rect)}
   <div
     class="frame"

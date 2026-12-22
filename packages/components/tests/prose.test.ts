@@ -370,3 +370,34 @@ it("parses local markdown links and code paths, invokes setopener with reveal, a
     { path: "/Users/foo/bar.ts", line: 42, col: 3, reveal: true },
   ]);
 });
+
+it("parses long unclosed links linearly under 20ms while keeping balanced parens", () => {
+  const filelink =
+    "[patch](file:///Users/dev/workspace/packages/components/src/ui/layer/very/deep/unclosed/file/path.ts#L10-L20";
+  const httplink =
+    "[docs](https://example.com/documentation/reference/streaming/markdown/parser/unclosed/path/segment/index";
+  const fenced = "```md\n" + filelink + "\n" + httplink;
+  for (const sample of [filelink, httplink]) {
+    const start = performance.now();
+    const out = spans(sample);
+    expect(performance.now() - start).toBeLessThan(20);
+    expect(out.some((node) => node.kind === "link" && node.label === "patch")).toBe(false);
+    expect(out.some((node) => node.kind === "link" && node.label === "docs")).toBe(false);
+    expect(out.map((node) => (node.kind === "link" ? node.label : node.text)).join("")).toBe(sample);
+  }
+  const fencestart = performance.now();
+  const parsed = blocks(fenced);
+  expect(performance.now() - fencestart).toBeLessThan(20);
+  expect(parsed).toHaveLength(1);
+  expect(parsed[0].kind).toBe("paragraph");
+  expect(spans("See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).")).toEqual([
+    { kind: "text", text: "See " },
+    {
+      kind: "link",
+      label: "Foo",
+      href: "https://en.wikipedia.org/wiki/Foo_(bar)",
+      local: false,
+    },
+    { kind: "text", text: "." },
+  ]);
+});

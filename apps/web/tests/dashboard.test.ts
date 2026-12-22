@@ -483,4 +483,9 @@ it("builds trackmix attribution, enforces light guardrail, and falls back smooth
   const fallbackhtml = render(Trackmix, { props: { dashboard: fallbackdash } }).body;
   expect(fallbackhtml).toContain("Harness fallback");
   expect(fallbackhtml).not.toContain("External Providers Attribution");
+
+  const src = readFileSync("src/views/Groupdash.svelte", "utf8");
+  expect(src).toContain("let groupid = $derived(detail.group.id);");
+  expect(src).toContain("const target = groupid;");
+  expect(src).not.toContain("const target = detail.group.id;");
 });

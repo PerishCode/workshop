@@ -59,13 +59,15 @@ const statuses: Groupstatus[] = ["active", "paused", "completed", "archived"];
 const alertstates = new Set(["failed", "limited", "auth"]);
 const range: Dashboardwindow = "all";
 let snap = $derived(data ?? store.data);
-telemetryscope(() => ({ surface: "group", group_id: detail.group.id }));
+let groupid = $derived(detail.group.id);
+telemetryscope(() => ({ surface: "group", group_id: groupid }));
 let livemetrics = $state.raw<Dashboard | null>(null);
 let owner = "";
-let metrics = $derived(livemetrics ?? demodashboard(snap, detail.group.id));
+let metrics = $derived(livemetrics ?? demodashboard(snap, groupid));
 
 $effect(() => {
-  const target = detail.group.id;
+  const target = groupid;
+  if (!target) return;
   store.select(target);
   if (!store.api) {
     livemetrics = null;
