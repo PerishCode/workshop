@@ -204,6 +204,17 @@ fn quota_remaining(quota: &QuotaSnapshot, id: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+fn step_reminder(db: &Store, agent: &Agent) -> String {
+    let secretary_group = db.get_secretary_config().ok().and_then(|c| c.group_id);
+    let in_secretary = secretary_group == Some(agent.group_id)
+        || agent.tags.iter().any(|t| t.starts_with("secretary:"));
+    if in_secretary {
+        "Step 6 reached. Use workshop scout for read-only investigation, and hand hands-on execution to a leaf worker or workshop secretary dispatch.".into()
+    } else {
+        "Step 6 reached. Spawn/assign a leaf worker via \"workshop agent spawn --template <codex-standard|agy-standard|pi-light>\" + \"workshop task create --assignee <name> --wake\", or run read-only \"workshop scout\".".into()
+    }
+}
+
 pub(crate) fn record_tool(
     db: &Store,
     lease_id: LeaseId,
@@ -244,7 +255,11 @@ pub(crate) fn record_tool(
             .any(|item| item.source_ref.as_deref() == Some("guard:step_budget"))
         && turn.effective_tool_count() >= 6;
     let steer = if should_steer {
-        let reminder = "Step 6 reached. Use workshop scout for read-only investigation, and hand hands-on execution to a leaf worker or workshop secretary dispatch.".to_string();
+        let Some(agent) = agent else {
+            db.update_turn(&turn)?;
+            return Ok((true, None));
+        };
+        let reminder = step_reminder(db, &agent);
         turn.steers.push(TurnSteer {
             id: TurnId::new().to_string(),
             origin: TurnOrigin::System,
@@ -255,7 +270,7 @@ pub(crate) fn record_tool(
             output_offset: Some(turn.output.encode_utf16().count()),
             tool_index: turn.tools.len(),
         });
-        agent.map(|a| (a, reminder))
+        Some((agent, reminder))
     } else {
         None
     };
@@ -268,7 +283,7 @@ mod tests {
     use super::*;
     use crate::bridge::log::tests::test_app;
 
-    fn seed_agent_turn(app: &App, tags: Vec<String>) -> (AgentId, LeaseId) {
+    fn seed_agent_turn(app: &App, tags: Vec<String>) -> (GroupId, AgentId, LeaseId) {
         let now = Clock::now_utc();
         let mut db = app.db.blocking_lock();
         let gid = GroupId::new();
@@ -361,16 +376,16 @@ mod tests {
             error: None,
         })
         .unwrap();
-        (aid, lid)
+        (gid, aid, lid)
     }
 
     #[test]
     fn record_tool_tracks_over_64_and_steers_non_leaf_once_at_step_6() {
         let dir = tempfile::tempdir().unwrap();
         let app = test_app(dir.path());
-        let (_, deputy_lease) =
+        let (_, _, deputy_lease) =
             seed_agent_turn(&app, vec![SYSTEM_WORKER.into(), "secretary:deputy".into()]);
-        let (_, leaf_lease) = seed_agent_turn(&app, vec![SYSTEM_WORKER.into()]);
+        let (_, _, leaf_lease) = seed_agent_turn(&app, vec![SYSTEM_WORKER.into()]);
         let db = app.db.blocking_lock();
 
         let mut steer_hits = 0;
@@ -381,7 +396,9 @@ mod tests {
             if step < 6 {
                 assert!(steer.is_none());
             } else if step == 6 {
-                assert!(steer.is_some());
+                let (_, msg) = steer.unwrap();
+                assert!(msg.contains("workshop secretary dispatch"));
+                assert!(msg.contains("workshop scout"));
                 steer_hits += 1;
             } else {
                 assert!(steer.is_none());
@@ -409,5 +426,37 @@ mod tests {
         let leaf_turn = db.open_turn(leaf_lease).unwrap().unwrap();
         assert_eq!(leaf_turn.tool_count, 10);
         assert!(leaf_turn.steers.is_empty());
+    }
+
+    #[test]
+    fn step_budget_reminder_splits_group_leader_and_secretary_seat() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = test_app(dir.path());
+        let (_, _, regular_leader) = seed_agent_turn(&app, vec![SYSTEM_LEADER.into()]);
+        let (sec_gid, _, sec_leader) = seed_agent_turn(&app, vec![SYSTEM_LEADER.into()]);
+        let db = app.db.blocking_lock();
+        db.save_secretary_config(&SecretaryConfig {
+            group_id: Some(sec_gid),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let mut regular_msg = String::new();
+        let mut secretary_msg = String::new();
+        for step in 1..=6 {
+            let reg = record_tool(&db, regular_leader, "read_file", &format!("r{step}.rs"));
+            if let Some((_, msg)) = reg.unwrap().1 {
+                regular_msg = msg;
+            }
+            let sec = record_tool(&db, sec_leader, "read_file", &format!("s{step}.rs"));
+            if let Some((_, msg)) = sec.unwrap().1 {
+                secretary_msg = msg;
+            }
+        }
+        assert!(regular_msg.contains("workshop agent spawn"));
+        assert!(regular_msg.contains("workshop scout"));
+        assert!(!regular_msg.contains("secretary dispatch"));
+        assert!(secretary_msg.contains("workshop secretary dispatch"));
+        assert!(secretary_msg.contains("workshop scout"));
     }
 }

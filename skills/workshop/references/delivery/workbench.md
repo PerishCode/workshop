@@ -88,15 +88,21 @@ workshop item integrate --item P-1 --target-branch main --merge-sha <sha> [--pus
 ## Human decisions (`workshop interact`)
 
 ```sh
-workshop interact create --title "<t>" --schema-file <json> --route hierarchical --ttl 600 --on-timeout escalate
+workshop interact create --title "<t>" --fact "<context>" --options "opt_a,opt_b" --route hierarchical --ttl 600 --on-timeout escalate
+workshop interact create --title "<t>" --fact "<context>" --schema-file <json> --route hierarchical --ttl 600 --on-timeout escalate
 workshop interact list --status pending
 workshop interact show <id>
 workshop interact get <id>
 workshop interact exec <id> --env API_KEY=$.api_key -- <cmd>
-workshop interact resolve <id> --payload '{"provider":"anthropic"}'
+workshop interact resolve <id> --payload '{"decision":"approve"}'
 workshop interact escalate <id> --note "<why>"
 workshop interact cancel <id>
 ```
+
+- Put known context facts in `--fact` (read-only display); reserve `--options` / `--schema` for choices or defaulted parameters the recipient must decide.
+- Omitting `--schema`, `--schema-file`, and `--options` defaults to `decision` (`approve | reject`) plus optional `note`.
+- `--options "opt_a,opt_b"` generates a required `decision` enum (`1..=6` choices) plus optional `note` and conflicts with `--schema` / `--schema-file`.
+- Explicit `--to secretary` / `--to leader` or `--route hierarchical` keeps that target and route even when `--priority critical` is set.
 
 - Fields marked `writeOnly` or `format: "secret"` are collected in the Dockbar decision pod and never echoed to agents.
 - Inject secrets blindly with `interact exec --env KEY=$.path -- <cmd>`; the CLI fetches the one-time secret (burning it on the daemon), runs `<cmd>` locally, and scrubs the literal from stdout/stderr.

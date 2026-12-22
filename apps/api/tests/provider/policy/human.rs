@@ -357,3 +357,89 @@ async fn p73_task_submit_wakes_issuer_snapshot_budget_and_tree_routing() {
         .await;
     assert_eq!(leaf_read["agent"]["tier"], "light");
 }
+
+#[tokio::test]
+async fn p76_critical_priority_preserves_explicit_route_and_target() {
+    let env = setup_env();
+    let sec = env
+        .post(
+            "groups",
+            json!({"title": "Desk", "harness": "codex", "model": "gpt-5.4"}),
+            201,
+        )
+        .await;
+    let sec_gid = text(&sec, "/group/id");
+    env.patch("settings/secretary", json!({"group_id": sec_gid}), 200)
+        .await;
+    let group = env
+        .post(
+            "groups",
+            json!({"title": "Ops", "harness": "codex", "model": "gpt-5.4"}),
+            201,
+        )
+        .await;
+    let gid = text(&group, "/group/id");
+    let leader_tok = text(&group, "/lease_token");
+    let worker = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "Worker", "harness": "codex", "model": "gpt-5.4"}),
+            201,
+        )
+        .await;
+    let worker_tok = text(&worker, "/lease_token");
+    let schema = json!({
+        "type": "object",
+        "required": ["decision"],
+        "properties": {
+            "decision": {"type": "string", "enum": ["approve", "reject"]},
+            "note": {"type": "string"}
+        }
+    });
+
+    for route in ["hierarchical", "escalate"] {
+        let body = json!({
+            "title": "Urgent review",
+            "route": route,
+            "target": "secretary",
+            "priority": "critical",
+            "schema": schema
+        });
+        let req = authed(&env, Method::POST, "interactions", &leader_tok).json(&body);
+        let item = env.send(req, 201).await;
+        assert_eq!(item["interaction"]["target"], "secretary");
+        assert_eq!(item["interaction"]["route"], "escalate");
+        assert_eq!(item["interaction"]["priority"], "critical");
+    }
+
+    let to_leader = env
+        .send(
+            authed(&env, Method::POST, "interactions", &worker_tok).json(&json!({
+                "title": "Urgent leader call",
+                "route": "hierarchical",
+                "target": "leader",
+                "priority": "critical",
+                "schema": schema
+            })),
+            201,
+        )
+        .await;
+    assert_eq!(to_leader["interaction"]["target"], "leader");
+    assert_eq!(to_leader["interaction"]["holder_group_id"], gid);
+    assert_eq!(to_leader["interaction"]["route"], "escalate");
+    assert_eq!(to_leader["interaction"]["priority"], "critical");
+
+    let direct = env
+        .send(
+            authed(&env, Method::POST, "interactions", &leader_tok).json(&json!({
+                "title": "Explicit direct",
+                "route": "direct",
+                "priority": "critical",
+                "schema": schema
+            })),
+            201,
+        )
+        .await;
+    assert_eq!(direct["interaction"]["route"], "direct");
+    assert_eq!(direct["interaction"]["priority"], "critical");
+}

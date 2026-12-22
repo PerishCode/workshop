@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { render } from "svelte/server";
+import { Flusher, Heartbeat, Ring, attachprobes, classify } from "@/recorder";
 import { expect, it, vi } from "vitest";
-import { WorkshopClient, applyEvent, empty } from "@workshop/client";
+import { WorkshopClient, applyEvent, empty, type Diagreceipt } from "@workshop/client";
 import App, { openpath } from "@/App.svelte";
 import Header from "@/lib/components/Header.svelte";
 import Upgrade from "@/lib/components/Upgrade.svelte";
@@ -400,4 +401,72 @@ it("wires App setopener to POST /api/local/open with toast feedback on error", a
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("classifies worker jank/freeze stalls, degrades cleanly, and flushes safely without dropping new events", async () => {
+  expect(classify(499)).toBeNull();
+  expect(classify(500)).toBe("jank");
+  expect(classify(1999)).toBe("jank");
+  expect(classify(2000)).toBe("freeze");
+
+  vi.useFakeTimers();
+  const stalls: string[] = [];
+  const recovers: string[] = [];
+  const sent: Array<{ type: string }> = [];
+  class Fakeworker {
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    terminate = vi.fn();
+    "postMessage"(msg: { type: string }) {
+      sent.push(msg);
+    }
+  }
+  const workers: Fakeworker[] = [];
+  vi.stubGlobal("Worker", function (this: unknown) {
+    const inner = new Fakeworker();
+    workers.push(inner);
+    return inner;
+  });
+  vi.stubGlobal("Blob", class {});
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:test", revokeObjectURL: vi.fn() });
+  const beat = new Heartbeat({
+    onstall: (r) => stalls.push(r.kind),
+    onrecover: (r) => recovers.push(`${r.kind}:${r.duration}`),
+  });
+  beat.start();
+  expect(beat.mode()).toBe("worker");
+  workers[0].onmessage?.({ data: { type: "ping", at: 1 } });
+  expect(sent.some((m) => m.type === "pong")).toBe(true);
+  workers[0].onmessage?.({ data: { type: "stall", kind: "freeze", since: 0, duration: 2400 } });
+  workers[0].onmessage?.({ data: { type: "recover", kind: "freeze", since: 0, duration: 2600 } });
+  expect(stalls).toEqual(["freeze"]);
+  expect(recovers).toEqual(["freeze:2600"]);
+  beat.stop();
+
+  const stop = attachprobes({ emit: vi.fn() });
+  stop();
+
+  const ring = new Ring({
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+    clear: () => {},
+    key: () => null,
+    length: 0,
+  });
+  ring.push("jank", { duration_ms: 700 });
+  let resolve!: (value: Diagreceipt) => void;
+  const sender = vi.fn(() => new Promise<Diagreceipt>((res) => (resolve = res)));
+  const flusher = new Flusher({ ring, context: () => ({ session: "s1" }), sender });
+  const p1 = flusher.flush();
+  const p2 = flusher.flush();
+  expect(sender).toHaveBeenCalledTimes(1);
+  ring.push("freeze", { duration_ms: 2200 });
+  resolve({ accepted: 1, total_stored: 1, path: "p" });
+  expect(await p1).toBe(true);
+  expect(await p2).toBe(true);
+  expect(ring.size()).toBe(1);
+  expect(ring.peek(1)[0].event.kind).toBe("freeze");
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });

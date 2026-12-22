@@ -38,6 +38,10 @@ pub fn router(app: App) -> Router {
             "/preferences",
             get(system::preferences::get).patch(system::preferences::patch),
         )
+        .route(
+            "/diagnostics/client",
+            get(system::diagnostics::get).post(system::diagnostics::post),
+        )
         .merge(channel::router())
         .route(
             "/charter",

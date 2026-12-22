@@ -1,11 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  EventStream,
   WorkshopClient,
+  applybatch,
   applyEvent,
   empty,
   emptywindow,
   mergeposts,
   mergeturns,
+  diagnostics,
+  type Envelope,
   type Post,
   type Snapshot,
   type Turn,
@@ -118,4 +122,234 @@ it("merges turn and post pages without duplicates or clobbering richer turn data
   expect(snap.postwindows.g1.hasnewer).toBe(false);
   snap = applyEvent(snap, { seq: 2, group_id: "g1", at, payload: { type: "post_created", data: makepost("p5", 5) } });
   expect(snap.postwindows.g1.hasnewer).toBe(true);
+});
+
+it("posts client diagnostics matching the shared wire contract and surfaces errors", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ accepted: 1, total_stored: 5, path: "/tmp/client-freeze.jsonl" }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "bad kind" } }, { status: 400 }));
+  vi.stubGlobal("fetch", fetcher);
+  const batch = {
+    session_id: "sess-1",
+    client_version: "0.1.0",
+    boot_id: "boot-1",
+    web_version: "web-1",
+    route: "#/groups/g1",
+    events: [{ at, kind: "freeze" as const, duration_ms: 2400, detail: "worker_stall" }],
+  };
+  const receipt = await diagnostics(base + "/", batch, { token: "tok", keepalive: true, timeout: 3000 });
+  expect(receipt).toEqual({ accepted: 1, total_stored: 5, path: "/tmp/client-freeze.jsonl" });
+  const [url, init] = fetcher.mock.calls[0];
+  expect(url).toBe(base + "/api/v1/diagnostics/client");
+  expect(init.method).toBe("POST");
+  expect(init.credentials).toBe("include");
+  expect(init.keepalive).toBe(true);
+  expect(JSON.parse(init.body)).toEqual(batch);
+  await expect(diagnostics(base, batch)).rejects.toThrow("bad kind");
+});
+
+it("deduplicates onerror/onclose retries, applies jitter, resets cursor, and detects bursts", () => {
+  vi.useFakeTimers();
+  const sockets: Socket[] = [];
+  class Socket {
+    onopen = () => {};
+    onmessage = (frame: { data: string }) => void frame;
+    onerror = () => {};
+    onclose = () => {};
+    close = vi.fn();
+    constructor(readonly url: URL) {
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  const hooks = {
+    ondisconnect: vi.fn(),
+    onreconnect: vi.fn(),
+    onerror: vi.fn(),
+    onburst: vi.fn(),
+  };
+  const stream = new EventStream(base, 10, "ws", vi.fn(), {
+    jitter: () => 1,
+    burstlimit: 3,
+    burstwindow: 1000,
+    hooks,
+  });
+  const got: number[] = [];
+  const off = stream.subscribe((event) => got.push(event.seq));
+  expect(sockets).toHaveLength(1);
+  sockets[0].onopen();
+  expect(hooks.onreconnect).not.toHaveBeenCalled();
+  for (const seq of [11, 12, 13]) {
+    sockets[0].onmessage({
+      data: JSON.stringify({ seq, payload: { type: "post_created", data: makepost("p" + seq, seq) } }),
+    });
+  }
+  expect(got).toEqual([11, 12, 13]);
+  expect(hooks.onburst).toHaveBeenCalledTimes(1);
+  const [burstcount, burstwin, burstbytes, burstparse] = hooks.onburst.mock.calls[0];
+  expect(burstcount).toBe(3);
+  expect(burstwin).toBeGreaterThanOrEqual(1);
+  expect(burstbytes).toBeGreaterThan(0);
+  expect(burstparse).toBeGreaterThanOrEqual(0);
+  sockets[0].onerror();
+  sockets[0].onclose();
+  expect(hooks.onerror).toHaveBeenCalledTimes(1);
+  expect(hooks.ondisconnect).toHaveBeenCalledWith(1, 650);
+  vi.advanceTimersByTime(649);
+  expect(sockets).toHaveLength(1);
+  vi.advanceTimersByTime(1);
+  expect(sockets).toHaveLength(2);
+  expect(sockets[1].url.searchParams.get("since_seq")).toBe("13");
+  sockets[1].onopen();
+  expect(hooks.onreconnect).toHaveBeenCalledTimes(1);
+  stream.reset(2, true);
+  expect(sockets).toHaveLength(3);
+  expect(sockets[2].url.searchParams.get("since_seq")).toBe("2");
+  off();
+  vi.runAllTimers();
+  expect(sockets).toHaveLength(3);
+  vi.useRealTimers();
+});
+
+it("keeps history and posts sorted on fast-path updates and out-of-order inserts", () => {
+  let snap = empty();
+  const t1 = maketurn("t1", "a", "2026-12-18T04:01:00Z");
+  const t2 = { ...maketurn("t2", "b", "2026-12-18T04:02:00Z"), lease_id: "l2" };
+  const t0 = { ...maketurn("t0", "c", "2026-12-18T04:00:00Z"), lease_id: "l0" };
+  snap = applyEvent(snap, { seq: 1, group_id: "g1", at, payload: { type: "turn_changed", data: t1 } });
+  snap = applyEvent(snap, { seq: 2, group_id: "g1", at, payload: { type: "turn_changed", data: t2 } });
+  const before = snap.history;
+  snap = applyEvent(snap, {
+    seq: 3,
+    group_id: "g1",
+    at,
+    payload: { type: "turn_delta", data: { lease_id: "l2", delta: "!" } },
+  });
+  expect(snap.history).not.toBe(before);
+  expect(snap.history.map((item) => item.id)).toEqual(["t1", "t2"]);
+  expect(snap.history[1].output).toBe("b!");
+  snap = applyEvent(snap, { seq: 4, group_id: "g1", at, payload: { type: "turn_changed", data: t0 } });
+  expect(snap.history.map((item) => item.id)).toEqual(["t0", "t1", "t2"]);
+  snap = applyEvent(snap, { seq: 5, group_id: "g1", at, payload: { type: "post_created", data: makepost("p2", 2) } });
+  snap = applyEvent(snap, { seq: 6, group_id: "g1", at, payload: { type: "post_created", data: makepost("p3", 3) } });
+  snap = applyEvent(snap, { seq: 7, group_id: "g1", at, payload: { type: "post_created", data: makepost("p1", 1) } });
+  expect(snap.posts.map((item) => item.seq)).toEqual([1, 2, 3]);
+});
+
+it("batches streaming deltas, tools, and usage with single copy-on-write and preserves burst telemetry", () => {
+  const t1 = maketurn("t1", "hi", "2026-12-18T04:01:00Z");
+  const t2 = { ...maketurn("t2", "yo", "2026-12-18T04:02:00Z"), lease_id: "l2" };
+  let base = empty();
+  base = applyEvent(base, { seq: 1, group_id: "g1", at, payload: { type: "turn_changed", data: t2 } });
+  base = applyEvent(base, { seq: 2, group_id: "g1", at, payload: { type: "turn_changed", data: t1 } });
+  const origout = base.output;
+  const origtools = base.tools;
+  const origusage = base.usage;
+  const orighist = base.history;
+  const events: Envelope[] = [];
+  let seq = 3;
+  for (let i = 0; i < 100; i += 1) {
+    events.push({
+      seq: seq++,
+      group_id: "g1",
+      at,
+      payload: { type: "turn_delta", data: { lease_id: "l2", delta: "x" } },
+    });
+  }
+  for (let i = 0; i < 70; i += 1) {
+    events.push({
+      seq: seq++,
+      group_id: "g1",
+      at,
+      payload: { type: "tool_activity", data: { lease_id: "l2", tool: "read", detail: "f" + i } },
+    });
+  }
+  for (let i = 0; i < 21; i += 1) {
+    events.push({
+      seq: seq++,
+      group_id: "g1",
+      at,
+      payload: {
+        type: "usage_updated",
+        data: { agent_id: "a1", lease_id: "l2", usage: { input: i, output: 1, cached: 0, total: i + 1 } },
+      },
+    });
+  }
+  const next = applybatch(base, events);
+  expect(next.seq).toBe(193);
+  expect(next.output).not.toBe(origout);
+  expect(next.tools).not.toBe(origtools);
+  expect(next.usage).not.toBe(origusage);
+  expect(next.history).not.toBe(orighist);
+  expect(base.output.l2).toBe("yo");
+  expect(base.tools.l2).toHaveLength(0);
+  expect(next.output.l2).toBe("yo" + "x".repeat(100));
+  expect(next.turns.l2.output).toBe("yo" + "x".repeat(100));
+  expect(next.tools.l2).toHaveLength(64);
+  expect(next.tools.l2[0].detail).toBe("f6");
+  expect(next.tools.l2[63].detail).toBe("f69");
+  expect(next.usage.a1).toEqual({ input: 20, output: 1, cached: 0, total: 21 });
+  expect(next.turns.l2.usage).toEqual({ input: 20, output: 1, cached: 0, total: 21 });
+  expect(next.history.map((row) => row.id)).toEqual(["t1", "t2"]);
+  const stale = applybatch(next, events);
+  expect(stale).toBe(next);
+
+  const mixed = applybatch(next, [
+    {
+      seq: 194,
+      group_id: "g1",
+      at,
+      payload: { type: "turn_delta", data: { lease_id: "l1", delta: "!" } },
+    },
+    {
+      seq: 195,
+      group_id: "g1",
+      at,
+      payload: { type: "post_created", data: makepost("p1", 1) },
+    },
+    {
+      seq: 196,
+      group_id: "g1",
+      at,
+      payload: { type: "turn_delta", data: { lease_id: "l1", delta: "?" } },
+    },
+  ]);
+  expect(mixed.output.l1).toBe("hi!?");
+  expect(mixed.posts.map((row) => row.seq)).toEqual([1]);
+});
+
+it("flushes peak sse burst counts and byte totals on rollover and close", () => {
+  const sockets: Socket[] = [];
+  class Socket {
+    onopen = () => {};
+    onmessage = (frame: { data: string }) => void frame;
+    onerror = () => {};
+    onclose = () => {};
+    close = vi.fn();
+    constructor(readonly url: URL) {
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  const onburst = vi.fn();
+  const stream = new EventStream(base, 0, "ws", vi.fn(), {
+    burstlimit: 40,
+    burstwindow: 1000,
+    hooks: { onburst },
+  });
+  const off = stream.subscribe(() => {});
+  let expectedbytes = 0;
+  for (let seq = 1; seq <= 191; seq += 1) {
+    const raw = JSON.stringify({ seq, payload: { type: "turn_delta", data: { lease_id: "l1", delta: "a" } } });
+    expectedbytes += raw.length;
+    sockets[0].onmessage({ data: raw });
+  }
+  off();
+  const calls = onburst.mock.calls;
+  expect(calls.length).toBeGreaterThanOrEqual(4);
+  const last = calls[calls.length - 1];
+  expect(last[0]).toBe(191);
+  expect(last[2]).toBe(expectedbytes);
+  expect(last[3]).toBeGreaterThanOrEqual(0);
 });

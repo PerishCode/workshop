@@ -1,12 +1,46 @@
 use super::*;
 use std::process::Stdio;
 const LABEL: &str = "test.workshop.daemon";
+fn diagnostic_line(entry: &Value) -> String {
+    let metrics = [
+        ("duration_ms", entry["duration_ms"].as_u64()),
+        ("count", entry["count"].as_u64()),
+        ("bytes", entry["bytes"].as_u64()),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| {
+        value
+            .filter(|value| *value != 0)
+            .map(|value| format!(" {name}={value}"))
+    })
+    .collect::<String>();
+    let route = entry["route"]
+        .as_str()
+        .map_or(String::new(), |value| format!(" route={value}"));
+    let detail = entry["detail"]
+        .as_str()
+        .map_or(String::new(), |v| format!(" {v}"));
+    format!(
+        "\n{} {}{}{}{}",
+        entry["at"].as_str().unwrap_or(""),
+        entry["kind"].as_str().unwrap_or(""),
+        route,
+        metrics,
+        detail
+    )
+}
 #[derive(Subcommand)]
 pub enum Daemon {
     Up,
     Down,
     Status,
     Logs,
+    Diag {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        kind: Option<String>,
+    },
     Upgrade {
         #[arg(long)]
         force: bool,
@@ -148,6 +182,48 @@ pub fn up(dir: &Path) -> Result<()> {
 pub async fn execute(cli: &Cli, dir: &Path, action: &Daemon) -> Result {
     match action {
         Daemon::Logs => return Ok(json!(fs::read_to_string(dir.join("daemon.log"))?)),
+        Daemon::Diag { limit, kind } => {
+            let client = client::Client::new(cli, dir)?;
+            let mut path = format!("diagnostics/client?limit={}", (*limit).clamp(1, 500));
+            if kind
+                .as_ref()
+                .is_some_and(|kind| !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            {
+                return Err("invalid diagnostic kind".into());
+            }
+            if let Some(kind) = kind {
+                path.push_str("&kind=");
+                path.push_str(kind);
+            }
+            let result = client.get(&path).await?;
+            if cli.json {
+                return Ok(result);
+            }
+            let entries = result["entries"].as_array().map_or(0, Vec::len);
+            let mut counts = std::collections::BTreeMap::new();
+            for kind in result["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["kind"].as_str())
+            {
+                *counts.entry(kind).or_insert(0usize) += 1;
+            }
+            let summary = counts
+                .into_iter()
+                .map(|(kind, count)| format!("{kind}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let path = result["path"].as_str().unwrap_or("");
+            let mut output = format!("path: {path}\nentries: {entries}");
+            if !summary.is_empty() {
+                output.push_str(&format!("\nby kind: {summary}"));
+            }
+            for entry in result["entries"].as_array().into_iter().flatten() {
+                output.push_str(&diagnostic_line(entry));
+            }
+            return Ok(json!(output));
+        }
         Daemon::Down => {
             down()?;
             return Ok(json!({"stopped":true}));

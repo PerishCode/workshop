@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { render } from "svelte/server";
+import { Batcher } from "@/recorder";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkshopClient, empty, type Daemonstatus } from "@workshop/client";
 import App from "@/App.svelte";
@@ -300,7 +301,7 @@ it("loads daemon, groups, templates, harnesses, dashboard, details and turn hist
     upgrade_available: false,
     binary_changed: false,
     web_changed: false,
-    upgrade_state: "idle",
+    upgrade_state: "idle" as const,
     active_agents: 2,
     busy_agents: 1,
     busy_names: ["Ada"],
@@ -413,4 +414,87 @@ it("renders header navigation and empty panels for an inactive group", () => {
   expect(parsehash("#/dashboard")).toEqual({ surface: "dashboard", group: "", agent: "" });
   expect(formathash({ surface: "templates", group: "g1", agent: "a1" })).toBe("#/templates");
   expect(parsehash("")).toEqual({ surface: "group", group: "", agent: "" });
+});
+
+it("coalesces burst stream events into one frame flush and resets seq on reboot", async () => {
+  vi.useFakeTimers();
+  const applied: number[] = [];
+  const flushes: Array<{ count: number; bytes: number; parsems: number }> = [];
+  const batch = new Batcher({
+    delay: 16,
+    apply: (events) => void applied.push(...events.map((e) => e.seq)),
+    onflush: (count, elapsed, stats) => {
+      void elapsed;
+      flushes.push({ count, bytes: stats.bytes, parsems: stats.parsems });
+    },
+  });
+  const base = {
+    group_id: null,
+    at: "2026-12-22T09:00:00Z",
+    payload: {
+      type: "wake_changed" as const,
+      data: {
+        id: "w",
+        group_id: "g",
+        agent_id: null,
+        wake_at: "",
+        note: "",
+        status: "cancelled" as const,
+        created_at: "",
+        fired_at: null,
+      },
+    },
+  };
+  batch.push({ ...base, seq: 1 }, 100, 0.5);
+  batch.push({ ...base, seq: 2 }, 200, 1.0);
+  batch.push({ ...base, seq: 3 }, 300, 1.5);
+  expect(applied).toEqual([]);
+  vi.advanceTimersByTime(16);
+  expect(applied).toEqual([1, 2, 3]);
+  expect(flushes).toEqual([{ count: 3, bytes: 600, parsems: 3 }]);
+  batch.push({ ...base, seq: 4 });
+  batch.clear();
+  vi.runAllTimers();
+  expect(applied).toEqual([1, 2, 3]);
+  vi.useRealTimers();
+
+  const daemon = {
+    status: "ready" as const,
+    version: "0.1.0",
+    host: "h",
+    harnesses: [],
+    boot_id: "boot-2",
+    pid: 2,
+    started_at: "",
+    upgrade_available: false,
+    binary_changed: false,
+    web_changed: false,
+    upgrade_state: "idle" as const,
+    active_agents: 0,
+    busy_agents: 0,
+    busy_names: [],
+    upgrade_error: null,
+    event_seq: 5,
+  };
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith("/health")) return Response.json(daemon);
+    if (url.endsWith("/groups")) return Response.json({ groups: [] });
+    if (url.endsWith("/templates")) return Response.json({ templates: [] });
+    if (url.endsWith("/providers")) return Response.json({ providers: [] });
+    if (url.endsWith("/harnesses")) return Response.json({ harnesses: [] });
+    if (url.includes("/dashboard"))
+      return Response.json({ dashboard: { fleet: {}, usage: {}, efficiency: {}, quality: {} } });
+    if (url.endsWith("/settings/hint")) return Response.json({ hint: null });
+    if (url.endsWith("/preferences")) return Response.json({ preferences: null });
+    if (url.endsWith("/settings/secretary"))
+      return Response.json({ secretary: { group_id: null, alert_on_decide: true } });
+    if (url.includes("/interactions")) return Response.json({ interactions: [] });
+    if (url.endsWith("/charter")) return Response.json({ charter: null });
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const prev = { ...empty(), seq: 99, daemon: { ...daemon, boot_id: "boot-1", event_seq: 99 } };
+  const loaded = await load(new WorkshopClient("https://workshop.perish"), prev);
+  expect(loaded.data.seq).toBe(5);
+  vi.unstubAllGlobals();
 });

@@ -260,3 +260,90 @@ export interface Dashboard {
   "canary_comparison"?: Canarycomparison;
   "tier_overprovisioning_alerts"?: Tieralert[];
 }
+
+export type Diagkind =
+  | "jank"
+  | "freeze"
+  | "longtask"
+  | "sse_disconnect"
+  | "sse_reconnect"
+  | "sse_error"
+  | "sse_burst"
+  | "boot_change"
+  | "web_change"
+  | "snapshot_fetch"
+  | "snapshot_apply"
+  | "reload"
+  | "error"
+  | "breadcrumb";
+
+export interface Diagevent {
+  at: string;
+  kind: Diagkind;
+  "duration_ms"?: number;
+  bytes?: number;
+  count?: number;
+  route?: string;
+  "boot_id"?: string;
+  "web_version"?: string;
+  detail?: string;
+}
+
+export interface Diagbatch {
+  "session_id": string;
+  "client_version"?: string;
+  "boot_id"?: string;
+  "web_version"?: string;
+  route?: string;
+  events: Diagevent[];
+}
+
+export interface Diagreceipt {
+  accepted: number;
+  "total_stored": number;
+  path: string;
+}
+
+export interface Diagoptions {
+  token?: string;
+  signal?: AbortSignal;
+  timeout?: number;
+  keepalive?: boolean;
+}
+
+export async function diagnostics(base: string, batch: Diagbatch, options: Diagoptions = {}): Promise<Diagreceipt> {
+  const headers = new Headers({ Accept: "application/json", "Content-Type": "application/json" });
+  if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  const url = base.replace(/\/$/, "") + "/api/v1/diagnostics/client";
+  const timeout = options.timeout ?? 5000;
+  const timed = timeout > 0 && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeout) : undefined;
+  const signal =
+    options.signal && timed && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([options.signal, timed])
+      : (options.signal ?? timed);
+  const response = await fetch(url, {
+    credentials: "include",
+    headers,
+    method: "POST",
+    body: JSON.stringify(batch),
+    signal,
+    keepalive: options.keepalive,
+  });
+  const raw = await response.text();
+  let value: unknown;
+  try {
+    value = raw ? JSON.parse(raw) : undefined;
+  } catch {
+    value = raw;
+  }
+  if (!response.ok) {
+    const obj = value as { error?: { message?: string } | string; message?: string } | undefined;
+    const msg =
+      (typeof obj?.error === "object" ? obj.error?.message : undefined) ??
+      obj?.message ??
+      (typeof obj?.error === "string" ? obj.error : undefined) ??
+      response.statusText;
+    throw new Error(typeof msg === "string" && msg ? msg : `HTTP ${response.status}`);
+  }
+  return value as Diagreceipt;
+}

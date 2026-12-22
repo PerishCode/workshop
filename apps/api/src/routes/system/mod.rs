@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 pub mod assets;
+pub mod diagnostics;
 pub mod feedback;
 pub mod health;
 pub mod open;

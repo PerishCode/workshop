@@ -7,6 +7,7 @@ import Header from "@/lib/components/Header.svelte";
 import Upgrade from "@/lib/components/Upgrade.svelte";
 import { fixture } from "@/lib/fixture";
 import { jumptelemetry, navnext } from "@/lib/route";
+import { clearreload, guardreload, safereload, singleflight } from "@/lib/daemon";
 import { reconnect, Store, view } from "@/lib/store";
 import Groupchat from "@/views/Groupchat.svelte";
 import Groupdash from "@/views/Groupdash.svelte";
@@ -456,4 +457,38 @@ it("ships zero-FOUC frame-0 boot markup and gates App behind Splash until initia
   expect(appsrc).toContain("let booting = $state(true);");
   expect(appsrc).toContain("booting = false;");
   expect(appsrc).toContain("<Splash");
+});
+
+it("guards reload loops per web_version and deduplicates concurrent reconnect/load calls", async () => {
+  clearreload();
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+    clear: () => map.clear(),
+    key: () => null,
+    length: 0,
+  };
+  const reload = vi.fn();
+  expect(safereload("v2", { storage, now: 1000, reload })).toBe(true);
+  expect(safereload("v2", { storage, now: 2000, reload })).toBe(false);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(guardreload("v2", { storage, now: 62000 })).toBe(true);
+  expect(guardreload("v3", { storage, now: 63000 })).toBe(true);
+  expect(guardreload("v4", { storage, now: 64000 })).toBe(false);
+
+  let calls = 0;
+  let done!: () => void;
+  const run = singleflight(() => {
+    calls += 1;
+    return new Promise<void>((resolve) => (done = resolve));
+  });
+  const a = run();
+  const b = run();
+  expect(a).toBe(b);
+  expect(calls).toBe(1);
+  done();
+  await Promise.all([a, b]);
+  clearreload();
 });

@@ -1,4 +1,5 @@
 import { render } from "svelte/server";
+import { Ring, maxbytes, maxentries, scrub } from "@/recorder";
 import { expect, it, vi } from "vitest";
 import Create from "@/lib/components/Create.svelte";
 import Rail from "@/lib/components/Rail.svelte";
@@ -393,4 +394,43 @@ it("enforces Gemini-only Antigravity candidates and validation across Create, Re
   expect(pitpl).toContain("deepseek-reasoner");
   expect(pitpl).not.toContain(agynote);
   expect(pitpl).not.toMatch(/disabled[^>]*>[\s\S]*?Save Template/);
+});
+
+function memstore(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key: string) => map.get(key) ?? null,
+    key: (index: number) => [...map.keys()][index] ?? null,
+    removeItem: (key: string) => void map.delete(key),
+    setItem: (key: string, value: string) => void map.set(key, value),
+  };
+}
+
+it("bounds the localStorage ring buffer, survives reload, scrubs secrets, and acks partially", () => {
+  const storage = memstore();
+  const ring = new Ring(storage, maxentries, maxbytes);
+  for (let i = 0; i < maxentries + 15; i += 1) {
+    ring.push("breadcrumb", { detail: `step-${i} Bearer secret123 token=abc password=xyz` });
+  }
+  expect(ring.size()).toBe(maxentries);
+  const first = ring.peek(1)[0];
+  expect(first.event.detail).toContain("step-15");
+  expect(first.event.detail).not.toContain("secret123");
+  expect(first.event.detail).not.toContain("=abc");
+  expect(first.event.detail).not.toContain("=xyz");
+  expect(scrub("Authorization: Bearer tok_999 cookie=sid123", 64)).toBe("Authorization=[redacted] cookie=[redacted]");
+  const ackids = ring.peek(10).map((row) => row.id);
+  const fresh = ring.push("freeze", { duration_ms: 2500, detail: "hard_stall" });
+  expect(ring.ack(ackids)).toBe(9);
+  const reloaded = new Ring(storage, maxentries, maxbytes);
+  expect(reloaded.size()).toBe(71);
+  expect(reloaded.peek(100).some((row) => row.id === fresh.id)).toBe(true);
+  reloaded.checkpoint({ at: "2026-12-22T09:00:00Z", route: "#/board", stalled: true, duration_ms: 3100 });
+  const after = new Ring(storage, maxentries, maxbytes);
+  expect(after.take()?.duration_ms).toBe(3100);
+  expect(after.take()).toBeUndefined();
 });

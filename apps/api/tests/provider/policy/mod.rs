@@ -1,4 +1,5 @@
 use super::*;
+mod diagnostics;
 use reqwest::Method;
 use time::OffsetDateTime;
 use workshop_core::*;
@@ -8,7 +9,6 @@ fn authed(env: &Env, method: Method, path: &str, token: &str) -> RequestBuilder 
         .request(method, format!("{}/{path}", env.api))
         .bearer_auth(token)
 }
-
 fn text(v: &Value, key: &str) -> String {
     v.pointer(key).unwrap().as_str().unwrap().to_string()
 }

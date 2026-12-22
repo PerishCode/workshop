@@ -47,9 +47,13 @@ pub(crate) fn start(
     caller: Option<&Agent>,
     req: &Start,
 ) -> Api<(Hop, InteractionRoute)> {
+    let explicit = matches!(
+        req.target,
+        Some(InteractionTarget::Secretary | InteractionTarget::Leader)
+    ) || req.route == Some(InteractionRoute::Escalate);
     let direct = req.target == Some(InteractionTarget::Operator)
         || req.route == Some(InteractionRoute::Direct)
-        || req.priority == InteractionPriority::Critical;
+        || (req.priority == InteractionPriority::Critical && !explicit);
     if direct {
         return Ok((
             (InteractionTarget::Operator, None),

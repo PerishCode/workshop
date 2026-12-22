@@ -1,4 +1,5 @@
 import { empty, type Dashboard, type Harnessinfo, type Snapshot, type WorkshopClient } from "@workshop/client";
+import { estimatesize, getrecorder } from "../recorder";
 
 export interface Loaded {
   data: Snapshot;
@@ -7,7 +8,27 @@ export interface Loaded {
   focus?: { id: string; dashboard: Dashboard };
 }
 
+async function pool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const count = Math.min(Math.max(1, limit), items.length);
+  const worker = async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await run(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: count }, worker));
+  return results;
+}
+
+function nowms(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
 export async function load(api: WorkshopClient, previous = empty(), active?: string): Promise<Loaded> {
+  const started = nowms();
   const [daemon, { groups }, { templates }, { providers }, { harnesses }, { dashboard }, hint, preferences] =
     await Promise.all([
       api.health(),
@@ -20,21 +41,24 @@ export async function load(api: WorkshopClient, previous = empty(), active?: str
       api.getPreferences().catch(() => null),
     ]);
   const focus = active && groups.some((row) => row.id === active) ? active : groups[0]?.id;
-  const scoped = focus ? api.getDashboard(focus).catch(() => null) : null;
-  const [details, scopedboard] = await Promise.all([
-    Promise.all(
-      groups.map((row) =>
-        row.id === focus ? api.getGroup(row.id) : api.getGroup(row.id, { turnsLimit: 0, postsLimit: 0 }),
-      ),
+  const scoped = focus ? api.getDashboard(focus).catch(() => null) : Promise.resolve(null);
+  const [details, scopedboard, secretary, interactions, charter] = await Promise.all([
+    pool(groups, 6, (row) =>
+      row.id === focus ? api.getGroup(row.id) : api.getGroup(row.id, { turnsLimit: 0, postsLimit: 0 }),
     ),
     scoped,
+    api.getSecretaryConfig().catch(() => ({ group_id: null, alert_on_decide: true })),
+    api.listInteractions({ limit: 100 }).catch(() => []),
+    api.getCharter().catch(() => null),
   ]);
-  const secretary = await api.getSecretaryConfig().catch(() => ({ group_id: null, alert_on_decide: true }));
-  const interactions = await api.listInteractions({ limit: 100 }).catch(() => []);
-  const charter = await api.getCharter().catch(() => null);
+  const rebooted = Boolean(previous.daemon?.boot_id && daemon.boot_id && previous.daemon.boot_id !== daemon.boot_id);
+  const nextseq =
+    rebooted && typeof daemon.event_seq === "number" && daemon.event_seq < previous.seq
+      ? daemon.event_seq
+      : Math.max(previous.seq, daemon.event_seq ?? 0);
   const data: Snapshot = {
     ...previous,
-    seq: Math.max(previous.seq, daemon.event_seq ?? 0),
+    seq: nextseq,
     daemon,
     hint: hint?.hint ?? previous.hint,
     preferences: preferences?.preferences ?? previous.preferences,
@@ -90,6 +114,14 @@ export async function load(api: WorkshopClient, previous = empty(), active?: str
     }
   }
   data.history.sort((a, b) => a.started_at.localeCompare(b.started_at));
+  const elapsed = Math.round(Math.max(0, nowms() - started));
+  getrecorder()?.record("snapshot_fetch", {
+    "duration_ms": elapsed,
+    bytes: estimatesize(data),
+    count: details.length,
+    "boot_id": daemon.boot_id,
+    "web_version": daemon.web_version ?? undefined,
+  });
   return {
     data,
     harnesses,

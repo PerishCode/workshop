@@ -118,9 +118,20 @@ export function reordergroups(groups: Group[], ids: string[]) {
     });
 }
 
-function putturn(rows: Turn[], row: Turn) {
-  return put(rows, row).sort((a, b) => a.started_at.localeCompare(b.started_at));
+function upsert<T extends { id: string }>(rows: T[], row: T, cmp: (a: T, b: T) => number) {
+  const index = rows.findIndex((item) => item.id === row.id);
+  if (index >= 0) {
+    const next = rows.with(index, row);
+    return cmp(rows[index], row) === 0 ? next : next.sort(cmp);
+  }
+  const last = rows.at(-1);
+  if (!last || cmp(row, last) >= 0) return [...rows, row];
+  return [...rows, row].sort(cmp);
 }
+const cmpturn = (a: Turn, b: Turn) => a.started_at.localeCompare(b.started_at);
+const cmppost = (a: Post, b: Post) => a.seq - b.seq;
+const putturn = (rows: Turn[], row: Turn) => upsert(rows, row, cmpturn);
+const putpost = (rows: Post[], row: Post) => upsert(rows, row, cmppost);
 
 export function mergeturn(prev: Turn | undefined, incoming: Turn): Turn {
   if (!prev) return incoming;
@@ -156,39 +167,31 @@ export function mergeposts(rows: Post[], incoming: Post[]): Post[] {
 
 export type Pagemode = "init" | "older" | "newer";
 
+function setwin(map: Record<string, Window>, key: string, mode: Pagemode, busy: boolean): Record<string, Window> {
+  const cur = map[key] ?? emptywindow();
+  return { ...map, [key]: mode === "newer" ? { ...cur, loadingnewer: busy } : { ...cur, loadingolder: busy } };
+}
 export function setturnloading(snapshot: Snapshot, agent: string, mode: Pagemode, busy: boolean): Snapshot {
-  const cur = snapshot.turnwindows[agent] ?? emptywindow();
-  const next = mode === "newer" ? { ...cur, loadingnewer: busy } : { ...cur, loadingolder: busy };
-  return { ...snapshot, turnwindows: { ...snapshot.turnwindows, [agent]: next } };
+  return { ...snapshot, turnwindows: setwin(snapshot.turnwindows, agent, mode, busy) };
+}
+export function setpostloading(snapshot: Snapshot, group: string, mode: Pagemode, busy: boolean): Snapshot {
+  return { ...snapshot, postwindows: setwin(snapshot.postwindows, group, mode, busy) };
 }
 
-export function setpostloading(snapshot: Snapshot, group: string, mode: Pagemode, busy: boolean): Snapshot {
-  const cur = snapshot.postwindows[group] ?? emptywindow();
-  const next = mode === "newer" ? { ...cur, loadingnewer: busy } : { ...cur, loadingolder: busy };
-  return { ...snapshot, postwindows: { ...snapshot.postwindows, [group]: next } };
+function resetwins(source: Record<string, Window>): [Record<string, Window>, boolean] {
+  let changed = false;
+  const out: Record<string, Window> = {};
+  for (const [key, win] of Object.entries(source)) {
+    out[key] = win.loadingolder || win.loadingnewer ? { ...win, loadingolder: false, loadingnewer: false } : win;
+    if (out[key] !== win) changed = true;
+  }
+  return [out, changed];
 }
 
 export function clearloading(snapshot: Snapshot): Snapshot {
-  let changed = false;
-  const turnwindows: Record<string, Window> = {};
-  for (const [key, win] of Object.entries(snapshot.turnwindows)) {
-    if (win.loadingolder || win.loadingnewer) {
-      changed = true;
-      turnwindows[key] = { ...win, loadingolder: false, loadingnewer: false };
-    } else {
-      turnwindows[key] = win;
-    }
-  }
-  const postwindows: Record<string, Window> = {};
-  for (const [key, win] of Object.entries(snapshot.postwindows)) {
-    if (win.loadingolder || win.loadingnewer) {
-      changed = true;
-      postwindows[key] = { ...win, loadingolder: false, loadingnewer: false };
-    } else {
-      postwindows[key] = win;
-    }
-  }
-  return changed ? { ...snapshot, turnwindows, postwindows } : snapshot;
+  const [turnwindows, a] = resetwins(snapshot.turnwindows);
+  const [postwindows, b] = resetwins(snapshot.postwindows);
+  return a || b ? { ...snapshot, turnwindows, postwindows } : snapshot;
 }
 
 function nextwindow(
@@ -199,35 +202,10 @@ function nextwindow(
   newer: boolean,
   mode: Pagemode,
 ): Window {
-  if (mode === "init") {
-    return {
-      oldest,
-      newest,
-      hasolder: older,
-      hasnewer: newer,
-      loadingolder: false,
-      loadingnewer: false,
-      loaded: true,
-    };
-  }
-  if (mode === "older") {
-    return {
-      ...cur,
-      oldest: oldest ?? cur.oldest,
-      newest: cur.newest ?? newest,
-      hasolder: older,
-      loadingolder: false,
-      loaded: true,
-    };
-  }
-  return {
-    ...cur,
-    oldest: cur.oldest ?? oldest,
-    newest: newest ?? cur.newest,
-    hasnewer: newer,
-    loadingnewer: false,
-    loaded: true,
-  };
+  const base = { ...cur, loadingolder: false, loadingnewer: false, loaded: true };
+  if (mode === "init") return { ...base, oldest, newest, hasolder: older, hasnewer: newer };
+  if (mode === "older") return { ...base, oldest: oldest ?? cur.oldest, newest: cur.newest ?? newest, hasolder: older };
+  return { ...base, oldest: cur.oldest ?? oldest, newest: newest ?? cur.newest, hasnewer: newer };
 }
 
 export function applyturnpage(snapshot: Snapshot, agent: string, page: Turnpage, mode: Pagemode): Snapshot {
@@ -395,7 +373,7 @@ function apply(snapshot: Snapshot, event: Envelope): Snapshot {
       break;
     }
     case "post_created": {
-      next.posts = put(next.posts, data).sort((a, b) => a.seq - b.seq);
+      next.posts = putpost(next.posts, data);
       const updated = advancepost(next.postwindows[data.group_id], data.seq);
       if (updated) next.postwindows = { ...next.postwindows, [data.group_id]: updated };
       break;
@@ -438,4 +416,81 @@ function apply(snapshot: Snapshot, event: Envelope): Snapshot {
   return next;
 }
 
-export { apply as applyEvent };
+function applybatch(snapshot: Snapshot, events: Envelope[]): Snapshot {
+  if (!events.length) return snapshot;
+  const fresh = events.filter((event) => event.seq > snapshot.seq);
+  if (!fresh.length) return snapshot;
+  let next: Snapshot = { ...snapshot };
+  const cloned = new Set<string>();
+  const toolcloned = new Set<string>();
+  const ensure = <K extends "output" | "tools" | "turns" | "usage" | "history">(key: K): Snapshot[K] => {
+    if (!cloned.has(key)) {
+      cloned.add(key);
+      next[key] = (Array.isArray(next[key]) ? [...next[key]] : { ...next[key] }) as Snapshot[K];
+    }
+    return next[key];
+  };
+  let histmap: Map<string, number> | null = null;
+  let histdirty = false;
+  const indexhist = () => (histmap ??= new Map(next.history.map((row, idx) => [row.id, idx])));
+  const touchturn = (id: string, edit: (turn: Turn) => Turn) => {
+    const current = next.turns[id];
+    if (!current) return;
+    const updated = edit(current);
+    ensure("turns")[id] = updated;
+    const map = indexhist();
+    const pos = map.get(updated.id);
+    const list = ensure("history");
+    if (pos !== undefined) {
+      if (list[pos].started_at !== updated.started_at) histdirty = true;
+      list[pos] = updated;
+      return;
+    }
+    const last = list.at(-1);
+    if (last && updated.started_at < last.started_at) histdirty = true;
+    map.set(updated.id, list.length);
+    list.push(updated);
+  };
+  for (const event of fresh) {
+    if (event.seq <= next.seq) continue;
+    const { type, data } = event.payload;
+    if (type === "turn_delta") {
+      next.seq = event.seq;
+      const out = ensure("output");
+      out[data.lease_id] = (out[data.lease_id] ?? "") + data.delta;
+      touchturn(data.lease_id, (turn) => ({ ...turn, output: turn.output + data.delta }));
+      continue;
+    }
+    if (type === "tool_activity") {
+      next.seq = event.seq;
+      const item = { tool: data.tool, detail: data.detail };
+      const map = ensure("tools");
+      let list = map[data.lease_id];
+      if (!toolcloned.has(data.lease_id)) {
+        toolcloned.add(data.lease_id);
+        list = list ? [...list] : [];
+        map[data.lease_id] = list;
+      }
+      if (list.length >= 64) list.shift();
+      list.push(item);
+      touchturn(data.lease_id, (turn) => ({ ...turn, tools: list }));
+      continue;
+    }
+    if (type === "usage_updated") {
+      next.seq = event.seq;
+      ensure("usage")[data.agent_id] = data.usage;
+      touchturn(data.lease_id, (turn) => ({ ...turn, usage: data.usage }));
+      continue;
+    }
+    if (histdirty) next.history.sort(cmpturn);
+    histdirty = false;
+    next = apply(next, event);
+    cloned.clear();
+    toolcloned.clear();
+    histmap = null;
+  }
+  if (histdirty) next.history.sort(cmpturn);
+  return next;
+}
+
+export { apply as applyEvent, applybatch };

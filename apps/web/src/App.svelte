@@ -52,10 +52,11 @@ import {
   type Sign,
   type Tone,
 } from "@workshop/components";
-import { daemonnote } from "./lib/daemon";
+import { daemonnote, safereload, singleflight, syncconnect } from "./lib/daemon";
 import { formathash, jumptelemetry, navnext, parsehash, type Desk } from "./lib/route";
-import { load, reconnect, Store, view, type Drill, type Upgrademode } from "./lib/store";
+import { load, Store, view, type Drill, type Upgrademode } from "./lib/store";
 import { loaddrafts, savedrafts, type Drafts } from "./lib/drafts";
+import { getrecorder } from "./recorder";
 import { groupretired, isleader, tagsign, usertags } from "./lib/format";
 import { demodashboard, demoharnesses } from "./lib/fixture";
 import { remember } from "./window/swr";
@@ -182,8 +183,8 @@ async function refreshdash(groupid?: string, range?: Dashboardwindow) {
 }
 
 const api = () => new WorkshopClient("", undefined, 8000);
-async function refresh() {
-  if (busy || disposed) return;
+async function loadall() {
+  if (disposed) return;
   busy = true;
   const client = api();
   let loaded;
@@ -192,10 +193,9 @@ async function refresh() {
     warning = "";
   } catch {
     warning = "Cannot reach the workshop daemon.";
-    if (store.api || status === "Demo") {
-      busy = false;
-      return;
-    }
+    if (store.api || status === "Demo") return;
+  } finally {
+    busy = false;
   }
   if (disposed) return;
   store.close();
@@ -205,6 +205,11 @@ async function refresh() {
   data = next.data;
   if (loaded) {
     if (loadedweb === null && loaded.data.daemon?.web_version) loadedweb = loaded.data.daemon.web_version;
+    getrecorder()?.context({
+      base: client.base,
+      boot: loaded.data.daemon?.boot_id,
+      web: loaded.data.daemon?.web_version ?? undefined,
+    });
     liveharnesses = loaded.harnesses;
     livedashboard = loaded.dashboard;
     if (loaded.focus) remember(loaded.focus.id, "all", loaded.focus.dashboard);
@@ -217,20 +222,15 @@ async function refresh() {
     if (online && prev === "Reconnecting" && store === next) void sync(next);
   });
   booting = false;
-  busy = false;
 }
-
-async function sync(target: Store) {
+const refresh = singleflight(loadall);
+const runonce = syncconnect();
+const sync = (target: Store) => {
   if (!target.api || disposed || store !== target) return;
-  try {
-    const result = await reconnect(target.api, target.data.daemon, refresh, notify, (latest) => {
-      if (store === target) target.change({ type: "daemon_changed", data: latest });
-    });
-    if (result.reload) stale = true;
-  } catch {
-    return;
-  }
-}
+  const apply = (latest: typeof target.data.daemon) =>
+    latest && store === target && target.change({ type: "daemon_changed", data: latest });
+  void runonce(target.api, target.data.daemon, refresh, notify, apply, () => (stale = true));
+};
 
 async function runupgrade(task: () => Promise<unknown>) {
   if (upgrading) return;
@@ -281,7 +281,7 @@ const dismiss = (id: string) => (notes = notes.filter((note) => note.id !== id))
 const selectdashtab = (next: Dashtab) => (dashtab = next);
 const trigger = (mode: Upgrademode = false) => runupgrade(() => store.upgrade(mode));
 const cancelupgrade = () => runupgrade(() => store.cancelupgrade());
-const reloadpage = () => globalThis.location?.reload?.();
+const reloadpage = () => void safereload(data.daemon?.web_version ?? undefined);
 
 const pick = (id: string) => selectdesk("group", id);
 const newgroup = (parent = "") => ((parentid = parent), (modal = "group"));
@@ -317,6 +317,11 @@ $effect(() => {
     tab: surface === "dashboard" ? activedashtab : undefined,
   });
   if (next && globalThis.location.hash !== next) globalThis.history.replaceState(null, "", next);
+  getrecorder()?.context({
+    route: next || globalThis.location.hash || "#/",
+    boot: data.daemon?.boot_id,
+    web: data.daemon?.web_version ?? undefined,
+  });
 });
 
 $effect(() => {

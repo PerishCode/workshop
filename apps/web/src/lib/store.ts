@@ -1,15 +1,4 @@
-import {
-  applyEvent,
-  applypostpage,
-  applyturnpage,
-  clearloading,
-  EventStream,
-  reordergroups,
-  setpostloading,
-  setturnloading,
-  WorkshopClient,
-} from "@workshop/client";
-import type * as wire from "@workshop/client";
+import * as wire from "@workshop/client";
 export { load, type Loaded } from "./load";
 import { at, demodashboard, demodaemon, demoharnesses, demoquota, fixture } from "./fixture";
 import { demoprobe } from "../dock/demo";
@@ -21,9 +10,10 @@ import { active, systags } from "./format";
 import { filter, options, view } from "../chat/view";
 export { filter, options, view };
 import { reconnect, type Reconnect, type Upgrademode, upgradeplan } from "./daemon";
+import { attachstream, getrecorder, type Streamhandle } from "../recorder";
 export { reconnect, type Reconnect, type Upgrademode };
 export class Store {
-  private stream?: EventStream;
+  private live?: Streamhandle;
   private serial = 0;
   private epoch = 0;
   private prefseq = 0;
@@ -31,7 +21,7 @@ export class Store {
   private aborts = new Map<string, AbortController>();
   constructor(
     public data = fixture(),
-    readonly api?: WorkshopClient,
+    readonly api?: wire.WorkshopClient,
     readonly publish: (data: wire.Snapshot) => void = () => {},
     readonly notify: (message: string, error?: boolean) => void = () => {},
   ) {}
@@ -41,11 +31,18 @@ export class Store {
   listen(status: (online: boolean) => void) {
     if (!this.api) return;
     this.close();
-    this.stream = new EventStream(this.api.base, this.data.seq, "ws", status);
-    this.stream.subscribe((event) => this.publish((this.data = applyEvent(this.data, event))));
+    const apply = (events: wire.Envelope[]) => {
+      const next = wire.applybatch(this.data, events);
+      if (next !== this.data) this.publish((this.data = next));
+    };
+    this.live = attachstream(this.api.base, this.data.seq, status, apply, getrecorder);
+  }
+  resync(seq: number) {
+    this.live?.resync(seq);
   }
   close() {
-    this.stream?.close();
+    this.live?.close();
+    this.live = undefined;
     for (const controller of this.aborts.values()) controller.abort();
     this.aborts.clear();
   }
@@ -55,7 +52,7 @@ export class Store {
     this.epoch += 1;
     for (const controller of this.aborts.values()) controller.abort();
     this.aborts.clear();
-    const cleaned = clearloading(this.data);
+    const cleaned = wire.clearloading(this.data);
     if (cleaned !== this.data) this.publish((this.data = cleaned));
   }
   private async fetchturns(group: string, agent: string, query: wire.Turnquery, mode: wire.Pagemode) {
@@ -65,15 +62,15 @@ export class Store {
     const stamp = this.epoch;
     const controller = new AbortController();
     this.aborts.set(key, controller);
-    this.publish((this.data = setturnloading(this.data, agent, mode, true)));
+    this.publish((this.data = wire.setturnloading(this.data, agent, mode, true)));
     try {
       const page = await this.api.getTurns(group, { agent_id: agent, limit: 30, ...query, signal: controller.signal });
       if (stamp !== this.epoch) return false;
-      this.publish((this.data = applyturnpage(this.data, agent, page, mode)));
+      this.publish((this.data = wire.applyturnpage(this.data, agent, page, mode)));
       return true;
     } catch (error) {
       if (stamp === this.epoch && !controller.signal.aborted) {
-        this.publish((this.data = setturnloading(this.data, agent, mode, false)));
+        this.publish((this.data = wire.setturnloading(this.data, agent, mode, false)));
         this.notify(error instanceof Error ? error.message : String(error), true);
       }
       return false;
@@ -88,15 +85,15 @@ export class Store {
     const stamp = this.epoch;
     const controller = new AbortController();
     this.aborts.set(key, controller);
-    this.publish((this.data = setpostloading(this.data, group, mode, true)));
+    this.publish((this.data = wire.setpostloading(this.data, group, mode, true)));
     try {
       const page = await this.api.getPosts(group, { limit: 50, ...query, signal: controller.signal });
       if (stamp !== this.epoch) return false;
-      this.publish((this.data = applypostpage(this.data, group, page, mode)));
+      this.publish((this.data = wire.applypostpage(this.data, group, page, mode)));
       return true;
     } catch (error) {
       if (stamp === this.epoch && !controller.signal.aborted) {
-        this.publish((this.data = setpostloading(this.data, group, mode, false)));
+        this.publish((this.data = wire.setpostloading(this.data, group, mode, false)));
         this.notify(error instanceof Error ? error.message : String(error), true);
       }
       return false;
@@ -135,14 +132,16 @@ export class Store {
     return this.fetchposts(group, { after: win.newest }, "newer");
   }
   change(payload: wire.Payload) {
+    this.live?.batch.flush();
     const seq = this.data.seq;
-    const next = applyEvent(this.data, { seq: seq + 1, group_id: null, at, payload });
+    const next = wire.applyEvent(this.data, { seq: seq + 1, group_id: null, at, payload });
     this.publish((this.data = { ...next, seq }));
   }
   update(edit: (data: wire.Snapshot) => wire.Snapshot) {
+    this.live?.batch.flush();
     this.publish((this.data = edit(this.data)));
   }
-  async run<T>(label: string, live: (api: WorkshopClient) => Promise<T>, demo: () => T, done: (value: T) => void) {
+  async run<T>(label: string, live: (api: wire.WorkshopClient) => Promise<T>, demo: () => T, done: (value: T) => void) {
     try {
       const value = this.api ? await live(this.api) : demo();
       done(value);
@@ -158,7 +157,7 @@ export class Store {
   }
   "updateGroup"(id: string, body: wire.Grouppatch, label = "Group updated") {
     const group = this.data.groups.find((row) => row.id === id);
-    const live = async (api: WorkshopClient) => (await api.updateGroup(id, body)).group;
+    const live = async (api: wire.WorkshopClient) => (await api.updateGroup(id, body)).group;
     return this.run(
       label,
       live,
@@ -248,7 +247,7 @@ export class Store {
   }
   ack(group: string, agent: string, seq: number) {
     const demo = (): wire.Cursor => ({ agent_id: agent, last_seq: seq, updated_at: at });
-    const live = async (api: WorkshopClient) => (await api.updateCursor(group, agent, { last_seq: seq })).cursor;
+    const live = async (api: wire.WorkshopClient) => (await api.updateCursor(group, agent, { last_seq: seq })).cursor;
     return this.run("Cursor updated", live, demo, (data) => this.change({ type: "cursor_updated", data }));
   }
   saveblueprint(body: wire.Blueprint, editing?: wire.Template) {
@@ -304,7 +303,7 @@ export class Store {
       created_at: editing?.created_at ?? at,
       updated_at: at,
     });
-    const sync = (api: WorkshopClient) =>
+    const sync = (api: wire.WorkshopClient) =>
       editing ? api.patchProvider(editing.id, body) : api.createProvider(body as wire.Providerinput);
     return this.run(
       editing ? "Provider updated" : "Provider created",
@@ -380,10 +379,10 @@ export class Store {
   }
   "reorderGroups"(ids: string[]) {
     const previous = this.data.groups;
-    this.publish((this.data = { ...this.data, groups: reordergroups(this.data.groups, ids) }));
-    const live = async (api: WorkshopClient) => (await api.reorderGroups(ids)).groups;
+    this.publish((this.data = { ...this.data, groups: wire.reordergroups(this.data.groups, ids) }));
+    const live = async (api: wire.WorkshopClient) => (await api.reorderGroups(ids)).groups;
     const done = (groups: wire.Group[]) => this.change({ type: "groups_reordered", data: { groups } });
-    return this.run("Groups reordered", live, () => reordergroups(previous, ids), done).then((ok) => {
+    return this.run("Groups reordered", live, () => wire.reordergroups(previous, ids), done).then((ok) => {
       if (!ok) this.publish((this.data = { ...this.data, groups: previous }));
       return ok;
     });
@@ -473,13 +472,13 @@ export class Store {
       (res) => this.notify(`已投递 @${res.agent_name || chosen?.name || "forge"}`),
     );
   }
-  patchdispatch(id: string, body: Parameters<WorkshopClient["patchDispatch"]>[1]) {
-    const live = (api: WorkshopClient) => api.patchDispatch(id, body);
+  patchdispatch(id: string, body: Parameters<wire.WorkshopClient["patchDispatch"]>[1]) {
+    const live = (api: wire.WorkshopClient) => api.patchDispatch(id, body);
     const demo = () => ({ id, ...body }) as wire.Dispatch;
     return this.run("Dispatch updated", live, demo, (data) => this.change({ type: "dispatch_changed", data }));
   }
   cancelwake(groupid: string, wakeid: string) {
-    const live = (api: WorkshopClient) => api.cancelWake(groupid, wakeid);
+    const live = (api: wire.WorkshopClient) => api.cancelWake(groupid, wakeid);
     const demo = () => ({ id: wakeid, group_id: groupid, status: "cancelled" }) as wire.Wakealarm;
     return this.run("Wake alarm cancelled", live, demo, (data) => this.change({ type: "wake_changed", data }));
   }

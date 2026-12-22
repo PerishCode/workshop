@@ -5,18 +5,36 @@ use workshop_core::{REDACTED, extract_redacted, parse_path, secret_paths};
 
 #[derive(Subcommand)]
 pub enum Interact {
+    #[command(
+        after_help = "Put known context facts in --fact (read-only display). Use --options or --schema only for choices or defaulted parameters the recipient must decide."
+    )]
     Create {
         #[arg(long, allow_hyphen_values = true)]
         title: String,
         #[arg(
             long,
-            conflicts_with = "schema_file",
-            required_unless_present = "schema_file"
+            conflicts_with_all = ["schema_file", "options"],
+            help = "JSON schema for decisions only (put read-only context in --fact)"
         )]
         schema: Option<String>,
-        #[arg(long, value_name = "PATH")]
+        #[arg(
+            long,
+            value_name = "PATH",
+            conflicts_with_all = ["schema", "options"],
+            help = "Path to JSON schema for decisions only (put read-only context in --fact)"
+        )]
         schema_file: Option<PathBuf>,
-        #[arg(long = "fact")]
+        #[arg(
+            long,
+            value_name = "CSV",
+            conflicts_with_all = ["schema", "schema_file"],
+            help = "Comma-separated decision options (builds required decision enum + optional note); omit with --schema for default approve/reject"
+        )]
+        options: Option<String>,
+        #[arg(
+            long = "fact",
+            help = "Read-only context fact displayed alongside the decision card"
+        )]
         facts: Vec<String>,
         #[arg(long = "to", value_parser = ["leader", "secretary", "operator"])]
         target: Option<String>,
@@ -236,12 +254,60 @@ fn compact_facts(facts: &[String]) -> Vec<String> {
     out
 }
 
+fn decision_schema(options: Vec<String>) -> Value {
+    json!({
+        "type": "object",
+        "required": ["decision"],
+        "properties": {
+            "decision": {
+                "type": "string",
+                "enum": options
+            },
+            "note": {
+                "type": "string"
+            }
+        }
+    })
+}
+
+fn parse_options(raw: &str) -> std::result::Result<Vec<String>, String> {
+    let mut items = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !items.iter().any(|existing: &String| existing == entry) {
+            items.push(entry.to_string());
+        }
+    }
+    if items.is_empty() {
+        return Err("--options requires at least one non-empty option".into());
+    }
+    if items.len() > 6 {
+        return Err("--options supports at most 6 choices".into());
+    }
+    Ok(items)
+}
+
+fn resolve_schema(
+    schema: Option<&String>,
+    schema_file: Option<&PathBuf>,
+    options: Option<&String>,
+) -> Result {
+    match (schema, schema_file, options) {
+        (Some(_), _, Some(_)) | (_, Some(_), Some(_)) | (Some(_), Some(_), _) => {
+            Err("--schema, --schema-file, and --options are mutually exclusive".into())
+        }
+        (Some(_), None, None) | (None, Some(_), None) => parse(schema, schema_file),
+        (None, None, Some(raw)) => Ok(decision_schema(parse_options(raw)?)),
+        (None, None, None) => Ok(decision_schema(vec!["approve".into(), "reject".into()])),
+    }
+}
+
 pub async fn execute(c: &Client, cmd: &Interact) -> Result {
     match cmd {
         Interact::Create {
             title,
             schema,
             schema_file,
+            options,
             facts,
             target,
             route,
@@ -252,9 +318,10 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
             action,
             group,
         } => {
+            let resolved = resolve_schema(schema.as_ref(), schema_file.as_ref(), options.as_ref())?;
             let mut body = json!({
                 "title": compact_title(title),
-                "schema": parse(schema.as_ref(), schema_file.as_ref())?,
+                "schema": resolved,
                 "facts": compact_facts(facts),
             });
             let parsed: Option<Value> = action
@@ -340,5 +407,44 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
             c.post(&format!("interactions/{id}/cancel"), json!({}))
                 .await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_options_default_and_conflicts() {
+        let custom = "opt_a, opt_b, opt_a, ".to_string();
+        let want_custom = json!({
+            "type": "object",
+            "required": ["decision"],
+            "properties": {
+                "decision": {"type": "string", "enum": ["opt_a", "opt_b"]},
+                "note": {"type": "string"}
+            }
+        });
+        let want_default = json!({
+            "type": "object",
+            "required": ["decision"],
+            "properties": {
+                "decision": {"type": "string", "enum": ["approve", "reject"]},
+                "note": {"type": "string"}
+            }
+        });
+        assert_eq!(
+            resolve_schema(None, None, Some(&custom)).unwrap(),
+            want_custom
+        );
+        assert_eq!(resolve_schema(None, None, None).unwrap(), want_default);
+        let raw = r#"{"type":"object","properties":{"ok":{"type":"boolean"}}}"#.to_string();
+        assert!(resolve_schema(Some(&raw), None, Some(&custom)).is_err());
+        let empty = " , , ".to_string();
+        assert!(resolve_schema(None, None, Some(&empty)).is_err());
+        let many = "a,b,c,d,e,f,g".to_string();
+        assert!(resolve_schema(None, None, Some(&many)).is_err());
+        let path = PathBuf::from("schema.json");
+        assert!(resolve_schema(None, Some(&path), Some(&custom)).is_err());
     }
 }
