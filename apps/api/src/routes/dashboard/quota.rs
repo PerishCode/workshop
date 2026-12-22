@@ -1,4 +1,6 @@
 use super::*;
+use axum::extract::Query;
+use serde::Deserialize;
 use std::{
     path::Path as FsPath,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -8,6 +10,12 @@ use time::format_description::well_known::Rfc3339;
 use tokio::sync::{RwLock, watch};
 
 const PERIOD: Duration = Duration::from_secs(240);
+
+#[derive(Deserialize, Default)]
+pub struct HistoryQuery {
+    limit: Option<usize>,
+    since: Option<String>,
+}
 
 pub struct QuotaCache {
     enabled: bool,
@@ -97,6 +105,7 @@ fn provider(
                 status: "ok".into(),
                 plan: reading.plan,
                 buckets: reading.buckets,
+                credits_balance: reading.credits_balance,
                 ..base
             };
         }
@@ -107,6 +116,7 @@ fn provider(
             status: "stale".into(),
             plan: cached.plan.clone(),
             buckets: cached.buckets.clone(),
+            credits_balance: cached.credits_balance,
             error: Some(fault.message),
             updated_at: cached.updated_at.clone(),
             ..base
@@ -131,7 +141,13 @@ async fn probe_now(app: &App) -> QuotaSnapshot {
     let cache = app.quota.clone();
     let task = tokio::spawn(async move { cache.refresh(&agy, &codex).await });
     match task.await {
-        Ok(snapshot) => snapshot,
+        Ok(snapshot) => {
+            if let Some(at) = snapshot.refreshed_at.as_deref() {
+                let db = app.db.lock().await;
+                let _ = db.save_quota_snapshot(at, &snapshot);
+            }
+            snapshot
+        }
         Err(_) => app.quota.snapshot().await,
     }
 }
@@ -190,6 +206,17 @@ pub fn sweetspot_value(snapshot: &QuotaSnapshot) -> Value {
 pub async fn refresh(app: App) -> Api {
     let snapshot = probe_now(&app).await;
     Ok(Json(json!({"quota": snapshot})))
+}
+
+pub async fn history(State(app): State<App>, mode: Mode, Query(query): Query<HistoryQuery>) -> Api {
+    let db = app.db.lock().await;
+    if !matches!(mode, Mode::Operator) && mode.secretary_member(&db)?.is_none() {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    let snapshots = db.quota_snapshots(query.since.as_deref(), query.limit.unwrap_or(50))?;
+    Ok(Json(
+        json!({"count": snapshots.len(), "snapshots": snapshots}),
+    ))
 }
 
 async fn cycle(app: &App, stop: &mut watch::Receiver<bool>) -> bool {

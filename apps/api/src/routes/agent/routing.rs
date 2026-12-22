@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use guidance::record_tool;
 use std::{fs, path::PathBuf};
 
 fn bad_request(msg: &str) -> Failure {
@@ -145,23 +146,20 @@ pub(super) fn resolve_template(
     input: &Spawn,
     quota: &QuotaSnapshot,
 ) -> Option<String> {
-    if input.template_id.is_some() || input.model.is_some() {
+    if input.template_id.is_some() || input.model.is_some() || input.harness.is_some() {
         return None;
     }
+    let explicit_standard = matches!(input.tier, Some(Tier::Standard | Tier::Heavy));
+    let light_canary = group.has_label("routing:light-canary") && !group.has_label("core-business");
     let preferred = if matches!(
         input.task_kind,
         Some(TaskKind::Investigate | TaskKind::Verify)
     ) {
         ["pi-light", "agy-light", "codex-light"]
-    } else if group.has_label("routing:light-canary") && !group.has_label("core-business") {
-        match input.task_kind {
-            Some(TaskKind::Implement | TaskKind::Repair) => {
-                ["codex-light", "agy-light", "agy-light"]
-            }
-            _ => ["agy-light", "agy-light", "agy-light"],
-        }
+    } else if input.tier == Some(Tier::Light) || (light_canary && !explicit_standard) {
+        guidance::light_pool(quota)
     } else {
-        let remaining = |id: &str| quota_remaining(quota, id);
+        let remaining = |id: &str| guidance::quota_remaining(quota, id);
         if remaining("antigravity") >= remaining("codex") {
             ["agy-standard", "codex-standard", "agy-standard"]
         } else {
@@ -214,112 +212,42 @@ pub(crate) fn leader_template(
     Ok((None, None, None))
 }
 
-fn quota_remaining(quota: &QuotaSnapshot, id: &str) -> f64 {
-    quota
-        .providers
-        .iter()
-        .find(|provider| provider.id == id)
-        .map(|provider| {
-            provider
-                .buckets
-                .iter()
-                .map(|bucket| bucket.remaining_pct)
-                .fold(100.0, f64::min)
-        })
-        .unwrap_or(0.0)
-}
-
-fn step_reminder(db: &Store, agent: &Agent) -> String {
-    let secretary_group = db.get_secretary_config().ok().and_then(|c| c.group_id);
-    let in_secretary = secretary_group == Some(agent.group_id)
-        || agent.tags.iter().any(|t| t.starts_with("secretary:"));
-    if in_secretary {
-        "Step 6 reached. Use workshop scout for read-only investigation, and hand hands-on execution to a leaf worker or workshop secretary dispatch.".into()
-    } else {
-        "Step 6 reached. Spawn/assign a leaf worker via \"workshop agent spawn --template <codex-standard|agy-standard|pi-light>\" + \"workshop task create --assignee <name> --wake\", or run read-only \"workshop scout\".".into()
-    }
-}
-
-pub(crate) fn record_tool(
-    db: &Store,
-    lease_id: LeaseId,
-    tool: &str,
-    detail: &str,
-) -> Api<(bool, Option<(Agent, String)>)> {
-    let target = match db.open_turn(lease_id)? {
-        Some(turn) => Some(turn),
-        None => db.latest_turn(lease_id)?,
-    };
-    let Some(mut turn) = target else {
-        return Ok((false, None));
-    };
-    if turn
-        .tools
-        .last()
-        .is_some_and(|last| last.tool == tool && last.detail == detail)
-    {
-        return Ok((false, None));
-    }
-    turn.tool_count = turn.effective_tool_count().saturating_add(1);
-    if turn.tools.len() >= 64 {
-        let excess = turn.tools.len() - 63;
-        turn.tools.drain(0..excess);
-    }
-    turn.tools.push(ToolTrace {
-        tool: tool.to_string(),
-        detail: detail.to_string(),
-    });
-    let agent = db.get_agent(turn.agent_id)?;
-    let should_steer = matches!(turn.state, TurnState::Started | TurnState::Streaming)
-        && agent
-            .as_ref()
-            .is_some_and(|a| a.is_leader() || a.tags.iter().any(|tag| tag == "secretary:deputy"))
-        && !turn
-            .steers
-            .iter()
-            .any(|item| item.source_ref.as_deref() == Some("guard:step_budget"))
-        && turn.effective_tool_count() >= 6;
-    let steer = if should_steer {
-        let Some(agent) = agent else {
-            db.update_turn(&turn)?;
-            return Ok((true, None));
-        };
-        let reminder = step_reminder(db, &agent);
-        turn.steers.push(TurnSteer {
-            id: TurnId::new().to_string(),
-            origin: TurnOrigin::System,
-            source_label: Some("Step Guard".into()),
-            source_ref: Some("guard:step_budget".into()),
-            text: reminder.clone(),
-            sent_at: Clock::now_utc(),
-            output_offset: Some(turn.output.encode_utf16().count()),
-            tool_index: turn.tools.len(),
-        });
-        Some((agent, reminder))
-    } else {
-        None
-    };
-    db.update_turn(&turn)?;
-    Ok((true, steer))
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::bridge::log::tests::test_app;
 
-    fn seed_agent_turn(app: &App, tags: Vec<String>) -> (GroupId, AgentId, LeaseId) {
+    fn seed_tpl(db: &Store, name: &str, harness: HarnessKind, tier: Tier, model: &str) {
+        if db.find_template(name).unwrap().is_some() {
+            return;
+        }
+        db.create_template(&Template {
+            id: TemplateId::new(),
+            name: name.into(),
+            description: name.into(),
+            provider_id: None,
+            harness,
+            tier,
+            model: model.into(),
+            effort: Effort::Medium,
+            context: String::new(),
+            builtin: false,
+            created_at: Clock::now_utc(),
+            updated_at: Clock::now_utc(),
+        })
+        .unwrap();
+    }
+
+    pub(in crate::routes::agent) fn test_group(labels: Vec<&str>) -> Group {
         let now = Clock::now_utc();
-        let mut db = app.db.blocking_lock();
-        let gid = GroupId::new();
-        db.create_group(&Group {
-            id: gid,
+        Group {
+            id: GroupId::new(),
             parent_group_id: None,
-            title: "Guard".into(),
+            title: "Route".into(),
             goal: None,
             scope: None,
             bylaws_rev: 0,
-            labels: Vec::new(),
+            labels: labels.into_iter().map(str::to_string).collect(),
             leader_agent_id: None,
             status: GroupStatus::Active,
             sort_order: None,
@@ -333,155 +261,137 @@ mod tests {
             last_hint_at: None,
             created_at: now,
             updated_at: now,
-        })
-        .unwrap();
-        let aid = AgentId::new();
-        let lid = LeaseId::new();
-        db.create_agent(&Agent {
-            id: aid,
-            group_id: gid,
-            name: "Seat".into(),
-            tags,
+        }
+    }
+
+    fn provider(id: &str, bucket_id: &str, window: &str, pct: f64) -> QuotaProvider {
+        QuotaProvider {
+            id: id.into(),
+            label: id.into(),
+            status: "ok".into(),
+            buckets: vec![QuotaBucket {
+                id: bucket_id.into(),
+                label: window.into(),
+                window: window.into(),
+                remaining_pct: pct,
+                used_pct: 100.0 - pct,
+                reset_at: None,
+                detail: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn quota(codex_7d: f64, agy_7d: f64) -> QuotaSnapshot {
+        QuotaSnapshot {
+            providers: vec![
+                provider("codex", "c-7d", "7d", codex_7d),
+                provider("antigravity", "gemini-weekly", "weekly", agy_7d),
+            ],
+            refreshed_at: None,
+            refreshing: false,
+        }
+    }
+
+    fn spawn_input(tier: Option<Tier>, kind: Option<TaskKind>) -> Spawn {
+        Spawn {
             template_id: None,
+            template: None,
             provider_id: None,
-            harness: HarnessKind::Codex,
-            tier: Tier::Standard,
-            model: "gpt-5.4".into(),
-            effort: Effort::Medium,
+            provider: None,
+            name: "w".into(),
+            tags: Vec::new(),
+            harness: None,
+            tier,
+            model: None,
+            effort: None,
             context: None,
             cwd: None,
             repo_root: None,
-            branch: None,
             base_branch: None,
-            worktree_path: None,
-            active_lease: None,
-            turn_state: TurnState::Streaming,
-            retired_at: None,
-            retire_reason: None,
-            created_at: now,
-        })
-        .unwrap();
-        db.issue_lease(Lease {
-            id: lid,
-            agent_id: aid,
-            group_id: gid,
-            generation: 0,
-            harness: HarnessKind::Codex,
-            model: "gpt-5.4".into(),
-            token_hash: lid.to_string(),
-            thread_ref: None,
-            charter_rev: 1,
-            bylaws_rev: 0,
-            active: true,
-            started_at: now,
-            ended_at: None,
-        })
-        .unwrap();
-        db.create_turn(&Turn {
-            id: TurnId::new(),
-            group_id: gid,
-            agent_id: aid,
-            lease_id: lid,
-            template_id: None,
-            harness: HarnessKind::Codex,
-            model: "gpt-5.4".into(),
-            state: TurnState::Streaming,
-            origin: TurnOrigin::Human,
-            source_label: None,
-            source_ref: None,
-            prompt: "work".into(),
-            steers: Vec::new(),
-            output: String::new(),
-            tools: Vec::new(),
-            tool_count: 0,
-            usage: TokenUsage::default(),
-            started_at: now,
-            ended_at: None,
-            ops_summary: None,
-            error: None,
-        })
-        .unwrap();
-        (gid, aid, lid)
+            worktree: false,
+            branch: None,
+            worktree_item: None,
+            worktree_target: None,
+            item_id: None,
+            checkout_id: None,
+            task_kind: kind,
+            tier_reason: None,
+        }
     }
 
     #[test]
-    fn record_tool_tracks_over_64_and_steers_non_leaf_once_at_step_6() {
+    fn dual_pool_light_routing_balances_and_never_downgrades_standard() {
         let dir = tempfile::tempdir().unwrap();
         let app = test_app(dir.path());
-        let (_, _, deputy_lease) =
-            seed_agent_turn(&app, vec![SYSTEM_WORKER.into(), "secretary:deputy".into()]);
-        let (_, _, leaf_lease) = seed_agent_turn(&app, vec![SYSTEM_WORKER.into()]);
         let db = app.db.blocking_lock();
+        seed_tpl(
+            &db,
+            "codex-light",
+            HarnessKind::Codex,
+            Tier::Light,
+            "gpt-6.2-sol",
+        );
+        seed_tpl(
+            &db,
+            "agy-light",
+            HarnessKind::Antigravity,
+            Tier::Light,
+            "gemini-helium-medium",
+        );
+        seed_tpl(
+            &db,
+            "codex-standard",
+            HarnessKind::Codex,
+            Tier::Standard,
+            "gpt-6.3-astra",
+        );
+        seed_tpl(
+            &db,
+            "agy-standard",
+            HarnessKind::Antigravity,
+            Tier::Standard,
+            "gemini-helium-high",
+        );
+        let plain = test_group(vec![]);
+        let canary = test_group(vec!["routing:light-canary"]);
+        let core = test_group(vec!["routing:light-canary", "core-business"]);
 
-        let mut steer_hits = 0;
-        for step in 1..=70 {
-            let (recorded, steer) =
-                record_tool(&db, deputy_lease, "read_file", &format!("f{step}.rs")).unwrap();
-            assert!(recorded);
-            if step < 6 {
-                assert!(steer.is_none());
-            } else if step == 6 {
-                let (_, msg) = steer.unwrap();
-                assert!(msg.contains("workshop secretary dispatch"));
-                assert!(msg.contains("workshop scout"));
-                steer_hits += 1;
-            } else {
-                assert!(steer.is_none());
-            }
-        }
-        assert_eq!(steer_hits, 1);
-        let deputy_turn = db.open_turn(deputy_lease).unwrap().unwrap();
-        assert_eq!(deputy_turn.tools.len(), 64);
-        assert_eq!(deputy_turn.tool_count, 70);
-        assert_eq!(deputy_turn.effective_tool_count(), 70);
+        let light = spawn_input(Some(Tier::Light), Some(TaskKind::Implement));
         assert_eq!(
-            deputy_turn
-                .steers
-                .iter()
-                .filter(|s| s.source_ref.as_deref() == Some("guard:step_budget"))
-                .count(),
-            1
+            resolve_template(&db, &plain, &light, &quota(50.0, 50.0)).as_deref(),
+            Some("codex-light")
+        );
+        assert_eq!(
+            resolve_template(&db, &plain, &light, &quota(60.0, 40.0)).as_deref(),
+            Some("codex-light")
+        );
+        assert_eq!(
+            resolve_template(&db, &plain, &light, &quota(30.0, 70.0)).as_deref(),
+            Some("agy-light")
         );
 
-        for step in 1..=10 {
-            let (_, steer) =
-                record_tool(&db, leaf_lease, "read_file", &format!("l{step}.rs")).unwrap();
-            assert!(steer.is_none());
-        }
-        let leaf_turn = db.open_turn(leaf_lease).unwrap().unwrap();
-        assert_eq!(leaf_turn.tool_count, 10);
-        assert!(leaf_turn.steers.is_empty());
-    }
+        let impl_auto = spawn_input(None, Some(TaskKind::Implement));
+        assert_eq!(
+            resolve_template(&db, &canary, &impl_auto, &quota(30.0, 70.0)).as_deref(),
+            Some("agy-light")
+        );
+        assert_eq!(
+            resolve_template(&db, &canary, &impl_auto, &quota(70.0, 30.0)).as_deref(),
+            Some("codex-light")
+        );
+        assert_eq!(
+            resolve_template(&db, &core, &impl_auto, &quota(70.0, 30.0)).as_deref(),
+            Some("codex-standard")
+        );
+        let explicit_std = spawn_input(Some(Tier::Standard), Some(TaskKind::Implement));
+        assert_eq!(
+            resolve_template(&db, &canary, &explicit_std, &quota(70.0, 30.0)).as_deref(),
+            Some("codex-standard")
+        );
 
-    #[test]
-    fn step_budget_reminder_splits_group_leader_and_secretary_seat() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = test_app(dir.path());
-        let (_, _, regular_leader) = seed_agent_turn(&app, vec![SYSTEM_LEADER.into()]);
-        let (sec_gid, _, sec_leader) = seed_agent_turn(&app, vec![SYSTEM_LEADER.into()]);
-        let db = app.db.blocking_lock();
-        db.save_secretary_config(&SecretaryConfig {
-            group_id: Some(sec_gid),
-            ..Default::default()
-        })
-        .unwrap();
-
-        let mut regular_msg = String::new();
-        let mut secretary_msg = String::new();
-        for step in 1..=6 {
-            let reg = record_tool(&db, regular_leader, "read_file", &format!("r{step}.rs"));
-            if let Some((_, msg)) = reg.unwrap().1 {
-                regular_msg = msg;
-            }
-            let sec = record_tool(&db, sec_leader, "read_file", &format!("s{step}.rs"));
-            if let Some((_, msg)) = sec.unwrap().1 {
-                secretary_msg = msg;
-            }
-        }
-        assert!(regular_msg.contains("workshop agent spawn"));
-        assert!(regular_msg.contains("workshop scout"));
-        assert!(!regular_msg.contains("secretary dispatch"));
-        assert!(secretary_msg.contains("workshop secretary dispatch"));
-        assert!(secretary_msg.contains("workshop scout"));
+        let mut with_harness = spawn_input(Some(Tier::Light), Some(TaskKind::Implement));
+        with_harness.harness = Some(HarnessKind::Codex);
+        assert!(resolve_template(&db, &plain, &with_harness, &quota(70.0, 30.0)).is_none());
     }
 }

@@ -26,6 +26,7 @@ pub struct Fault {
 pub struct Reading {
     pub plan: Option<String>,
     pub buckets: Vec<QuotaBucket>,
+    pub credits_balance: Option<f64>,
 }
 
 impl Fault {
@@ -167,6 +168,14 @@ fn credits(value: &Value) -> Option<String> {
     }
 }
 
+fn credits_balance(value: &Value) -> Option<f64> {
+    match &value["balance"] {
+        Value::String(text) => text.trim().parse().ok(),
+        Value::Number(number) => number.as_f64(),
+        _ => None,
+    }
+}
+
 fn window(limits: &Value, key: &str, detail: &Option<String>) -> Option<QuotaBucket> {
     let item = limits.get(key).filter(|v| v.is_object())?;
     let used = item["usedPercent"].as_f64()?;
@@ -202,6 +211,7 @@ pub fn parse_codex_limits(raw: &str) -> Result<Reading, String> {
     Ok(Reading {
         plan: limits["planType"].as_str().map(String::from),
         buckets,
+        credits_balance: credits_balance(&limits["credits"]),
     })
 }
 
@@ -223,6 +233,7 @@ pub async fn agy(bin: &Path) -> Result<Reading, Fault> {
     Ok(Reading {
         plan: None,
         buckets,
+        credits_balance: None,
     })
 }
 
@@ -326,6 +337,9 @@ mod tests {
         let primary = &reading.buckets[0];
         assert_eq!(primary.id, "codex-primary");
         assert_eq!(primary.window, "5h");
+        assert_eq!(primary.detail.as_deref(), Some("53.6k credits"));
+        assert_eq!(reading.credits_balance, Some(53600.0));
+        assert_eq!(reading.credits_balance, Some(53600.0));
         assert_eq!(primary.label, "Codex · 5h");
         assert_eq!(primary.remaining_pct, 87.0);
         assert_eq!(primary.used_pct, 13.0);

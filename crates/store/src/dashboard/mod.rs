@@ -99,6 +99,7 @@ fn bucket(
     entry.duration_ms = entry.duration_ms.saturating_add(dur);
 }
 
+pub(crate) mod quota;
 mod usage;
 use usage::*;
 

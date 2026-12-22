@@ -475,6 +475,8 @@ pub struct QuotaProvider {
     pub status: String,
     #[serde(default)]
     pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits_balance: Option<f64>,
     #[serde(default)]
     pub buckets: Vec<QuotaBucket>,
     #[serde(default)]

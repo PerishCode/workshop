@@ -23,6 +23,15 @@ fn row(i: usize, status: &str) -> Value {
 }
 
 fn fixture(line: &str) -> String {
+    if line.contains("/scouts/fanout") {
+        return serde_json::json!({"batch_id": TID, "scouts": []}).to_string();
+    }
+    if line.contains("/agents") && line.starts_with("POST") {
+        return serde_json::json!({"agent": {"id": GA}}).to_string();
+    }
+    if line.contains("/tasks") && line.starts_with("POST") {
+        return serde_json::json!({"task": {"id": TID}}).to_string();
+    }
     if line.contains("/tasks") && line.starts_with("GET") {
         let tasks: Vec<Value> = ["running", "verified", "settled", "cancelled", "verifying"]
             .iter()
@@ -35,6 +44,56 @@ fn fixture(line: &str) -> String {
         return serde_json::json!({"materials": [{"id": MID, "name": "notes", "version": 1, "content": "body"}]}).to_string();
     }
     "{}".to_string()
+}
+
+#[test]
+fn scout_target_and_watch_accept_optional_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, log) = spawn_http(dir.path());
+    let fanout = run_ok(
+        dir.path(),
+        &origin,
+        &[],
+        &["scout", "--group", GA, "--target", "one", "--target", "two"],
+    );
+    assert_eq!(fanout["scouts"].as_array().unwrap().len(), 0);
+    let watch = run_ok(
+        dir.path(),
+        &origin,
+        &[],
+        &["scout", "--group", GA, "--watch-ci", "42"],
+    );
+    assert_eq!(watch["task_id"], TID);
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|(line, _)| line.contains("/scouts/fanout"))
+    );
+}
+
+#[test]
+fn scout_target_watch_conflict_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, _) = spawn_http(dir.path());
+    let result = run_cmd(
+        dir.path(),
+        &origin,
+        &[],
+        &[
+            "scout",
+            "--group",
+            GA,
+            "--target",
+            "one",
+            "--target",
+            "two",
+            "--watch-pr",
+            "42",
+        ],
+    );
+    assert!(!result.status.success());
+    assert!(!result.stderr.is_empty());
 }
 
 async fn handle(mut tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>, seen: Log) {

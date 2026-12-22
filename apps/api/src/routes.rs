@@ -56,6 +56,7 @@ pub fn router(app: App) -> Router {
         .route("/dashboard", get(dashboard::dashboard))
         .route("/quota", get(dashboard::quota))
         .route("/quota/refresh", post(dashboard::refresh))
+        .route("/quota/snapshots", get(dashboard::quota::history))
         .merge(dashboard::telemetry::router())
         .route("/templates", get(template::list).post(template::create))
         .route(
@@ -168,6 +169,7 @@ pub fn router(app: App) -> Router {
             get(board::materials).post(board::material),
         )
         .route("/groups/{id}/tasks", get(board::tasks).post(board::assign))
+        .route("/groups/{id}/scouts/fanout", post(board::scout::fanout))
         .route(
             "/groups/{id}/tasks/{tid}/reopen",
             post(board::notify::reopen),

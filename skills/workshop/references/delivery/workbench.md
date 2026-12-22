@@ -167,7 +167,7 @@ Active L1 groups labeled `resident` or `inspect:auto` are periodically audited b
 
 ### Agent routing and board discipline
 
-- **Read-only scouting (all groups, including `core-business`)**: Default to `workshop scout` (`pi-light`, zero-worktree ephemeral) for read-only log, code, CI investigation, and verification. Inspect a focused scope, report findings, and hand off bounded edits to a leaf worker.
-- **Leaf coding tier**: Omit `--template` by default (or explicitly pick `agy-standard` [`gemini-helium-high`] or `codex-standard`); ordinary leaf workers MUST NOT use `agy-neon-standard` (reserved for non-leaf Leaders and Secretary Deputies).
+- **Relative pricing & split model**: `1x` `workshop scout` (`pi-light`, zero-worktree ephemeral) read-only/watch; `~3x` `codex-light` ⇄ `agy-light` bounded deterministic edits (auto-balanced by live 7d remaining quota, preferring `codex-light` on ties); `~8x` omit `--template` / `agy-standard` (`gemini-helium-high`) cross-module; `~25x` `codex-standard` (`gpt-6.3-astra`) heavy engineering. Split via `1x` scout -> focused Material -> `--from-material` into a clean short-context `3x~8x` leaf for higher first-pass rate and ~70% quota savings.
+- **Leaf coding tier**: Ordinary leaf workers MUST NOT use `agy-neon-standard` (reserved for non-leaf Leaders and Secretary Deputies). Explicit `Standard`/`Heavy` requests and `core-business` groups are never downgraded.
 - **Zero-noise board discipline**: Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
-- **Optional `routing:light-canary` label**: `workshop group update --label routing:light-canary` opts bounded implementation and repair tasks into `codex-light` when available; default groups and groups labeled `core-business` stay on Standard leaf coding templates while still defaulting read-only scouting to `workshop scout`.
+- **Optional `routing:light-canary` label**: `workshop group update --label routing:light-canary` opts bounded implementation and repair tasks into dual-pool `codex-light` ⇄ `agy-light` quota balance when available.

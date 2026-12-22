@@ -130,9 +130,7 @@ pub async fn create(
 ) -> Api<(StatusCode, Json<Value>)> {
     let _ = channel::connect(&app, 0).await;
     let db = app.db.lock().await;
-    if !matches!(mode, Mode::Operator) {
-        return Err(StatusCode::FORBIDDEN.into());
-    }
+    executive(&mode, &db)?;
     if req.name.trim().is_empty() {
         return Err(Failure(StatusCode::BAD_REQUEST, "name required".into()));
     };
@@ -174,9 +172,7 @@ pub async fn update(
     Json(req): Json<Update>,
 ) -> Api {
     let db = app.db.lock().await;
-    if !matches!(mode, Mode::Operator) {
-        return Err(StatusCode::FORBIDDEN.into());
-    }
+    executive(&mode, &db)?;
     let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if let Some(v) = req.mode {
         c.mode = v;
@@ -243,7 +239,7 @@ pub async fn add_route(
     Json(req): Json<RouteInput>,
 ) -> Api<(StatusCode, Json<Value>)> {
     let db = app.db.lock().await;
-    admin(&mode, &db)?;
+    executive(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let target_group_id = req.target_group_id.ok_or(StatusCode::BAD_REQUEST)?;
     db.get_group(target_group_id)?
@@ -263,7 +259,7 @@ pub async fn update_route(
     Json(req): Json<RouteInput>,
 ) -> Api {
     let db = app.db.lock().await;
-    admin(&mode, &db)?;
+    executive(&mode, &db)?;
     let old = db
         .get_channel_route(rid)?
         .filter(|r| r.channel_id == id)
@@ -311,7 +307,7 @@ pub async fn delete_route(
     Path((id, rid)): Path<(ChannelId, RouteId)>,
 ) -> Api {
     let db = app.db.lock().await;
-    admin(&mode, &db)?;
+    executive(&mode, &db)?;
     db.get_channel_route(rid)?
         .filter(|r| r.channel_id == id)
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -334,7 +330,7 @@ pub async fn resume(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId
 }
 async fn change_mode(app: &App, mode: &Mode, id: ChannelId, value: ChannelMode) -> Api {
     let db = app.db.lock().await;
-    admin(mode, &db)?;
+    executive(mode, &db)?;
     let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     c.mode = value;
     c.status = if value == ChannelMode::Paused {
@@ -349,15 +345,15 @@ async fn change_mode(app: &App, mode: &Mode, id: ChannelId, value: ChannelMode) 
 }
 pub async fn retire(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
-    if !matches!(mode, Mode::Operator) {
-        return Err(StatusCode::FORBIDDEN.into());
-    };
+    admin(&mode, &db)?;
     let mut c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     c.status = ChannelStatus::Retired;
     c.retired_at = Some(now());
     c.updated_at = now();
     db.save_channel(&c)?;
-    db.delete_channel_secret(id)?;
+    if db.get_channel_secret(id)?.is_some() {
+        db.delete_channel_secret(id)?;
+    }
     channel::vault::delete_channel(&app.config.dir, id);
     app.emit(&db, None, EventPayload::ChannelChanged(c.clone()))?;
     Ok(Json(json!({"channel":c})))
@@ -369,7 +365,7 @@ pub async fn onboard(
     Json(req): Json<Onboard>,
 ) -> Api<(StatusCode, Json<Value>)> {
     let db = app.db.lock().await;
-    admin(&mode, &db)?;
+    executive(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let schema = json!({"type":"object","properties":{"app_id":{"type":"string"},"app_secret":{"type":"string","writeOnly":true,"format":"secret"},"bot_open_id":{"type":"string"},"admin_open_id":{"type":"string"},"encrypt_key":{"type":"string","writeOnly":true,"format":"secret"},"verification_token":{"type":"string","writeOnly":true,"format":"secret"}},"required":["app_id","app_secret"]});
     let t = now();
@@ -416,25 +412,14 @@ pub async fn onboard(
 }
 pub async fn ingress(State(app): State<App>, mode: Mode, Query(q): Query<IngressQuery>) -> Api {
     let db = app.db.lock().await;
-    if let Some(g) = q.group_id {
-        if !matches!(mode, Mode::Operator) {
-            mode.scope(&db, g)?;
-        }
-    } else if !matches!(mode, Mode::Operator) {
-        reader(&mode, &db)?;
-    }
+    reader(&mode, &db)?;
     Ok(Json(
         json!({"events":db.list_ingress(q.channel_id,q.group_id,q.limit.unwrap_or(200).min(1000))?}),
     ))
 }
 pub async fn event(State(app): State<App>, mode: Mode, Path(id): Path<IngressId>) -> Api {
     let db = app.db.lock().await;
+    reader(&mode, &db)?;
     let e = db.get_ingress(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    if !matches!(mode, Mode::Operator) {
-        let l = mode.lease(&db)?.ok_or(StatusCode::FORBIDDEN)?;
-        if !e.posted_group_ids.contains(&l.group_id) {
-            return Err(StatusCode::FORBIDDEN.into());
-        }
-    }
     Ok(Json(json!({"event":e})))
 }

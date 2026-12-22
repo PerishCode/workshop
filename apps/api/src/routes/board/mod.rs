@@ -2,6 +2,7 @@ use super::*;
 
 mod brief;
 pub(super) mod notify;
+pub mod scout;
 mod task;
 
 pub(crate) mod flow;

@@ -348,7 +348,7 @@ pub async fn transition(
         "cancel" => Cancelled,
         _ => return Err(StatusCode::BAD_REQUEST.into()),
     };
-    let (updated, wake) = {
+    let (updated, wake, meta) = {
         let mut db = app.db.lock().await;
         let worker = mode.scope_or_parent_leader(&db, id)?;
         let task = db
@@ -399,10 +399,20 @@ pub async fn transition(
         } else {
             None
         };
-        (updated, wake)
+        let meta = (next == Submitted)
+            .then(|| crate::routes::agent::guidance::submit_meta(&db, &lease))
+            .transpose()?;
+        (updated, wake, meta)
     };
     if let Some((post, targets, materials, notice)) = wake {
         enqueue_wake(&app, id, &post, targets, materials, notice).await;
+    }
+    if let Some((guide, hint)) = meta {
+        let mut body = json!({"task": updated, "guidance": guide});
+        if let Some(hint) = hint {
+            body["handoff_hint"] = Value::String(hint);
+        }
+        return Ok(Json(body));
     }
     Ok(Json(json!({"task": updated})))
 }

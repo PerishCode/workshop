@@ -75,3 +75,46 @@ async fn diagnostics_rejects_bad_input_and_ordinary_lease() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 403);
 }
+
+#[tokio::test]
+async fn quota_snapshots_policy_allows_operator_and_secretary() {
+    let env = setup_env();
+    let operator = env
+        .send(
+            env.client
+                .get(format!("{}/quota/snapshots?limit=1", env.api)),
+            200,
+        )
+        .await;
+    assert_eq!(operator["count"].as_u64(), Some(0));
+    let secretary = group(&env, "Secretary").await;
+    let secretary_id = text(&secretary, "/group/id");
+    let secretary_token = text(&secretary, "/lease_token");
+    env.patch("settings/secretary", json!({"group_id": secretary_id}), 200)
+        .await;
+    assert_eq!(
+        env.send(
+            authed(
+                &env,
+                Method::GET,
+                "quota/snapshots?limit=1",
+                &secretary_token
+            ),
+            200
+        )
+        .await["count"]
+            .as_u64(),
+        Some(0)
+    );
+    let worker = group(&env, "Worker").await;
+    let worker_token = text(&worker, "/lease_token");
+    let (code, _) = env
+        .send_raw(authed(
+            &env,
+            Method::GET,
+            "quota/snapshots?limit=1",
+            &worker_token,
+        ))
+        .await;
+    assert_eq!(code, 403);
+}

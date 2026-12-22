@@ -201,16 +201,15 @@ fn assert_no_secret(raw: &str) {
     assert!(!raw.contains(TOKEN), "token leaked: {raw}");
 }
 
+async fn jpost(e: &Env, t: &str, p: &str, b: Value) -> Value {
+    e.send(authed(e, Method::POST, p, t).json(&b), 200).await
+}
+
 async fn verify_office(env: &Env, cid: &str, leader_tok: &str, member_tok: &str, other_tok: &str) {
     let path = format!("channels/{cid}/office");
     let doc_get = json!({"action": "doc_get", "document_id": "dox1"});
     assert_eq!(as_post(env, other_tok, &path, doc_get.clone()).await, 403);
-    let r = env
-        .send(
-            authed(env, Method::POST, &path, member_tok).json(&doc_get),
-            200,
-        )
-        .await;
+    let r = jpost(env, member_tok, &path, doc_get).await;
     assert_eq!(r["channel_id"], cid);
     assert_eq!(r["action"], "doc_get");
     assert_eq!(r["data"]["auth_ok"], true);
@@ -221,80 +220,40 @@ async fn verify_office(env: &Env, cid: &str, leader_tok: &str, member_tok: &str,
         as_post(env, member_tok, &path, doc_create.clone()).await,
         403
     );
-    let created = env
-        .send(
-            authed(env, Method::POST, &path, leader_tok).json(&doc_create),
-            200,
-        )
-        .await;
+    let created = jpost(env, leader_tok, &path, doc_create).await;
     assert_eq!(created["action"], "doc_create");
     assert_eq!(created["data"]["method"], "POST");
 
-    let wiki = env
-        .send(
-            authed(env, Method::POST, &path, member_tok)
-                .json(&json!({"action": "wiki_list_spaces", "page_size": 10})),
-            200,
-        )
-        .await;
+    let wiki_q = json!({"action": "wiki_list_spaces", "page_size": 10});
+    let wiki = jpost(env, member_tok, &path, wiki_q).await;
     assert_eq!(wiki["action"], "wiki_list_spaces");
     assert_eq!(
         wiki["data"]["target"],
         "/open-apis/wiki/v2/spaces?page_size=10"
     );
 
-    let wiki_w = env
-        .send(
-            authed(env, Method::POST, &path, leader_tok).json(&json!({
-                "action": "wiki_create_node",
-                "space_id": "sp1",
-                "obj_type": "docx",
-                "node_type": "origin",
-                "title": "Runbook"
-            })),
-            200,
-        )
-        .await;
-    assert_eq!(wiki_w["action"], "wiki_create_node");
+    let wiki_b = json!({"action": "wiki_create_node", "space_id": "sp1", "obj_type": "docx", "node_type": "origin", "title": "Runbook"});
+    assert_eq!(
+        jpost(env, leader_tok, &path, wiki_b).await["action"],
+        "wiki_create_node"
+    );
 
-    let dl = env
-        .send(
-            authed(env, Method::POST, &path, member_tok)
-                .json(&json!({"action": "drive_download", "file_token": "file_ok"})),
-            200,
-        )
-        .await;
+    let dl_b = json!({"action": "drive_download", "file_token": "file_ok"});
+    let dl = jpost(env, member_tok, &path, dl_b).await;
     let decoded = B64
         .decode(dl["data"]["data_base64"].as_str().unwrap())
         .unwrap();
     assert_eq!(decoded, b"drive-payload-ok");
 
-    let up = env
-        .send(
-            authed(env, Method::POST, &path, leader_tok).json(&json!({
-                "action": "drive_upload",
-                "file_name": "note.txt",
-                "parent_type": "explorer",
-                "parent_node": "fld1",
-                "data_base64": B64.encode(b"hello")
-            })),
-            200,
-        )
-        .await;
+    let up_b = json!({"action": "drive_upload", "file_name": "note.txt", "parent_type": "explorer", "parent_node": "fld1", "data_base64": B64.encode(b"hello")});
+    let up = jpost(env, leader_tok, &path, up_b).await;
     assert_eq!(up["action"], "drive_upload");
     assert_eq!(up["data"]["target"], "/open-apis/drive/v1/files/upload_all");
 
-    let (bad_code, _) = env
-        .post_raw(&path, json!({"action": "doc_get", "document_id": "../etc"}))
-        .await;
-    assert_eq!(bad_code, 400);
-
-    let (leak_code, leak_body) = env
-        .post_raw(
-            &path,
-            json!({"action": "doc_get", "document_id": "doc_leak"}),
-        )
-        .await;
+    let bad = json!({"action": "doc_get", "document_id": "../etc"});
+    assert_eq!(env.post_raw(&path, bad).await.0, 400);
+    let leak = json!({"action": "doc_get", "document_id": "doc_leak"});
+    let (leak_code, leak_body) = env.post_raw(&path, leak).await;
     assert_eq!(leak_code, 502);
     assert_no_secret(&leak_body);
 }
@@ -407,6 +366,98 @@ async fn verify_broker(
     assert_eq!(as_post(env, leader_tok, &bpath, conflict).await, 400);
 }
 
+async fn rc(e: &Env, m: Method, t: &str, p: &str, b: Option<Value>) -> u16 {
+    let r = authed(e, m, p, t);
+    e.send_raw(match b {
+        Some(v) => r.json(&v),
+        None => r,
+    })
+    .await
+    .0
+}
+
+async fn seat(e: &Env, gid: &str, name: &str, tags: &[&str]) -> String {
+    let b = json!({"name": name, "tags": tags, "harness": "codex", "model": "gpt-5"});
+    text(
+        &e.post(&format!("groups/{gid}/agents"), b, 201).await,
+        "/lease_token",
+    )
+}
+
+async fn verify_channel(e: &Env, cid: &str, sid: &str, oid: &str, t: [&str; 5]) {
+    let [lead, dep, mem, oth, wrk] = t;
+    let mut ids = Vec::new();
+    for (tok, name) in [(lead, "lead-ch"), (dep, "dep-ch")] {
+        let req = authed(e, Method::POST, "channels", tok).json(&json!({"name": name}));
+        let id = text(&e.send(req, 201).await, "/channel/id");
+        let ch = format!("channels/{id}");
+        let up = Some(json!({"app_id": name}));
+        assert_eq!(rc(e, Method::PATCH, tok, &ch, up).await, 200);
+        let rt = json!({"target_group_id": sid});
+        assert_eq!(as_post(e, tok, &format!("{ch}/routes"), rt).await, 201);
+        for (ep, want) in [("pause", 200), ("resume", 200), ("onboard", 201)] {
+            assert_eq!(
+                as_post(e, tok, &format!("{ch}/{ep}"), json!({})).await,
+                want
+            );
+        }
+        assert_eq!(rc(e, Method::GET, tok, "channels/ingress", None).await, 200);
+        ids.push(id);
+    }
+    let (lid, did) = (&ids[0], &ids[1]);
+    let miss = format!("channels/ingress/{}", IngressId::new());
+    let filt = format!("channels/ingress?group_id={oid}");
+    for (tok, path, want) in [
+        (dep, miss.as_str(), 404),
+        (dep, filt.as_str(), 200),
+        (mem, "channels/ingress", 200),
+    ] {
+        assert_eq!(rc(e, Method::GET, tok, path, None).await, want);
+    }
+    assert_eq!(
+        as_post(e, dep, &format!("channels/{did}/retire"), json!({})).await,
+        403
+    );
+    assert_eq!(
+        as_post(e, lead, &format!("channels/{lid}/retire"), json!({})).await,
+        200
+    );
+    let dp = format!("channels/{cid}/drafts");
+    let tg = json!({"type": "send_message", "receive_id_type": "chat_id", "receive_id": "oc_1"});
+    let db = json!({"target": tg, "markdown": "hi"});
+    let dr = e
+        .send(authed(e, Method::POST, &dp, dep).json(&db), 201)
+        .await;
+    let pp = format!("{dp}/{}/publish", text(&dr, "/draft/id"));
+    assert_eq!(as_post(e, dep, &pp, json!({})).await, 403);
+    assert_eq!(as_post(e, lead, &pp, json!({})).await, 503);
+    let im = json!({"idempotency_key": "k-dep", "action": {"action": "send_message", "receive_id_type": "chat_id", "receive_id": "oc_1", "msg_type": "text", "content": "{\"text\":\"hi\"}"}});
+    assert_eq!(
+        as_post(e, dep, &format!("channels/{cid}/deliver"), im).await,
+        403
+    );
+    let dch = format!("channels/{did}");
+    for tok in [mem, oth, wrk] {
+        assert_eq!(
+            as_post(e, tok, "channels", json!({"name": "no"})).await,
+            403
+        );
+        assert_eq!(
+            rc(e, Method::PATCH, tok, &dch, Some(json!({"app_id": "x"}))).await,
+            403
+        );
+        assert_eq!(
+            as_post(e, tok, &format!("{dch}/onboard"), json!({})).await,
+            403
+        );
+    }
+    for tok in [oth, wrk] {
+        for p in ["channels/ingress", filt.as_str(), miss.as_str()] {
+            assert_eq!(rc(e, Method::GET, tok, p, None).await, 403);
+        }
+    }
+}
+
 #[tokio::test]
 async fn p47b_office_and_broker_e2e_auth_redaction_and_idempotency() {
     let (base, hits, mock_task) = spawn_mock_feishu().await;
@@ -415,19 +466,21 @@ async fn p47b_office_and_broker_e2e_auth_redaction_and_idempotency() {
     let (sec_id, leader_tok) = (text(&sec, "/group/id"), text(&sec, "/lease_token"));
     env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
         .await;
-    let aide = env
-        .post(
-            &format!("groups/{sec_id}/agents"),
-            json!({"name": "Aide", "harness": "codex", "model": "gpt-5"}),
-            201,
-        )
-        .await;
-    let member_tok = text(&aide, "/lease_token");
+    let member_tok = seat(&env, &sec_id, "Aide", &[]).await;
+    let deputy_tok = seat(&env, &sec_id, "Dep", &["secretary:deputy"]).await;
     let other = group(&env, "Other").await;
-    let other_tok = text(&other, "/lease_token");
+    let (other_id, other_tok) = (text(&other, "/group/id"), text(&other, "/lease_token"));
+    let worker_tok = seat(&env, &other_id, "Leaf", &[]).await;
     let cid = onboard_channel(&env).await;
-
     verify_office(&env, &cid, &leader_tok, &member_tok, &other_tok).await;
     verify_broker(&env, &cid, &hits, &leader_tok, &member_tok, &other_tok).await;
+    let toks = [
+        leader_tok.as_str(),
+        &deputy_tok,
+        &member_tok,
+        &other_tok,
+        &worker_tok,
+    ];
+    verify_channel(&env, &cid, &sec_id, &other_id, toks).await;
     mock_task.abort();
 }

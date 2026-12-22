@@ -62,7 +62,11 @@ pub(super) fn submitted(
         .chars()
         .take(240)
         .collect::<String>();
-    let body = format!("@{} Submitted task {}: {detail}", target.name, t.id);
+    let guidance = crate::routes::agent::guidance::submit_guidance();
+    let body = format!(
+        "@{} Submitted task {}: {detail}\n\n{guidance}",
+        target.name, t.id
+    );
     let targets = vec![target.id];
     let post = system_post(
         app,

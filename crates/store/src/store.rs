@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
-use workshop_core::{Agent, Handoff, Lease};
+use workshop_core::{Agent, Handoff, Lease, QuotaSnapshot};
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -19,6 +19,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let db = Connection::open(path)?;
         crate::schema::migrate(&db)?;
+        crate::dashboard::quota::init(&db)?;
         crate::group::template::sync(&db)?;
         Ok(Self(db))
     }
@@ -54,6 +55,19 @@ impl Store {
     }
     pub fn take_handoff(&mut self) -> Result<Option<Handoff>> {
         self.atomic(|db| one(db, "DELETE FROM handoff WHERE id=1 RETURNING data", []))
+    }
+
+    pub fn save_quota_snapshot(&self, at: &str, snapshot: &QuotaSnapshot) -> Result<()> {
+        let mut snapshot = snapshot.clone();
+        snapshot.refreshed_at = Some(at.into());
+        crate::dashboard::quota::record(&self.0, &snapshot)
+    }
+
+    pub fn quota_snapshots(&self, since: Option<&str>, limit: usize) -> Result<Vec<QuotaSnapshot>> {
+        crate::dashboard::quota::list(&self.0, limit, since)?
+            .into_iter()
+            .map(|v| Ok(serde_json::from_value(v)?))
+            .collect()
     }
 }
 pub(crate) fn json(value: &impl Serialize) -> Result<String> {

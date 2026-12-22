@@ -1,5 +1,6 @@
 use super::*;
 use std::path::PathBuf;
+pub(crate) mod guidance;
 mod manage;
 pub(crate) mod rename;
 pub(crate) mod routing;

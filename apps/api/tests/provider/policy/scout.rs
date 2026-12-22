@@ -285,3 +285,190 @@ async fn p78b_neon_sync_guard_and_task_kind_routing() {
         assert_ne!(spawned["agent"]["model"], "gemini-4-neon-high");
     }
 }
+
+fn seed_usage_turn(env: &Env, gid: &str, aid: &str, lid: &str, usage: TokenUsage) {
+    let now = OffsetDateTime::now_utc();
+    let db = Store::open(env.state.join("workshop.db")).unwrap();
+    db.create_turn(&Turn {
+        id: TurnId::new(),
+        group_id: gid.parse().unwrap(),
+        agent_id: aid.parse().unwrap(),
+        lease_id: lid.parse().unwrap(),
+        template_id: None,
+        harness: HarnessKind::Codex,
+        model: "gpt-5".into(),
+        state: TurnState::Completed,
+        origin: TurnOrigin::Human,
+        source_label: None,
+        source_ref: None,
+        prompt: "work".into(),
+        steers: Vec::new(),
+        output: String::new(),
+        tools: Vec::new(),
+        tool_count: 0,
+        usage,
+        started_at: now,
+        ended_at: Some(now),
+        ops_summary: None,
+        error: None,
+    })
+    .unwrap();
+}
+
+async fn make_task(env: &Env, gid: &str, tok: &str, aid: &str, title: &str) -> String {
+    let reply = env
+        .send_raw(
+            authed(env, Method::POST, &format!("groups/{gid}/tasks"), tok).json(&json!({
+                "kind": "implement",
+                "assignee_agent_id": aid,
+                "title": title,
+                "summary": title,
+                "wake": false
+            })),
+        )
+        .await;
+    assert_eq!(reply.0, 201, "{}", reply.1);
+    let body: Value = serde_json::from_str(&reply.1).unwrap();
+    text(&body, "/task/id")
+}
+
+async fn submit_task(env: &Env, gid: &str, tok: &str, tid: &str, wake: bool) -> Value {
+    env.send(
+        authed(
+            env,
+            Method::POST,
+            &format!("groups/{gid}/tasks/{tid}/transition"),
+            tok,
+        )
+        .json(&json!({"action": "submit", "wake": wake, "verdict": "done"})),
+        200,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn p79_pricing_card_and_submit_context_fatigue() {
+    let env = setup_env();
+    let grp = group(&env, "P79").await;
+    let gid = text(&grp, "/group/id");
+    let leader_id = text(&grp, "/leader/id");
+    let leader_lease = text(&grp, "/lease/id");
+    let leader_tok = text(&grp, "/lease_token");
+
+    let prompt = env
+        .send(
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{gid}/prompt?role=leader"),
+                &leader_tok,
+            ),
+            200,
+        )
+        .await;
+    let leader_prompt = text(&prompt, "/prompt");
+    for needle in [
+        "codex-light",
+        "agy-light",
+        "agy-standard",
+        "codex-standard",
+        "gpt-6.3-astra",
+        "--from-material",
+        "~70%",
+    ] {
+        assert!(leader_prompt.contains(needle), "missing {needle}");
+    }
+
+    let worker = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "Leaf", "harness": "codex", "model": "gpt-5"}),
+            201,
+        )
+        .await;
+    let worker_id = text(&worker, "/agent/id");
+    let worker_lease = text(&worker, "/lease/id");
+    let worker_tok = text(&worker, "/lease_token");
+
+    seed_usage_turn(
+        &env,
+        &gid,
+        &worker_id,
+        &worker_lease,
+        TokenUsage {
+            input: 900_000,
+            context_used: 40_000,
+            context_limit: 200_000,
+            ..Default::default()
+        },
+    );
+    let clean_tid = make_task(&env, &gid, &leader_tok, &worker_id, "clean").await;
+    let clean = submit_task(&env, &gid, &worker_tok, &clean_tid, false).await;
+    let guide = text(&clean, "/guidance");
+    assert!(guide.contains("codex-light") && guide.contains("agy-light"));
+    assert!(guide.contains("--from-material") && guide.contains("~70%"));
+    assert!(clean.get("handoff_hint").is_none());
+
+    seed_usage_turn(
+        &env,
+        &gid,
+        &worker_id,
+        &worker_lease,
+        TokenUsage {
+            context_used: 120_000,
+            context_limit: 200_000,
+            ..Default::default()
+        },
+    );
+    let heavy_tid = make_task(&env, &gid, &leader_tok, &worker_id, "heavy").await;
+    let heavy = submit_task(&env, &gid, &worker_tok, &heavy_tid, true).await;
+    let hint = text(&heavy, "/handoff_hint");
+    assert!(hint.contains("Material") && hint.contains("--from-material"));
+
+    let posts = env
+        .send(
+            authed(&env, Method::GET, &format!("groups/{gid}"), &leader_tok),
+            200,
+        )
+        .await;
+    let submitted_body = posts["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["system_event"] == "task_submitted")
+        .and_then(|p| p["body"].as_str())
+        .unwrap();
+    assert!(submitted_body.contains("codex-light"));
+    assert!(submitted_body.contains("--from-material"));
+
+    let deputy = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "Dep", "tags": ["secretary:deputy"], "harness": "codex", "model": "gpt-5"}),
+            201,
+        )
+        .await;
+    let deputy_id = text(&deputy, "/agent/id");
+    let deputy_lease = text(&deputy, "/lease/id");
+    let deputy_tok = text(&deputy, "/lease_token");
+
+    for (aid, lid, tok, label) in [
+        (&leader_id, &leader_lease, &leader_tok, "leader"),
+        (&deputy_id, &deputy_lease, &deputy_tok, "deputy"),
+    ] {
+        seed_usage_turn(
+            &env,
+            &gid,
+            aid,
+            lid,
+            TokenUsage {
+                context_used: 190_000,
+                context_limit: 200_000,
+                ..Default::default()
+            },
+        );
+        let tid = make_task(&env, &gid, &leader_tok, aid, label).await;
+        let res = submit_task(&env, &gid, tok, &tid, false).await;
+        assert!(res.get("handoff_hint").is_none(), "{label} got hint");
+    }
+}

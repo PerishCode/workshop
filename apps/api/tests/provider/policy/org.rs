@@ -275,6 +275,66 @@ async fn p72_contiguous_cursor_does_not_jump_gaps() {
 }
 
 #[tokio::test]
+async fn p79_scout_fanout_auth_validation_and_spawn() {
+    let env = setup_env();
+    env.post(
+        "templates",
+        json!({"name":"pi-light","harness":"pi","tier":"light","model":"gpt-5"}),
+        201,
+    )
+    .await;
+    let leader = group(&env, "Fanout Leader").await;
+    let gid = text(&leader, "/group/id");
+    let token = text(&leader, "/lease_token");
+    let invalid = env
+        .send_raw(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/scouts/fanout"),
+                &token,
+            )
+            .json(&json!({"targets":["one"]})),
+        )
+        .await;
+    assert_eq!(invalid.0, 400, "{}", invalid.1);
+    let created = env
+        .send_raw(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/scouts/fanout"),
+                &token,
+            )
+            .json(&json!({"targets":["one","two"]})),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let body: Value = serde_json::from_str(&created.1).unwrap();
+    assert_eq!(body["scouts"].as_array().unwrap().len(), 2);
+    let worker = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name":"Leaf","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let leaf_token = text(&worker, "/lease_token");
+    let denied = env
+        .send_raw(
+            authed(
+                &env,
+                Method::POST,
+                &format!("groups/{gid}/scouts/fanout"),
+                &leaf_token,
+            )
+            .json(&json!({"targets":["one","two"]})),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+}
+
+#[tokio::test]
 async fn p72_secretary_deputy_rebind_scope() {
     let env = setup_env();
     let secretary = group(&env, "Deputy Secretary").await;

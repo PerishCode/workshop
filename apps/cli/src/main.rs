@@ -116,6 +116,12 @@ enum Action {
     Quota {
         #[arg(long)]
         refresh: bool,
+        #[arg(long)]
+        history: bool,
+        #[arg(long, default_value = "50")]
+        limit: usize,
+        #[arg(long)]
+        since: Option<String>,
     },
     Telemetry {
         #[arg(long, value_enum, default_value = "7d")]

@@ -170,8 +170,24 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
                 c.get(&format!("dashboard?{}", query.join("&"))).await
             }
         }
-        Action::Quota { refresh: true } => c.post("quota/refresh", json!({})).await,
-        Action::Quota { refresh: false } => c.get("quota").await,
+        Action::Quota { refresh: true, .. } => c.post("quota/refresh", json!({})).await,
+        Action::Quota {
+            history: true,
+            limit,
+            since,
+            ..
+        } => {
+            let mut path = format!("quota/snapshots?limit={limit}");
+            if let Some(since) = since {
+                path.push_str(&format!("&since={}", since.replace('+', "%2B")));
+            }
+            c.get(&path).await
+        }
+        Action::Quota {
+            refresh: false,
+            history: false,
+            ..
+        } => c.get("quota").await,
         Action::Telemetry {
             window,
             surface,

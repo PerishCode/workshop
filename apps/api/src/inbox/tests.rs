@@ -137,8 +137,6 @@ fn snapshot_with_pct(status: &str, pct: f64) -> QuotaSnapshot {
             id: "codex".into(),
             label: "Codex".into(),
             status: status.into(),
-            plan: None,
-            error: None,
             updated_at: "2026-01-01T00:00:00Z".into(),
             buckets: vec![QuotaBucket {
                 id: "primary".into(),
@@ -149,6 +147,7 @@ fn snapshot_with_pct(status: &str, pct: f64) -> QuotaSnapshot {
                 reset_at: None,
                 detail: None,
             }],
+            ..Default::default()
         }],
         refreshed_at: Some("2026-01-01T00:00:00Z".into()),
         refreshing: false,
