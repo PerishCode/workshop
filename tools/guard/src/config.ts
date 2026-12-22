@@ -7,6 +7,7 @@ import { advised, type Issue } from "./issue.js";
 const regex = z.string().refine(valid, { error: "is not a valid regular expression" });
 const layer = z.record(regex, regex);
 const count = z.number().int().positive();
+const swift = z.strictObject({ view: count, code: count, indent: count, children: count, depth: count, file: regex });
 
 export const raw = z.strictObject({
   version: z.literal(3, { error: "unsupported version; expected 3" }),
@@ -16,6 +17,7 @@ export const raw = z.strictObject({
     forbidden: z.array(z.string()).default([]),
   }),
   limits: z.strictObject({ markdown: count, code: count, indent: count, children: count, depth: count }),
+  swift,
   names: z.strictObject({ value: regex, type: regex }),
   dependencies: regex,
   layers: z.strictObject({ rust: layer, web: layer }),
@@ -25,6 +27,7 @@ export const raw = z.strictObject({
 export const schema = raw.transform((input) => ({
   ...input,
   names: { value: new RegExp(input.names.value), type: new RegExp(input.names.type) },
+  swift: { ...input.swift, file: new RegExp(input.swift.file) },
   dependencies: new RegExp(input.dependencies),
 }));
 

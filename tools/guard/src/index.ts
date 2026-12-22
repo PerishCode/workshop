@@ -6,6 +6,7 @@ import { dependencies } from "./dependencies.js";
 import { list } from "./files.js";
 import type { Issue } from "./issue.js";
 import { format } from "./packages/format.js";
+import { swift } from "./packages/swift.js";
 import { packages } from "./packages/index.js";
 import { rust } from "./packages/rust.js";
 import { presentation } from "./packages/web.js";
@@ -26,6 +27,7 @@ export async function guard(root: string): Promise<{ issues: Issue[]; config?: C
       ...(await skills(root, config)),
       ...(await binding(root)),
       ...(await rust(root, files, config)),
+      ...(await swift(root, files, config)),
       ...(await presentation(root, files)),
       ...(await packages(root, config)),
       ...(await dependencies(root, config)),

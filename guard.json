@@ -2,6 +2,11 @@
   "version": 3,
   "files": {
     "allowed": [
+      "apps/macos/Package.swift",
+      "apps/macos/.swift-format",
+      "apps/macos/Sources/{pkg}/**/*.swift",
+      "apps/macos/Tests/{pkg}/**/*.swift",
+      "apps/macos/Resources/**/*.{json,txt,plist}",
       ".githooks/pre-commit",
       ".forgejo/ISSUE_TEMPLATE/*.md",
       ".gitignore",
@@ -73,6 +78,7 @@
       "embeds/{pkg}/tests/**/*.test.ts"
     ],
     "required": [
+      "apps/macos/Package.swift",
       "AGENTS.md",
       "biome.json",
       "guard.json",
@@ -225,6 +231,17 @@
       "用提前返回（guard clause）或抽离辅助函数、子组件压平嵌套",
       "每行缩进层级不超过上限（Rust 按 4 空格/级，TS/Svelte/CSS 按 2 空格/级）"
     ],
-    "format": ["运行 pnpm format 统一用 rustfmt 和 Biome 格式化 Rust、TS、JSON、HTML、CSS/SCSS 与 Svelte 文件"]
+    "format": ["运行 pnpm format 统一用 rustfmt 和 Biome 格式化 Rust、TS、JSON、HTML、CSS/SCSS 与 Svelte 文件"],
+    "swift-shape": ["Keep Swift files small and shallow."],
+    "swift-comments": ["Express intent through names and tests."],
+    "swift-color": ["Use semantic colors or Theme.swift."]
+  },
+  "swift": {
+    "view": 280,
+    "code": 400,
+    "indent": 4,
+    "children": 10,
+    "depth": 4,
+    "file": "^[A-Z][A-Za-z0-9]*\\.swift$"
   }
 }

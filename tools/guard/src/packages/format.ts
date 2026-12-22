@@ -12,7 +12,20 @@ export async function format(root: string, files: string[]): Promise<Issue[]> {
   const issues: Issue[] = [];
   if (files.includes("rustfmt.toml")) issues.push(...rust(base, files));
   if (files.includes("biome.json")) issues.push(...biome(base));
+  if (files.includes("apps/macos/.swift-format")) issues.push(...swift(base, files));
   return issues;
+}
+
+function swift(base: string, files: string[]): Issue[] {
+  const sources = files.filter((file) => file.startsWith("apps/macos/") && file.endsWith(".swift"));
+  if (sources.length === 0) return [];
+  const result = spawnSync(
+    "swift",
+    ["format", "lint", "--configuration", path.join(base, "apps/macos/.swift-format"), ...sources],
+    { cwd: base, encoding: "utf8" },
+  );
+  if (result.error || result.status === 0) return [];
+  return sources.map((file) => ({ file, rule: "format", message: "not formatted by swift-format" }));
 }
 
 function rust(base: string, files: string[]): Issue[] {

@@ -55,3 +55,26 @@ function specifiers(tree: SourceFile): string[] {
   tree.forEachChild(visit);
   return out;
 }
+
+import { readFile } from "node:fs/promises";
+import { z } from "zod";
+import { exists } from "../files.js";
+export async function alias(pkg: Package): Promise<Issue[]> {
+  const abs = path.join(pkg.dir, "tsconfig.tests.json");
+  if (!(await exists(abs))) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(await readFile(abs, "utf8"));
+  } catch {
+    return [{ file: pkg.rel(abs), rule: "tests-alias", message: "must be plain JSON" }];
+  }
+  const result = z
+    .looseObject({
+      compilerOptions: z.looseObject({ paths: z.record(z.string(), z.array(z.string())).optional() }).optional(),
+    })
+    .safeParse(json);
+  const targets = result.success ? (result.data.compilerOptions?.paths?.["@/*"] ?? []) : [];
+  return targets.some((target) => target.replace(/^\.\//, "") === "src/*")
+    ? []
+    : [{ file: pkg.rel(abs), rule: "tests-alias", message: 'compilerOptions.paths must map "@/*" to "src/*"' }];
+}

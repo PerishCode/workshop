@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-export const ignored = new Set(["node_modules", "dist", "target", ".git"]);
+export const ignored = new Set(["node_modules", "dist", "target", ".git", ".build", ".swiftpm"]);
 
 export async function exists(target: string): Promise<boolean> {
   try {

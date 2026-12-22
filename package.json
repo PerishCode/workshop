@@ -3,6 +3,6 @@
   "private": true,
   "scripts": {
     "guard": "node tools/guard/bin/guard.mjs",
-    "format": "cargo fmt --all && pnpm -C tools/guard exec biome format --config-path=../.. --write ../.."
+    "format": "cargo fmt --all && pnpm -C tools/guard exec biome format --config-path=../.. --write ../.. && (command -v swift-format >/dev/null && swift-format format --configuration apps/macos/.swift-format --in-place --recursive apps/macos || (command -v swift >/dev/null && swift format -i --configuration apps/macos/.swift-format -r apps/macos || true))"
   }
 }

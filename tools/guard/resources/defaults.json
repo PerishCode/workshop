@@ -54,17 +54,30 @@
     "dependency-version": ["fix dependency-version"],
     "skill-binding": ["fix skill-binding"],
     "skill-script": ["fix skill-script"],
-    "rust-shape": ["Rust 模块用小写单词，按职责拆分文件与目录"],
-    "rust-comments": ["用 Rust 类型、命名和测试表达意图"],
-    "rust-layers": ["应用只依赖库，基础设施只依赖 core"],
-    "web-style": ["样式放在 UI 层"],
-    "web-html": ["页面只组合 Svelte 组件"],
-    "web-layers": ["按 guard.json 的分层引用工作区包"],
-    "bone-isolation": ["bone 不读取 CSS 自定义属性"],
+    "rust-shape": [
+      "Rust \u6a21\u5757\u7528\u5c0f\u5199\u5355\u8bcd\uff0c\u6309\u804c\u8d23\u62c6\u5206\u6587\u4ef6\u4e0e\u76ee\u5f55"
+    ],
+    "rust-comments": ["\u7528 Rust \u7c7b\u578b\u3001\u547d\u540d\u548c\u6d4b\u8bd5\u8868\u8fbe\u610f\u56fe"],
+    "rust-layers": ["\u5e94\u7528\u53ea\u4f9d\u8d56\u5e93\uff0c\u57fa\u7840\u8bbe\u65bd\u53ea\u4f9d\u8d56 core"],
+    "web-style": ["\u6837\u5f0f\u653e\u5728 UI \u5c42"],
+    "web-html": ["\u9875\u9762\u53ea\u7ec4\u5408 Svelte \u7ec4\u4ef6"],
+    "web-layers": ["\u6309 guard.json \u7684\u5206\u5c42\u5f15\u7528\u5de5\u4f5c\u533a\u5305"],
+    "bone-isolation": ["bone \u4e0d\u8bfb\u53d6 CSS \u81ea\u5b9a\u4e49\u5c5e\u6027"],
     "ui-tokens": ["use semantic tokens from tokens.scss instead of hex literals"],
     "ui-root": ["do not mutate html font-size; use explicit density tokens"],
     "ui-rooms": ["register every ui component in packages/components/src/ui/index.ts ROOMS"],
     "indent": ["fix indent"],
-    "format": ["fix format"]
+    "format": ["fix format"],
+    "swift-shape": ["x"],
+    "swift-comments": ["x"],
+    "swift-color": ["x"]
+  },
+  "swift": {
+    "view": 280,
+    "code": 400,
+    "indent": 4,
+    "children": 10,
+    "depth": 4,
+    "file": "^[A-Z][A-Za-z0-9]*\\.swift$"
   }
 }

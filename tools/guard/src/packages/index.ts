@@ -4,7 +4,7 @@ import { API } from "typescript/unstable/sync";
 import type { Config } from "../config.js";
 import { exists, folders, walk } from "../files.js";
 import type { Issue } from "../issue.js";
-import { alias } from "./alias.js";
+import { alias } from "./imports.js";
 import { comments } from "./comments.js";
 import { imports } from "./imports.js";
 import { names } from "./names.js";

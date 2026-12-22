@@ -28,6 +28,9 @@ export const advised = [
   "ui-rooms",
   "indent",
   "format",
+  "swift-shape",
+  "swift-comments",
+  "swift-color",
 ] as const;
 
 export const rules = ["guard-config", ...advised] as const;
