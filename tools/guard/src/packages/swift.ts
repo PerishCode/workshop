@@ -4,7 +4,7 @@ import type { Config } from "../config.js";
 import type { Issue } from "../issue.js";
 import { lines } from "../markdown.js";
 import { indent } from "./indent.js";
-const source = /^apps\/macos\/(Sources|Tests)\/([^/]+)\/(.+\.swift)$/;
+const source = /^clients\/([^/]+)\/(Sources|Tests)\/([^/]+)\/(.+\.swift)$/;
 const call = /Color\s*\(\s*(red\s*:|\.sRGB\s*,|hex\s*:)|NSColor\s*\(\s*(red\s*:|srgbRed\s*:|calibratedRed\s*:)/;
 const hex = /#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b/;
 export async function swift(root: string, files: string[], config: Config): Promise<Issue[]> {
@@ -29,7 +29,8 @@ export async function swift(root: string, files: string[], config: Config): Prom
       issues.push({ file, rule: "swift-shape", message: `path exceeds depth ${config.swift.depth}` });
     if (comment(text)) issues.push({ file, rule: "swift-comments", message: "comments are not allowed" });
     if (
-      file.startsWith("apps/macos/Sources/") &&
+      file.startsWith("clients/") &&
+      file.split("/")[2] === "Sources" &&
       path.basename(file) !== "Theme.swift" &&
       (call.test(strip(text)) || hex.test(text))
     )
@@ -42,8 +43,10 @@ export async function swift(root: string, files: string[], config: Config): Prom
   return issues;
 }
 async function breadth(root: string, folders: Map<string, Set<string>>): Promise<void> {
-  for (const base of ["Sources", "Tests"])
-    await visit(path.join(root, "apps/macos", base), `apps/macos/${base}`, folders);
+  for (const client of await readdir(path.join(root, "clients"), { withFileTypes: true }).catch(() => []))
+    if (client.isDirectory())
+      for (const base of ["Sources", "Tests"])
+        await visit(path.join(root, "clients", client.name, base), `clients/${client.name}/${base}`, folders);
 }
 async function visit(abs: string, rel: string, folders: Map<string, Set<string>>): Promise<void> {
   let entries;

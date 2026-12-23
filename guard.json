@@ -2,11 +2,11 @@
   "version": 3,
   "files": {
     "allowed": [
-      "apps/macos/Package.swift",
-      "apps/macos/.swift-format",
-      "apps/macos/Sources/{pkg}/**/*.swift",
-      "apps/macos/Tests/{pkg}/**/*.swift",
-      "apps/macos/Resources/**/*.{json,txt,plist}",
+      "clients/{pkg}/Package.swift",
+      "clients/{pkg}/.swift-format",
+      "clients/{pkg}/Sources/**/*.swift",
+      "clients/{pkg}/Tests/**/*.swift",
+      "clients/{pkg}/Resources/**/*.{json,txt,plist}",
       ".githooks/pre-commit",
       ".forgejo/ISSUE_TEMPLATE/*.md",
       ".gitignore",
@@ -78,7 +78,7 @@
       "embeds/{pkg}/tests/**/*.test.ts"
     ],
     "required": [
-      "apps/macos/Package.swift",
+      "clients/{pkg}/Package.swift",
       "AGENTS.md",
       "biome.json",
       "guard.json",

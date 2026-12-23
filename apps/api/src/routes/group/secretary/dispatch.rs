@@ -47,6 +47,7 @@ pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<D
         let mut clone = source;
         clone.id = MaterialId::new();
         clone.group_id = item.target_group_id;
+        clone.author_agent_id = None;
         materials.push(db.create_material(clone)?.id);
     }
     let attached = materials

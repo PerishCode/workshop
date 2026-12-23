@@ -12,16 +12,27 @@ export async function format(root: string, files: string[]): Promise<Issue[]> {
   const issues: Issue[] = [];
   if (files.includes("rustfmt.toml")) issues.push(...rust(base, files));
   if (files.includes("biome.json")) issues.push(...biome(base));
-  if (files.includes("apps/macos/.swift-format")) issues.push(...swift(base, files));
+  if (files.some((file) => /^clients\/[^/]+\/\.swift-format$/.test(file))) issues.push(...swift(base, files));
   return issues;
 }
 
 function swift(base: string, files: string[]): Issue[] {
-  const sources = files.filter((file) => file.startsWith("apps/macos/") && file.endsWith(".swift"));
+  const sources = files.filter((file) => /^clients\/[^/]+\//.test(file) && file.endsWith(".swift"));
   if (sources.length === 0) return [];
   const result = spawnSync(
     "swift",
-    ["format", "lint", "--configuration", path.join(base, "apps/macos/.swift-format"), ...sources],
+    [
+      "format",
+      "lint",
+      "--configuration",
+      path.join(
+        base,
+        "clients",
+        files.find((file) => /^clients\/[^/]+\/\.swift-format$/.test(file))!.split("/")[1],
+        ".swift-format",
+      ),
+      ...sources,
+    ],
     { cwd: base, encoding: "utf8" },
   );
   if (result.error || result.status === 0) return [];

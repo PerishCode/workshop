@@ -216,3 +216,66 @@ async fn signals_permissions_provenance_primer_and_retire() {
         .await;
     assert!(after_retire["feedback"]["group_id"].is_null());
 }
+
+#[tokio::test]
+async fn secretary_dispatch_materials_and_plain_body_deliver() {
+    let env = setup_env();
+    let secretary = env
+        .post(
+            "groups",
+            json!({"title":"Desk","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let secretary_id = secretary["group"]["id"].as_str().unwrap();
+    let secretary_token = secretary["lease_token"].as_str().unwrap();
+    env.patch("settings/secretary", json!({"group_id": secretary_id}), 200)
+        .await;
+    let target = env
+        .post(
+            "groups",
+            json!({"title":"Target","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let target_id = target["group"]["id"].as_str().unwrap();
+    let material = env
+        .send(
+            env.client
+                .post(format!("{}/groups/{secretary_id}/materials", env.api))
+                .bearer_auth(secretary_token)
+                .json(&json!({"name":"brief","kind":"report","content":"source"})),
+            201,
+        )
+        .await;
+    assert!(material["material"]["author_agent_id"].is_string());
+    let material_id = material["material"]["id"].as_str().unwrap();
+    for body in [
+        json!({"target_group_id":target_id,"summary":"ids","body":"body","material_ids":[material_id],"trigger":"immediate"}),
+        json!({"target_group_id":target_id,"summary":"embedded","body":format!("see {material_id}"),"trigger":"immediate"}),
+        json!({"target_group_id":target_id,"summary":"plain","body":"plain","trigger":"immediate"}),
+    ] {
+        env.send(
+            env.client
+                .post(format!("{}/secretary/dispatches", env.api))
+                .bearer_auth(secretary_token)
+                .json(&body),
+            201,
+        )
+        .await;
+    }
+    let target_materials = env
+        .send(
+            env.client
+                .get(format!("{}/groups/{target_id}/materials", env.api)),
+            200,
+        )
+        .await;
+    let materials = target_materials["materials"].as_array().unwrap();
+    assert_eq!(materials.len(), 2);
+    assert!(
+        materials
+            .iter()
+            .all(|item| item["author_agent_id"].is_null())
+    );
+}

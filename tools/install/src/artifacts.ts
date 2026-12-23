@@ -112,8 +112,8 @@ async function stagebins(bin: string, pending: Pending[], options: Options, mani
 export async function artifacts(options: Options) {
   const { root, bin, app, web, chrome, target, build, macos } = options;
   if (options.macosonly && macos) {
-    if (build) run(path.join(root, "apps", "macos"), "swift", ["build", "-c", "release"]);
-    const source = path.join(root, "apps", "macos", ".build", "release", "WorkshopApp");
+    if (build) run(path.join(root, "clients", "macos"), "swift", ["build", "-c", "release"]);
+    const source = path.join(root, "clients", "macos", ".build", "release", "WorkshopApp");
     const targetapp = macos;
     const manifest = await readmanifest(manifestpath(options.state));
     const packaged = await appbundle(
@@ -122,7 +122,7 @@ export async function artifacts(options: Options) {
       manifest,
       options.sign,
       options.signdeps,
-      path.join(root, "apps", "macos", "Resources", "AppIcon.icns"),
+      path.join(root, "clients", "macos", "Resources", "AppIcon.icns"),
     );
     if (packaged.installed && packaged.changed) await writemanifest(manifestpath(options.state), manifest);
     if (
@@ -163,16 +163,16 @@ export async function artifacts(options: Options) {
   if (
     macos &&
     (options.signdeps?.platform ?? process.platform) === "darwin" &&
-    (await present(path.join(root, "apps", "macos", "Package.swift"), false))
+    (await present(path.join(root, "clients", "macos", "Package.swift"), false))
   ) {
-    if (build) run(path.join(root, "apps", "macos"), "swift", ["build", "-c", "release"]);
+    if (build) run(path.join(root, "clients", "macos"), "swift", ["build", "-c", "release"]);
     const res = await appbundle(
-      path.join(root, "apps", "macos", ".build", "release", "WorkshopApp"),
+      path.join(root, "clients", "macos", ".build", "release", "WorkshopApp"),
       macos,
       manifest,
       options.sign,
       options.signdeps,
-      path.join(root, "apps", "macos", "Resources", "AppIcon.icns"),
+      path.join(root, "clients", "macos", "Resources", "AppIcon.icns"),
     );
     packaged = res.installed;
     if (res.changed) dirty = true;

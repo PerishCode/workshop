@@ -252,6 +252,15 @@ describe("artifacts", () => {
       macosonly: false,
     });
     expect(parseflags(["--macos-only"])).toEqual({ webonly: false, binonly: false, upgrade: false, macosonly: true });
+    expect(parseflags(["--client", "macos"])).toEqual({
+      webonly: false,
+      binonly: false,
+      upgrade: false,
+      macosonly: true,
+    });
+    expect(parseflags(["--client=macos"])).toEqual({ webonly: false, binonly: false, upgrade: false, macosonly: true });
+    expect(() => parseflags(["--client", "linux"])).toThrow("unknown client");
+    expect(() => parseflags(["--client=linux"])).toThrow("unknown client");
     expect(() => parseflags(["--web-only", "--bin-only"])).toThrow("--web-only cannot be combined");
     expect(() => parseflags(["--web-only", "--macos-only"])).toThrow("--web-only cannot be combined");
     expect(() => parseflags(["--bin-only", "--macos-only"])).toThrow("--bin-only cannot be combined");

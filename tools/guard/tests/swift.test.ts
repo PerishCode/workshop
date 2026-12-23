@@ -6,7 +6,7 @@ const defaults = await data(import.meta.url, "defaults.json", raw);
 const config = parse(JSON.stringify(defaults)).config!;
 const run = async (files: Record<string, string>) =>
   swift(await scratch({ "guard.json": JSON.stringify(defaults), ...files }, "swift-"), Object.keys(files), config);
-const source = (name: string, text = "struct Model {}") => ({ [`apps/macos/Sources/WorkshopCore/${name}`]: text });
+const source = (name: string, text = "struct Model {}") => ({ [`clients/macos/Sources/WorkshopCore/${name}`]: text });
 describe("swift", () => {
   it("checks names and comments", async () => {
     expect((await run(source("group_view.swift", "struct GroupView {}"))).map((x) => x.rule)).toContain("swift-shape");

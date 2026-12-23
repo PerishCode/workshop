@@ -160,11 +160,18 @@ export type Flags = {
 
 export function parseflags(argv: string[]): Flags {
   const flags: Flags = { webonly: false, binonly: false, upgrade: false, macosonly: false };
-  for (const arg of argv) {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
     if (arg === "--web-only") flags.webonly = true;
     else if (arg === "--bin-only") flags.binonly = true;
     else if (arg === "--upgrade") flags.upgrade = true;
     else if (arg === "--macos-only") flags.macosonly = true;
+    else if (arg === "--client") {
+      const client = argv[++index];
+      if (client !== "macos") throw new Error(`unknown client: ${client ?? ""}`);
+      flags.macosonly = true;
+    } else if (arg === "--client=macos") flags.macosonly = true;
+    else if (arg.startsWith("--client=")) throw new Error(`unknown client: ${arg.slice(9)}`);
     else throw new Error(`unknown install flag: ${arg}`);
   }
   if (flags.webonly && flags.binonly) {

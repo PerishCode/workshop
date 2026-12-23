@@ -1,13 +1,11 @@
 mod auth;
 mod bridge;
 mod config;
-
 mod inbox;
 mod pump;
 mod routes;
 mod server;
 mod upgrade;
-
 use axum::{
     Json,
     http::StatusCode,
@@ -19,7 +17,6 @@ use time::OffsetDateTime as Clock;
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 use workshop_core::*;
 use workshop_store::Store;
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type App = Arc<Context>;
 struct Context {
@@ -59,8 +56,7 @@ impl Context {
         Ok(guard)
     }
     fn emit(&self, db: &Store, id: Option<GroupId>, payload: EventPayload) -> Api<()> {
-        let event = db.append_event(id, payload)?;
-        let _ = self.bus.send(event);
+        let _ = self.bus.send(db.append_event(id, payload)?);
         Ok(())
     }
 }
@@ -83,8 +79,17 @@ impl From<workshop_store::Error> for Failure {
             workshop_store::Error::Domain(_) | workshop_store::Error::Conflict => {
                 Self(StatusCode::CONFLICT, e.to_string())
             }
-            _ => StatusCode::INTERNAL_SERVER_ERROR.into(),
+            _ => Self::store(e),
         }
+    }
+}
+impl Failure {
+    fn store(e: workshop_store::Error) -> Self {
+        eprintln!("[api] 500 store error: {e}");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("store error: {e}"),
+        )
     }
 }
 fn run_host_cli() -> Result<()> {
