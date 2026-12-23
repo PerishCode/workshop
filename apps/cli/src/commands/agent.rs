@@ -24,6 +24,9 @@ pub enum Agent {
         #[serde(skip)]
         #[arg(long)]
         brief: bool,
+        #[serde(skip)]
+        #[command(flatten)]
+        page: group::PageArgs,
     },
     Spawn {
         #[serde(skip)]
@@ -204,7 +207,7 @@ async fn gather_candidates(c: &Client, group: Option<Uuid>) -> Result<Vec<Stoppe
         );
         return Ok(candidates);
     }
-    let list = c.get("groups").await?;
+    let list = c.get("groups?limit=100").await?;
     let groups = list["groups"]
         .as_array()
         .ok_or("missing groups list in response")?;
@@ -216,11 +219,13 @@ async fn gather_candidates(c: &Client, group: Option<Uuid>) -> Result<Vec<Stoppe
             continue;
         };
         let title = g["title"].as_str().unwrap_or_default();
-        let resp = c.get(&format!("groups/{gid}/agents?status=active")).await?;
+        let resp = c
+            .get(&format!("groups/{gid}/agents?status=active&limit=100"))
+            .await?;
         let agents = resp["agents"]
             .as_array()
             .ok_or("missing agents list in response")?;
-        let tasks = c.get(&format!("groups/{gid}/tasks")).await?;
+        let tasks = c.get(&format!("groups/{gid}/tasks?limit=100")).await?;
         let tasks = tasks["tasks"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         collect_candidates(gid, title, agents, tasks, &mut candidates);
     }
@@ -335,6 +340,7 @@ pub async fn execute(c: &Client, a: &Agent) -> Result {
             all,
             retired,
             brief,
+            page,
         } => {
             let status = if *all {
                 "all"
@@ -343,9 +349,11 @@ pub async fn execute(c: &Client, a: &Agent) -> Result {
             } else {
                 "active"
             };
-            let mut reply = c
-                .get(&format!("groups/{group}/agents?status={status}"))
-                .await?;
+            let url = page.path(
+                &format!("groups/{group}/agents"),
+                vec![format!("status={status}")],
+            );
+            let mut reply = c.get(&url).await?;
             if *brief {
                 strip_agent_context(&mut reply);
             }

@@ -1,10 +1,25 @@
-use super::{reader, *};
-use axum::extract::{Query, State};
+use super::{isolated_envoy, reader, reject_unscoped_envoy, *};
+use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub struct OverviewQuery {
     pub window: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ThreadsQuery {
+    pub chat_id: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ThreadQuery {
+    pub thread_id: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+    pub order: Option<String>,
 }
 
 pub async fn overview(
@@ -24,5 +39,76 @@ pub async fn overview(
     let (summary, channels) = db.channel_overview(window)?;
     Ok(Json(
         json!({"window": window.label(), "summary": summary, "channels": channels}),
+    ))
+}
+
+pub async fn threads(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<ChannelId>,
+    Query(query): Query<ThreadsQuery>,
+) -> Api {
+    let db = app.db.lock().await;
+    reader(&mode, &db)?;
+    db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let chat = query
+        .chat_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if chat.is_none()
+        && let Some(actor) = isolated_envoy(&mode, &db)?
+    {
+        return Err(reject_unscoped_envoy(
+            &db,
+            Some(id),
+            actor,
+            "envoy_unscoped_threads",
+        ));
+    }
+    let page = db.list_channel_threads(
+        id,
+        chat,
+        query.limit.unwrap_or(50).min(200),
+        query.cursor.as_deref(),
+    )?;
+    Ok(Json(
+        serde_json::to_value(page).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
+}
+
+pub async fn thread(
+    State(app): State<App>,
+    mode: Mode,
+    Path((id, chat_id)): Path<(ChannelId, String)>,
+    Query(query): Query<ThreadQuery>,
+) -> Api {
+    let chat = chat_id.trim();
+    if chat.is_empty() {
+        return Err(Failure(StatusCode::BAD_REQUEST, "chat_id required".into()));
+    }
+    let desc = match query.order.as_deref().unwrap_or("asc") {
+        "asc" => false,
+        "desc" => true,
+        _ => {
+            return Err(Failure(
+                StatusCode::BAD_REQUEST,
+                "order must be asc or desc".into(),
+            ));
+        }
+    };
+    let db = app.db.lock().await;
+    reader(&mode, &db)?;
+    db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let timeline = db.get_channel_thread_timeline(
+        id,
+        chat,
+        query.thread_id.as_deref(),
+        query.limit.unwrap_or(100).min(500),
+        query.cursor.as_deref(),
+        desc,
+    )?;
+    Ok(Json(
+        serde_json::to_value(timeline).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     ))
 }

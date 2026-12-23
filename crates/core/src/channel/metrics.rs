@@ -1,5 +1,209 @@
 use super::*;
-use crate::ChannelId;
+use crate::{ChannelId, IngressStatus};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ChannelSecurityEventId(pub Uuid);
+
+impl ChannelSecurityEventId {
+    pub fn new() -> Self {
+        Self(Uuid::now_v7())
+    }
+}
+
+impl Default for ChannelSecurityEventId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Display for ChannelSecurityEventId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for ChannelSecurityEventId {
+    type Err = uuid::Error;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value.parse().map(Self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelSecuritySeverity {
+    Info,
+    Warning,
+    High,
+    Critical,
+}
+
+impl ChannelSecuritySeverity {
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Info => 0,
+            Self::Warning => 1,
+            Self::High => 2,
+            Self::Critical => 3,
+        }
+    }
+
+    pub fn is_red_light(self) -> bool {
+        matches!(self, Self::High | Self::Critical)
+    }
+
+    pub fn max(self, other: Self) -> Self {
+        if other.rank() > self.rank() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelSecurityKind {
+    IronCageBlock,
+    IronCageRedaction,
+    InboundRisk,
+    PolicyDenial,
+    IsolationRejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelSecurityEvent {
+    pub id: ChannelSecurityEventId,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    pub direction: String,
+    pub severity: ChannelSecuritySeverity,
+    pub kind: ChannelSecurityKind,
+    pub code: String,
+    pub summary: String,
+    #[serde(default)]
+    pub detail_json: Option<String>,
+    #[serde(default)]
+    pub risk_flags: Vec<String>,
+    #[serde(default)]
+    pub source_ref: Option<String>,
+    #[serde(default)]
+    pub actor_label: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadSummary {
+    pub chat_id: String,
+    pub thread_id: Option<String>,
+    pub anchor_key: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_at: OffsetDateTime,
+    pub message_count: u64,
+    pub inbound_count: u64,
+    pub outbound_count: u64,
+    pub risk_count: u64,
+    pub security_event_count: u64,
+    pub max_risk_severity: Option<ChannelSecuritySeverity>,
+    pub last_preview: String,
+    pub last_msg_type: Option<String>,
+    pub last_direction: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ThreadItem {
+    Inbound {
+        id: String,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+        chat_id: String,
+        thread_id: Option<String>,
+        external_id: String,
+        sender: String,
+        sender_id: String,
+        sender_name: Option<String>,
+        sender_type: String,
+        msg_type: Option<String>,
+        rendered_text: String,
+        raw_payload_json: Option<String>,
+        status: IngressStatus,
+        disposition_reason: Option<String>,
+        risk_flags: Vec<String>,
+        mentioned_bot: bool,
+    },
+    Outbound {
+        id: String,
+        source: String,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+        chat_id: String,
+        thread_id: Option<String>,
+        external_id: Option<String>,
+        sender: String,
+        msg_type: Option<String>,
+        rendered_text: String,
+        raw_payload_json: Option<String>,
+        status: String,
+        risk_flags: Vec<String>,
+        delivery_id: Option<String>,
+        draft_id: Option<String>,
+    },
+    Security {
+        id: String,
+        #[serde(with = "time::serde::rfc3339")]
+        at: OffsetDateTime,
+        chat_id: Option<String>,
+        thread_id: Option<String>,
+        severity: ChannelSecuritySeverity,
+        event_kind: ChannelSecurityKind,
+        code: String,
+        summary: String,
+        rendered_text: String,
+        raw_payload_json: Option<String>,
+        risk_flags: Vec<String>,
+        source_ref: Option<String>,
+    },
+}
+
+impl ThreadItem {
+    pub fn at(&self) -> OffsetDateTime {
+        match self {
+            Self::Inbound { at, .. } | Self::Outbound { at, .. } | Self::Security { at, .. } => *at,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Inbound { id, .. } | Self::Outbound { id, .. } | Self::Security { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadPage {
+    pub channel_id: ChannelId,
+    pub threads: Vec<ThreadSummary>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadTimeline {
+    pub channel_id: ChannelId,
+    pub chat_id: String,
+    pub thread_id: Option<String>,
+    pub items: Vec<ThreadItem>,
+    pub security_events: Vec<ChannelSecurityEvent>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

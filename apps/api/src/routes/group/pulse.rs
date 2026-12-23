@@ -259,9 +259,30 @@ pub async fn turn(
 #[derive(Default, Deserialize)]
 pub struct PostsQuery {
     since_seq: Option<i64>,
-    before: Option<i64>,
-    after: Option<i64>,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+    before: Option<String>,
+    after: Option<String>,
     limit: Option<usize>,
+    q: Option<String>,
+    full: Option<bool>,
+}
+fn parse_post_cursor(db: &Store, group_id: GroupId, raw: &str) -> Api<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Failure(StatusCode::BAD_REQUEST, "empty cursor".into()));
+    }
+    if let Ok(seq) = trimmed.parse::<i64>() {
+        return Ok(seq);
+    }
+    let pid = trimmed.parse::<PostId>().map_err(|_| {
+        Failure(
+            StatusCode::BAD_REQUEST,
+            format!("invalid cursor: {trimmed}"),
+        )
+    })?;
+    db.resolve_post_seq(group_id, pid)?
+        .ok_or_else(|| Failure(StatusCode::BAD_REQUEST, "post cursor not found".into()))
 }
 pub async fn posts(
     State(app): State<App>,
@@ -271,31 +292,88 @@ pub async fn posts(
 ) -> Api {
     if (q.before.is_some() && q.after.is_some())
         || (q.since_seq.is_some() && (q.before.is_some() || q.after.is_some()))
+        || (q.after_seq.is_some() && (q.before.is_some() || q.after.is_some()))
     {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    if let Some(since) = q.since_seq
-        && q.limit.is_none()
-    {
-        return super::board::posts(
-            State(app),
-            mode,
-            Path(id),
-            Query(crate::routes::Since { since_seq: since }),
-        )
-        .await;
-    }
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let full = q.full != Some(false);
     let db = app.db.lock().await;
     mode.read_scope(&db, id)?;
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let after = q.after.or(q.since_seq);
-    let page = db.list_posts_page(id, q.before, after, limit)?;
+    if let Some(since) = q.since_seq
+        && q.limit.is_none()
+        && q.before_seq.is_none()
+        && needle.is_none()
+    {
+        let items = db.list_posts(id, since)?;
+        let prev_cursor = items.first().map(|p| p.id.to_string());
+        let next_cursor = items.last().map(|p| p.id.to_string());
+        let out: Vec<Value> = items
+            .iter()
+            .map(|p| crate::routes::system::page::compact_post(p, full))
+            .collect();
+        return Ok(Json(json!({
+            "posts": out,
+            "next_cursor": next_cursor,
+            "prev_cursor": prev_cursor,
+            "has_more": false,
+        })));
+    }
+    let before = match (q.before_seq, q.before.as_deref()) {
+        (Some(seq), _) => Some(seq),
+        (None, Some(raw)) => Some(parse_post_cursor(&db, id, raw)?),
+        (None, None) => None,
+    };
+    let after = match (q.after_seq.or(q.since_seq), q.after.as_deref()) {
+        (Some(seq), _) => Some(seq),
+        (None, Some(raw)) => Some(parse_post_cursor(&db, id, raw)?),
+        (None, None) => None,
+    };
+    let limit = q
+        .limit
+        .unwrap_or(DEFAULT_PAGE_LIMIT)
+        .clamp(1, MAX_PAGE_LIMIT);
+    let page = if before.is_some() && after.is_some() {
+        let mut all = db.list_posts_search(id, None, after, needle, 1000)?;
+        let b = before.unwrap();
+        all.items.retain(|p| p.seq < b);
+        if all.items.len() > limit {
+            let drop_n = all.items.len() - limit;
+            all.items.drain(..drop_n);
+            all.has_older = true;
+        }
+        all.oldest_cursor = all.items.first().map(|p| p.seq);
+        all.newest_cursor = all.items.last().map(|p| p.seq);
+        all
+    } else {
+        db.list_posts_search(id, before, after, needle, limit)?
+    };
+    let has_more = if after.is_some() {
+        page.has_newer
+    } else {
+        page.has_older
+    };
+    let first = page.items.first().map(|p| p.id.to_string());
+    let last = page.items.last().map(|p| p.id.to_string());
+    let (next_cursor, prev_cursor) = if after.is_some() {
+        (last, first)
+    } else {
+        (first, last)
+    };
+    let out: Vec<Value> = page
+        .items
+        .iter()
+        .map(|p| crate::routes::system::page::compact_post(p, full))
+        .collect();
     Ok(Json(json!({
-        "posts": page.items,
+        "posts": out,
         "has_older": page.has_older,
         "has_newer": page.has_newer,
         "oldest_cursor": page.oldest_cursor,
         "newest_cursor": page.newest_cursor,
+        "next_cursor": next_cursor,
+        "prev_cursor": prev_cursor,
+        "has_more": has_more,
     })))
 }
 #[derive(Deserialize)]

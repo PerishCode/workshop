@@ -8,21 +8,84 @@ struct RootSplitView: View {
 
     var body: some View {
         NavigationSplitView {
-            GroupSidebarView()
+            sidebarContent
         } detail: {
-            StreamWorkspaceView()
+            detailContent
         }
-        .inspector(isPresented: $state.showInspector) { InspectorPanelView() }
+        .inspector(isPresented: $state.showInspector) { inspectorContent }
         .overlay(alignment: .bottom) { DockbarView() }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                modePicker
+            }
             ToolbarItemGroup {
                 Label(store.connectionState, systemImage: "circle.fill").foregroundStyle(.secondary)
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+                Button("Refresh", systemImage: "arrow.clockwise") { refreshActive() }
                 Button("Inspector", systemImage: "sidebar.right") { state.showInspector.toggle() }
             }
         }
         .sheet(item: $store.activeFeedbackAnchor) { FeedbackSheet(anchor: $0) }
         .coordinateSpace(name: "workshopWindow")
+    }
+
+    @ViewBuilder
+    private var sidebarContent: some View {
+        if store.workspaceMode == .channels {
+            ChannelThreadsView()
+        } else {
+            GroupSidebarView()
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        if store.workspaceMode == .channels {
+            ChannelTimelineView()
+        } else {
+            StreamWorkspaceView()
+        }
+    }
+
+    @ViewBuilder
+    private var inspectorContent: some View {
+        if store.workspaceMode == .channels {
+            ChannelInspectorView()
+        } else {
+            InspectorPanelView()
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Workspace", selection: modeBinding) {
+            ForEach(WorkspaceMode.allCases) { mode in
+                Text(mode.label).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .frame(width: 170)
+        .workshopAnchor(
+            component: "channels.mode",
+            scope: "channels",
+            role: "switcher",
+            label: "Workspace mode"
+        )
+    }
+
+    private var modeBinding: Binding<WorkspaceMode> {
+        Binding(
+            get: { store.workspaceMode },
+            set: { next in Task { await store.setWorkspaceMode(next) } }
+        )
+    }
+
+    private func refreshActive() {
+        Task {
+            if store.workspaceMode == .channels {
+                await store.loadChannels()
+            } else {
+                await store.refresh()
+            }
+        }
     }
 }
 

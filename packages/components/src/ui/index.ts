@@ -4,6 +4,7 @@ export { default as Splash } from "./document/Splash.svelte";
 export { default as Grid } from "./arrange/Grid.svelte";
 export { default as Line } from "./arrange/Line.svelte";
 export { default as Stack } from "./arrange/Stack.svelte";
+export { default as Split } from "./arrange/Split.svelte";
 export { default as Card } from "./enclose/Card.svelte";
 export { default as Form } from "./enclose/Form.svelte";
 export { default as Console } from "./enclose/Console.svelte";
@@ -23,6 +24,7 @@ export { default as Brand } from "./mark/Brand.svelte";
 export { default as Empty } from "./mark/Empty.svelte";
 export { default as Rule } from "./mark/Rule.svelte";
 export { default as Prose } from "./mark/Prose.svelte";
+export { default as Fold } from "./mark/Fold.svelte";
 export { default as Button } from "./focus/Button.svelte";
 export { default as Field } from "./focus/Field.svelte";
 export { default as Search } from "./focus/Search.svelte";
@@ -51,6 +53,7 @@ const rooms = {
   Grid: "arrange",
   Line: "arrange",
   Stack: "arrange",
+  Split: "arrange",
   Card: "enclose",
   Form: "enclose",
   Console: "enclose",
@@ -69,6 +72,7 @@ const rooms = {
   Empty: "mark",
   Rule: "mark",
   Prose: "mark",
+  Fold: "mark",
   Button: "focus",
   Field: "focus",
   Search: "focus",

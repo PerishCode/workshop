@@ -145,6 +145,12 @@ pub struct IngressEvent {
     pub mentioned_bot: bool,
     pub text: String,
     pub raw_event_type: String,
+    #[serde(default)]
+    pub msg_type: Option<String>,
+    #[serde(default)]
+    pub raw_payload_json: Option<String>,
+    #[serde(default)]
+    pub risk_flags: Vec<String>,
     pub matched_route_ids: Vec<RouteId>,
     pub posted_group_ids: Vec<GroupId>,
     #[serde(default)]

@@ -10,6 +10,7 @@ use workshop_channel::{
     RawIngress, SessionAuth,
 };
 use workshop_core::{ChannelId, HostRole};
+mod glass;
 mod live;
 async fn write_line<T: serde::Serialize>(writer: &mut OwnedWriteHalf, val: &T) {
     let mut bytes = serde_json::to_vec(val).unwrap();
@@ -173,6 +174,9 @@ fn raw_envelope(
             mentioned_bot: true,
             text: text.into(),
             raw_event_type: "im.message.receive_v1".into(),
+            msg_type: Some("text".into()),
+            raw_payload_json: Some(json!({"text": text}).to_string()),
+            risk_flags: Vec::new(),
         }),
     }
 }
@@ -441,51 +445,34 @@ async fn channel_pump_enforces_zero_token_rules_quarantine_and_breaker() {
     let ev_help = wait_ingress(&env, &cid_str, "om_help").await;
     assert_eq!(ev_help["status"], "handled_0token");
     assert!(ev_help["posted_group_ids"].as_array().unwrap().is_empty());
-
     tx.send(raw_envelope(2, cid, "om_quar", "ou_1", "hello triage"))
         .unwrap();
     let ev_quar = wait_ingress(&env, &cid_str, "om_quar").await;
     assert_eq!(ev_quar["status"], "quarantined");
     assert!(ev_quar["posted_group_ids"].as_array().unwrap().is_empty());
     assert_eq!(channel_post_count(&env, &gid).await, 0);
-
     env.patch(
         &format!("channels/{cid_str}/routes/{rid}"),
         json!({"allow_wake": true, "feed_mode": "post_and_wake", "burst_window_ms": 0}),
         200,
     )
     .await;
-    env.patch(
-        &format!("channels/{cid_str}/circuit"),
-        json!({
-            "mode": "auto",
-            "per_sender_limit": 1,
-            "per_sender_window_secs": 600,
-            "cooldown_secs": 300,
-            "degrade_reply": "Rate limited"
-        }),
-        200,
-    )
-    .await;
-
+    env.patch(&format!("channels/{cid_str}/circuit"), json!({"mode": "auto", "per_sender_limit": 1, "per_sender_window_secs": 600, "cooldown_secs": 300, "degrade_reply": "Rate limited"}), 200).await;
     tx.send(raw_envelope(3, cid, "om_wake1", "ou_1", "deploy now"))
         .unwrap();
     let ev_w1 = wait_ingress(&env, &cid_str, "om_wake1").await;
     assert_eq!(ev_w1["status"], "woke");
     assert_eq!(ev_w1["posted_group_ids"], json!([gid]));
-
     tx.send(raw_envelope(4, cid, "om_trip", "ou_1", "deploy again"))
         .unwrap();
     let ev_trip = wait_ingress(&env, &cid_str, "om_trip").await;
     assert_eq!(ev_trip["status"], "circuit_blocked");
     assert!(ev_trip["posted_group_ids"].as_array().unwrap().is_empty());
-
     let circuit = get_json(&env, &format!("channels/{cid_str}/circuit")).await;
     assert_eq!(circuit["status"]["state"], "open");
     assert_eq!(circuit["status"]["handled_0token_today"], 1);
     assert_eq!(circuit["status"]["blocked_today"], 2);
     assert_eq!(circuit["status"]["wakes_today"], 1);
-
     env.patch(
         &format!("channels/{cid_str}/circuit"),
         json!({"mode": "open"}),

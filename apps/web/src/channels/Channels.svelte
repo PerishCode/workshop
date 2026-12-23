@@ -1,31 +1,74 @@
 <script lang="ts">
-import type { Channelmetric, Channeloverview, Channelrule, Circuitmode, Dashboardwindow } from "@workshop/client";
-import { Button, Card, Empty, Grid, Line, Note, Pane, Stack, Tag, Text, telemetryscope } from "@workshop/components";
+import type {
+  Channelmetric,
+  Channeloverview,
+  Channelrule,
+  Circuitmode,
+  Dashboardwindow,
+  Group,
+} from "@workshop/client";
+import { EventStream } from "@workshop/client";
+import {
+  Button,
+  Card,
+  Empty,
+  Grid,
+  Line,
+  Note,
+  Pane,
+  Segment,
+  Stack,
+  Tag,
+  Text,
+  telemetryscope,
+} from "@workshop/components";
 import { percent, tokens } from "../lib/format";
 import type { Store } from "../lib/store";
 import Windowpick from "../window/Windowpick.svelte";
 import { windowlabel } from "../window/kpi";
 import Channelcard from "./Channelcard.svelte";
 import Editorial from "./Editorial.svelte";
+import Mirror from "./Mirror.svelte";
 import { demooverview, demorules, emptyoverview } from "./demo";
 import { summaryratio, summaryshielded } from "./metrics";
 import { loadoverview, loadrules, switchcircuit, togglechannel } from "./service";
 
+type Channeltab = "mirror" | "telemetry";
+
 let {
   store,
   window = $bindable("24h"),
+  groups = [],
   initial,
   initialrules,
+  initialtab = "mirror",
   unavailable = false,
+  opengroup,
 }: {
   store?: Store;
   window?: Dashboardwindow;
+  groups?: Group[];
   initial?: Channeloverview;
   initialrules?: Record<string, Channelrule[]>;
+  initialtab?: Channeltab;
   unavailable?: boolean;
+  opengroup?: (id: string) => void;
 } = $props();
 
 telemetryscope({ surface: "channels", group_id: null });
+
+const taboptions: Array<{ label: string; value: Channeltab }> = [
+  { label: "Mirror", value: "mirror" },
+  { label: "Telemetry", value: "telemetry" },
+];
+
+let chosentab = $state<Channeltab | null>(null);
+let tab = $derived<Channeltab>(chosentab ?? initialtab);
+let refreshkey = $state(0);
+
+function settab(next: string) {
+  if (next === "mirror" || next === "telemetry") chosentab = next;
+}
 
 let status = $state<"ready" | "unavailable" | "error">("ready");
 let error = $state("");
@@ -98,6 +141,23 @@ $effect(() => {
   if (initial || unavailable) return;
   void reload(window);
 });
+
+$effect(() => {
+  if (initial || unavailable || !store?.api || typeof EventSource === "undefined") return;
+  const stream = new EventStream(store.api.base, store.data.seq, "sse");
+  const stop = stream.subscribe((event) => {
+    const type = String(event.payload.type);
+    if (type === "channel_changed" || type === "channel_ingress") {
+      refreshkey += 1;
+      void reload(window);
+    }
+  });
+  return () => stop();
+});
+
+function updaterules(channelid: string, rules: Channelrule[]) {
+  rulesmap = { ...rulesmap, [channelid]: rules };
+}
 </script>
 
 {#snippet head()}
@@ -112,6 +172,7 @@ $effect(() => {
       </Text>
     </Stack>
     <Line flow="fold" gap="0.5rem">
+      <Segment label="Channels view" options={taboptions} bind:value={() => tab, settab} />
       <Windowpick bind:value={window} change={pickwindow} />
       <Button size="sm" icon="refresh" label="Refresh" {busy} onclick={() => reload(window)} />
     </Line>
@@ -184,6 +245,18 @@ $effect(() => {
     </Empty>
   {:else if status === "error" && error}
     <Note tone="danger">{error}</Note>
+  {:else if tab === "mirror"}
+    <Mirror
+      {store}
+      channels={overview.channels}
+      {groups}
+      rulesmap={initialrules ?? rulesmap}
+      busyid={pendingid}
+      {refreshkey}
+      {ontoggle}
+      {opengroup}
+      onrules={updaterules}
+    />
   {:else}
     {@render summarystrip()}
     {#if overview.channels.length}

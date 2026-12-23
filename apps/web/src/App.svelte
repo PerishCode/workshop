@@ -406,7 +406,7 @@ $effect(() => {
       opentemplates={() => navigate("templates")}
     />
   {:else if surface === "channels"}
-    <Channels {store} bind:window={channelspan} />
+    <Channels {store} bind:window={channelspan} groups={data.groups} opengroup={choose} />
   {:else if surface === "harnesses"}
     <Harnesses {harnesses} busy={probing} {reprobe} />
   {:else if surface === "templates"}

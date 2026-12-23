@@ -27,6 +27,9 @@ fn sample_event(text: &str) -> IngressEvent {
         mentioned_bot: true,
         text: text.into(),
         raw_event_type: "im.message.receive_v1".into(),
+        msg_type: None,
+        raw_payload_json: None,
+        risk_flags: Vec::new(),
         matched_route_ids: Vec::new(),
         posted_group_ids: Vec::new(),
         status: IngressStatus::Recorded,
@@ -248,6 +251,9 @@ fn admission_models_backward_compat_and_validation() {
     let parsed_ingress: IngressEvent = serde_json::from_value(legacy_ingress).unwrap();
     assert_eq!(parsed_ingress.status, IngressStatus::Recorded);
     assert_eq!(parsed_ingress.matched_rule_id, None);
+    assert_eq!(parsed_ingress.msg_type, None);
+    assert_eq!(parsed_ingress.raw_payload_json, None);
+    assert!(parsed_ingress.risk_flags.is_empty());
 
     let circuit = CircuitStatus {
         channel_id: cid,

@@ -39,6 +39,8 @@ pub enum Item {
         lane: Option<Lane>,
         #[arg(long)]
         repo: Option<String>,
+        #[command(flatten)]
+        page: group::PageArgs,
     },
     #[command(visible_alias = "get")]
     Show {
@@ -208,15 +210,25 @@ fn find_item(items: &Value, id: Uuid, raw: &str) -> Result<Value> {
 
 pub async fn execute_item(c: &Client, i: &Item) -> Result {
     match i {
-        Item::List { group, lane, repo } => {
-            let mut reply = c.get(&format!("groups/{group}/project")).await?;
-            let repos = reply["project"]["repos"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let mut items = reply["items"].take();
-            filter_items(&mut items, &repos, *lane, repo.as_deref());
-            Ok(json!({"items": items}))
+        Item::List {
+            group,
+            lane,
+            repo,
+            page,
+        } => {
+            let mut params = Vec::new();
+            if let Some(l) = lane {
+                params.push(format!("lane={}", l.slug()));
+            }
+            if let Some(r) = repo.as_deref() {
+                params.push(format!("repo={r}"));
+            }
+            let url = page.path(&format!("groups/{group}/items"), params);
+            let mut reply = c.get(&url).await?;
+            if let Some(arr) = reply.get_mut("items") {
+                filter_items(arr, &[], *lane, None);
+            }
+            Ok(reply)
         }
         Item::Show { group, item } => {
             let iid = resolve_item(c, *group, item).await?;

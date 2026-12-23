@@ -20,7 +20,28 @@ public final class WorkbenchStore: ObservableObject {
     @Published public var materialLoading = false
     @Published public var materialError: String?
     @Published public var showingMaterial = false
-    private let client: DaemonClient
+    @Published public var workspaceMode: WorkspaceMode = .groups
+    @Published public var channels: [ChannelRecord] = []
+    @Published public var selectedChannelId: String?
+    @Published public var channelThreads: [ChannelThreadSummary] = []
+    @Published public var selectedThreadKey: String?
+    @Published public var channelFilter: ChannelThreadFilter = .all
+    @Published public var threadsNextCursor: String?
+    @Published public var threadsHasMore = false
+    @Published public var loadingThreads = false
+    @Published public var channelTimelineItems: [ChannelTimelineItem] = []
+    @Published public var channelSecurityEvents: [ChannelSecurityEvent] = []
+    @Published public var channelDispatches: [ChannelDispatchLink] = []
+    @Published public var timelineNextCursor: String?
+    @Published public var timelineHasMore = false
+    @Published public var loadingTimeline = false
+    @Published public var channelViewMode: ChannelViewMode = .rendered
+    @Published public var itemViewOverrides: [String: ChannelViewMode] = [:]
+    @Published public var expandedFoldIds: Set<String> = []
+    @Published public var selectedChannelItemId: String?
+    @Published public var channelRules: [ChannelRule] = []
+    @Published public var mutedChatIds: Set<String> = []
+    let client: DaemonClient
     private var streamTask: Task<Void, Never>?
     private var lastSeq: Int64 = 0
 
@@ -195,6 +216,9 @@ public final class WorkbenchStore: ObservableObject {
             guard let group = decode(GroupSummary.self, from: event.payload.data) else { return }
             groups.removeAll { $0.id == group.id }
             groups.append(group)
+        case "channel_changed":
+            guard let channel = decode(ChannelRecord.self, from: event.payload.data) else { return }
+            replaceChannel(channel)
         case "agent_changed", "turn_changed":
             break
         default:

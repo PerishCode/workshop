@@ -3,6 +3,8 @@ pub mod buffer;
 pub mod draft;
 pub mod live;
 mod metrics;
+pub mod security;
+pub mod thread;
 
 use crate::{Error, Result, Store, changed, json, many, one};
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};

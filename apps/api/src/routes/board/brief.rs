@@ -48,6 +48,8 @@ pub struct Taskfilter {
     open: bool,
     #[serde(default)]
     brief: bool,
+    #[serde(flatten)]
+    page: PageQuery,
 }
 
 pub async fn tasks(
@@ -68,9 +70,31 @@ pub async fn tasks(
     if q.open {
         items.retain(|t| t.status.is_open_work());
     }
-    if q.brief {
-        let tasks: Vec<Value> = items.iter().map(compact).collect();
-        return Ok(Json(json!({"tasks": tasks})));
-    }
-    Ok(Json(json!({"tasks": items})))
+    let (paged, meta) = paginate_by_id(
+        items,
+        &q.page,
+        |t| t.id.0,
+        |t, needle| {
+            let id = t.id.to_string();
+            let summary = t.summary.as_deref().unwrap_or("");
+            let verdict = t.verdict.as_deref().unwrap_or("");
+            let note = t.status_note.as_deref().unwrap_or("");
+            matches_needle(Some(needle), &[&t.title, summary, verdict, note, &id])
+        },
+    )
+    .map_err(crate::routes::system::page::err)?;
+    let out: Vec<Value> = if q.brief {
+        paged.iter().map(compact).collect()
+    } else {
+        let full = q.page.is_full();
+        paged
+            .iter()
+            .map(|t| crate::routes::system::page::compact_task(t, full))
+            .collect()
+    };
+    Ok(crate::routes::system::page::envelope(
+        "tasks",
+        Value::Array(out),
+        meta,
+    ))
 }

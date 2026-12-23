@@ -10,5 +10,6 @@ pub mod feedback;
 pub mod health;
 pub mod open;
 pub mod org;
+pub mod page;
 pub mod preferences;
 pub mod snapshot;

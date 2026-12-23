@@ -304,9 +304,31 @@ pub async fn onboard(
 pub async fn ingress(State(app): State<App>, mode: Mode, Query(q): Query<IngressQuery>) -> Api {
     let db = app.db.lock().await;
     reader(&mode, &db)?;
-    Ok(Json(
-        json!({"events":db.list_ingress(q.channel_id,q.group_id,q.limit.unwrap_or(200).min(1000))?}),
-    ))
+    let chat = q
+        .chat_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    if chat.is_none()
+        && q.ingress_id.is_none()
+        && let Some(actor) = isolated_envoy(&mode, &db)?
+    {
+        return Err(reject_unscoped_envoy(
+            &db,
+            q.channel_id,
+            actor,
+            "envoy_unscoped_ingress",
+        ));
+    }
+    Ok(Json(json!({
+        "events": db.list_ingress_filtered(
+            q.channel_id,
+            q.group_id,
+            chat,
+            q.ingress_id,
+            q.limit.unwrap_or(200).min(1000)
+        )?
+    })))
 }
 pub async fn event(State(app): State<App>, mode: Mode, Path(id): Path<IngressId>) -> Api {
     let db = app.db.lock().await;

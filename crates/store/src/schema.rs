@@ -162,7 +162,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let needs_rebuild = (5..9).contains(&version);
-    let target_version = 21;
+    let target_version = 22;
     if version > 0 && version < 9 {
         db.execute_batch("PRAGMA foreign_keys=OFF;")?;
     } else {
@@ -320,13 +320,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
             FOREIGN KEY(group_id) REFERENCES groups(id) ON DELETE CASCADE,
             FOREIGN KEY(item_id,group_id) REFERENCES items(id,group_id)
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS current ON leases(agent_id) WHERE active=1;
-        CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);
-        CREATE INDEX IF NOT EXISTS idx_turns_group ON turns(group_id);
-        CREATE INDEX IF NOT EXISTS idx_turns_lease ON turns(lease_id);
-        CREATE INDEX IF NOT EXISTS idx_items_group ON items(group_id);
-        CREATE INDEX IF NOT EXISTS idx_checkouts_group ON checkouts(group_id);
-        CREATE INDEX IF NOT EXISTS idx_checkouts_item ON checkouts(item_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS current ON leases(agent_id) WHERE active=1;CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);CREATE INDEX IF NOT EXISTS idx_turns_group ON turns(group_id);CREATE INDEX IF NOT EXISTS idx_turns_lease ON turns(lease_id);CREATE INDEX IF NOT EXISTS idx_items_group ON items(group_id);CREATE INDEX IF NOT EXISTS idx_checkouts_group ON checkouts(group_id);CREATE INDEX IF NOT EXISTS idx_checkouts_item ON checkouts(item_id);
         CREATE TABLE IF NOT EXISTS events(
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
             group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,
@@ -396,10 +390,8 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_channel_routes_group ON channel_routes(target_group_id);
         CREATE INDEX IF NOT EXISTS idx_channel_ingress_channel_created ON channel_ingress(channel_id,created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_channel_ingress_channel_status ON channel_ingress(channel_id,json_extract(data,'$.status'),created_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_channel_deliveries_channel_status ON channel_deliveries(channel_id,status);
-        CREATE INDEX IF NOT EXISTS idx_channel_rules_channel_priority ON channel_rules(channel_id,priority);
-        CREATE TABLE IF NOT EXISTS group_inspections(id TEXT PRIMARY KEY,group_id TEXT NOT NULL,trigger TEXT NOT NULL,status TEXT NOT NULL,inspector_agent_id TEXT,material_id TEXT,summary TEXT,started_at TEXT NOT NULL,ended_at TEXT);
-        CREATE INDEX IF NOT EXISTS idx_group_inspections_group_started ON group_inspections(group_id,started_at DESC);",
+        CREATE INDEX IF NOT EXISTS idx_channel_deliveries_channel_status ON channel_deliveries(channel_id,status);CREATE INDEX IF NOT EXISTS idx_channel_rules_channel_priority ON channel_rules(channel_id,priority);
+        CREATE TABLE IF NOT EXISTS group_inspections(id TEXT PRIMARY KEY,group_id TEXT NOT NULL,trigger TEXT NOT NULL,status TEXT NOT NULL,inspector_agent_id TEXT,material_id TEXT,summary TEXT,started_at TEXT NOT NULL,ended_at TEXT);CREATE INDEX IF NOT EXISTS idx_group_inspections_group_started ON group_inspections(group_id,started_at DESC);",
     )?;
     if needs_rebuild {
         rebuild_agents(&tx)?;
@@ -409,6 +401,9 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
         if !present {
             tx.execute_batch("ALTER TABLE interactions ADD COLUMN material_id TEXT AS (json_extract(data,'$.material_id')) VIRTUAL;")?;
         }
+    }
+    if version < 22 {
+        crate::channel::security::migrate(&tx)?;
     }
     tx.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS idx_interactions_material ON interactions(material_id);

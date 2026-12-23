@@ -1,6 +1,7 @@
 mod alert;
 mod builder;
 mod callback;
+mod flatten;
 mod plain;
 mod sanitize;
 mod template;
@@ -14,6 +15,7 @@ pub use callback::{
     CallbackSignature, ParsedCardAction, parse_card_callback, verify_and_parse_callback,
     verify_feishu_signature,
 };
+pub use flatten::{flatten_message, flatten_value};
 pub use plain::{
     append_card_footer, build_auto_footer, notation_footer, plain_with_footer, preview_summary,
 };

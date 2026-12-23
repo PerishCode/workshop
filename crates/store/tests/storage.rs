@@ -381,7 +381,7 @@ fn migration() {
     let ver: i64 = sql
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(ver, 21);
+    assert_eq!(ver, 22);
 }
 
 #[test]

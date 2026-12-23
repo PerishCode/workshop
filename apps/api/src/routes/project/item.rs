@@ -9,10 +9,48 @@ where
     Ok(Some(Option::<T>::deserialize(d)?))
 }
 
-pub async fn items(State(app): State<App>, mode: Mode, Path(id): Path<GroupId>) -> Api {
+#[derive(Default, Deserialize)]
+pub struct Itemfilter {
+    lane: Option<ItemLane>,
+    priority: Option<ItemPriority>,
+    repo: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
+}
+
+fn repo_matches(item: &Item, needle: &str, repos: &[ProjectRepo]) -> bool {
+    let Some(root) = item.repo_root.as_deref() else {
+        return false;
+    };
+    let text = root.to_string_lossy();
+    if text == needle || text.ends_with(&format!("/{needle}")) {
+        return true;
+    }
+    repos
+        .iter()
+        .any(|r| r.alias.eq_ignore_ascii_case(needle) && r.repo_root.as_path() == root)
+}
+
+pub async fn items(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<GroupId>,
+    Query(q): Query<Itemfilter>,
+) -> Api {
     let db = app.db.lock().await;
     mode.read_scope(&db, id)?;
-    Ok(Json(json!({"items": db.list_items(id)?})))
+    let mut items = db.list_items(id)?;
+    if let Some(lane) = q.lane {
+        items.retain(|it| it.lane == lane);
+    }
+    if let Some(priority) = q.priority {
+        items.retain(|it| it.priority == priority);
+    }
+    if let Some(repo) = q.repo.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let repos = db.get_project(id)?.map(|p| p.repos).unwrap_or_default();
+        items.retain(|it| repo_matches(it, repo, &repos));
+    }
+    crate::routes::system::page::items_response(items, &q.page)
 }
 
 #[derive(Deserialize)]

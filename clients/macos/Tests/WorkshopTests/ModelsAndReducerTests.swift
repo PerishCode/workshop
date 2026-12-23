@@ -52,6 +52,34 @@ private func readBody(_ request: URLRequest) -> Data {
     return out
 }
 
+private final class StubRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    private var capturedDeferBody = ""
+
+    func record(_ req: URLRequest) {
+        let url = req.url!
+        let key = "\(req.httpMethod ?? "GET") \(url.path)\(url.query.map { "?\($0)" } ?? "")"
+        let body = url.path.hasSuffix("/defer") ? String(decoding: readBody(req), as: UTF8.self) : ""
+        lock.lock()
+        entries.append(key)
+        if url.path.hasSuffix("/defer") { capturedDeferBody = body }
+        lock.unlock()
+    }
+
+    var seen: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+
+    var deferBody: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturedDeferBody
+    }
+}
+
 private func stubReply(for url: URL) -> (HTTPURLResponse, Data) {
     if url.path.hasSuffix("/defer") {
         let json =
@@ -152,13 +180,10 @@ struct ModelsAndReducerTests {
     }
 
     @Test @MainActor func deferAndMaterialFetch() async throws {
-        var seen: [String] = []
-        var deferBody = ""
+        let recorder = StubRecorder()
         StubURLProtocol.handler = { req in
-            let url = req.url!
-            seen.append("\(req.httpMethod ?? "GET") \(url.path)\(url.query.map { "?\($0)" } ?? "")")
-            if url.path.hasSuffix("/defer") { deferBody = String(decoding: readBody(req), as: UTF8.self) }
-            return stubReply(for: url)
+            recorder.record(req)
+            return stubReply(for: req.url!)
         }
         let client = DaemonClient(endpoint: DaemonEndpoint(), session: makeStubSession())
         let store = WorkbenchStore(client: client)
@@ -171,13 +196,13 @@ struct ModelsAndReducerTests {
         #expect(store.selectedAgentId == "lead2")
         #expect(store.composerMode == "agent")
         #expect(store.composerFocusToken == 1)
-        #expect(deferBody.contains("talk"))
+        #expect(recorder.deferBody.contains("talk"))
 
         await store.openMaterial(id: "m1", interactionId: "i1")
         #expect(store.showingMaterial == true)
         #expect(store.activeMaterial?.content == "body")
         #expect(store.materialError == nil)
-        #expect(seen.contains("POST /api/v1/interactions/i1/defer"))
-        #expect(seen.contains("GET /api/v1/materials/m1?interaction_id=i1"))
+        #expect(recorder.seen.contains("POST /api/v1/interactions/i1/defer"))
+        #expect(recorder.seen.contains("GET /api/v1/materials/m1?interaction_id=i1"))
     }
 }

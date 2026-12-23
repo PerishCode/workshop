@@ -93,12 +93,7 @@ impl Inbox {
             items: Vec::new(),
             reminded: false,
         });
-        if item.seq > 0
-            && entry
-                .items
-                .iter()
-                .any(|e| e.item.group_id == item.group_id && e.item.seq == item.seq)
-        {
+        if coalesce::merge_duplicate(&mut entry.items, &item, &materials) {
             return;
         }
         entry.items.push(Entry { item, materials });

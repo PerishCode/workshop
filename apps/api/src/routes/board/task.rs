@@ -461,7 +461,9 @@ pub async fn progress(
         .ok_or(StatusCode::NOT_FOUND)?;
     if let Some(l) = lease {
         let caller = agent(&db, id, l.agent_id)?;
-        if caller.id != task.assignee_agent_id && !caller.is_leader() {
+        let deputy_owner = caller.tags.iter().any(|t| t == "secretary:deputy")
+            && task.issuer_agent_id == Some(caller.id);
+        if caller.id != task.assignee_agent_id && !caller.is_leader() && !deputy_owner {
             return Err(StatusCode::FORBIDDEN.into());
         }
     }

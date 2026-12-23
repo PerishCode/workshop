@@ -125,6 +125,8 @@ pub enum Task {
         open: bool,
         #[arg(long)]
         brief: bool,
+        #[command(flatten)]
+        page: group::PageArgs,
     },
     #[command(visible_alias = "get")]
     Show {

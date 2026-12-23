@@ -16,12 +16,12 @@ fn clean_reason(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 fn secretary_scout(mode: &Mode, db: &Store, id: GroupId, target: &Agent) -> bool {
-    matches!(
-        mode.secretary_member(db),
-        Ok(Some((_, group))) if group.id == id
-    ) && !target.is_leader()
+    let owned = deputy::can_manage_leaf(mode, db, id, target);
+    let scout = matches!(mode.secretary_member(db), Ok(Some((_, g))) if g.id == id)
+        && !target.is_leader()
         && target.tags.iter().any(|tag| tag == "scout")
-        && target.tags.iter().any(|tag| tag == "read-only")
+        && target.tags.iter().any(|tag| tag == "read-only");
+    owned || scout
 }
 fn mark_retired(
     app: &App,

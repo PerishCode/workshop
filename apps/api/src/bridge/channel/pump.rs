@@ -125,11 +125,20 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     }
     let quota_snapshot = app.quota.snapshot().await;
     let quota_min_pct = min_quota_pct(&quota_snapshot);
-    let prepared = {
+    let (prepared, red_light_event) = {
         let db = app.db.lock().await;
         let Some(channel) = db.get_channel(raw.channel_id)? else {
             return Ok(());
         };
+        let msg_type = raw.msg_type.clone().unwrap_or_else(|| "text".into());
+        let raw_json = raw.raw_payload_json.clone().unwrap_or_default();
+        let scan = workshop_channel::scan_inbound(&msg_type, &raw.text, &raw_json);
+        let mut risk_flags = raw.risk_flags;
+        for flag in scan.flags {
+            if !risk_flags.iter().any(|existing| existing == &flag) {
+                risk_flags.push(flag);
+            }
+        }
         let mut event = IngressEvent {
             id: IngressId::new(),
             channel_id: raw.channel_id,
@@ -145,6 +154,9 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             mentioned_bot: raw.mentioned_bot,
             text: raw.text,
             raw_event_type: raw.raw_event_type,
+            msg_type: raw.msg_type,
+            raw_payload_json: raw.raw_payload_json,
+            risk_flags: risk_flags.clone(),
             matched_route_ids: Vec::new(),
             posted_group_ids: Vec::new(),
             status: IngressStatus::Recorded,
@@ -157,6 +169,31 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         };
         if !db.record_ingress(&event)? {
             return Ok(());
+        }
+        let mut red_light_event = None;
+        if !risk_flags.is_empty() {
+            let sev = scan.severity.unwrap_or(ChannelSecuritySeverity::Warning);
+            let code = risk_flags[0].clone();
+            let summary = format!("Inbound risk detected: {code}");
+            let detail = serde_json::json!({"flags": risk_flags, "msg_type": event.msg_type});
+            let sec = super::alert::make_security_event(
+                channel.id,
+                Some(event.chat_id.clone()),
+                event.root_id.clone(),
+                "inbound",
+                sev,
+                ChannelSecurityKind::InboundRisk,
+                &code,
+                &summary,
+                Some(detail.to_string()),
+                risk_flags,
+                Some(event.id.to_string()),
+                event.sender_name.clone(),
+            );
+            let _ = db.record_security_event(&sec);
+            if sec.severity.is_red_light() {
+                red_light_event = Some(sec);
+            }
         }
         if let Some(alert) = super::alert::parse(&event.text) {
             if super::alert::folded(&db, channel.id, event.id, &alert, event.created_at)? {
@@ -177,9 +214,12 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         event.matched_route_ids = routes.iter().map(|r| r.id).collect();
         let rules = db.list_channel_rules(channel.id)?;
         let breaker = db.channel_breaker_or_default(channel.id)?;
-        (channel, event, routes, rules, breaker)
+        ((channel, event, routes, rules, breaker), red_light_event)
     };
     let (mut channel, mut event, mut routes, rules, breaker) = prepared;
+    if let Some(sec) = red_light_event {
+        super::alert::red_light(app, &channel, &sec).await;
+    }
     for route in routes
         .iter_mut()
         .filter(|route| route.feed_mode == FeedMode::BufferOnly)

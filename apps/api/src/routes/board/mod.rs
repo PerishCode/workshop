@@ -320,6 +320,8 @@ pub async fn cursor(
 pub struct Materialfilter {
     name: Option<String>,
     kind: Option<MaterialKind>,
+    #[serde(flatten)]
+    page: PageQuery,
 }
 
 pub async fn materials(
@@ -337,7 +339,7 @@ pub async fn materials(
     if let Some(kind) = q.kind {
         items.retain(|m| m.kind == kind);
     }
-    Ok(Json(json!({"materials": items})))
+    crate::routes::system::page::materials_response(items, &q.page)
 }
 
 #[derive(Deserialize)]

@@ -60,6 +60,7 @@ struct Filter<'a> {
     assignee: Option<&'a str>,
     open: bool,
     brief: bool,
+    page: &'a group::PageArgs,
 }
 
 fn compact(item: &mut Value) {
@@ -88,16 +89,15 @@ async fn list_tasks(c: &Client, group: Uuid, f: Filter<'_>) -> Result {
     };
     let mut query = Vec::new();
     if f.open {
-        query.push("open=true");
+        query.push("open=true".to_string());
     }
     if f.brief {
-        query.push("brief=true");
+        query.push("brief=true".to_string());
     }
-    let path = if query.is_empty() {
-        format!("groups/{group}/tasks")
-    } else {
-        format!("groups/{group}/tasks?{}", query.join("&"))
-    };
+    if let Some(target_status) = f.status {
+        query.push(format!("status={}", target_status.slug()));
+    }
+    let path = f.page.path(&format!("groups/{group}/tasks"), query);
     let mut reply = c.get(&path).await?;
     let Some(items) = reply["tasks"].as_array_mut() else {
         return Ok(reply);
@@ -125,7 +125,9 @@ async fn list_tasks(c: &Client, group: Uuid, f: Filter<'_>) -> Result {
 }
 
 async fn show_task(c: &Client, group: Uuid, task: Uuid) -> Result {
-    let reply = c.get(&format!("groups/{group}/tasks")).await?;
+    let reply = c
+        .get(&format!("groups/{group}/tasks?full=true&limit=100"))
+        .await?;
     let key = task.to_string();
     let found = reply["tasks"]
         .as_array()
@@ -164,6 +166,7 @@ pub async fn execute(c: &Client, t: &Task) -> Result {
             assignee,
             open,
             brief,
+            page,
         } => {
             let filter = Filter {
                 mine: *mine,
@@ -171,6 +174,7 @@ pub async fn execute(c: &Client, t: &Task) -> Result {
                 assignee: assignee.as_deref(),
                 open: *open,
                 brief: *brief,
+                page,
             };
             list_tasks(c, *group, filter).await
         }

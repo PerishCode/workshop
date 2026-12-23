@@ -34,8 +34,8 @@ pub enum Material {
         name: Option<String>,
         #[arg(long, value_enum)]
         kind: Option<Materialkind>,
-        #[arg(long)]
-        full: bool,
+        #[command(flatten)]
+        page: group::PageArgs,
     },
     #[command(visible_alias = "get", alias = "read")]
     Show {
@@ -134,9 +134,18 @@ async fn list_materials(
     group: Uuid,
     name: Option<&str>,
     kind: Option<Materialkind>,
-    full: bool,
+    page: &group::PageArgs,
 ) -> Result {
-    let mut reply = c.get(&format!("groups/{group}/materials")).await?;
+    let mut params = Vec::new();
+    if let Some(target_name) = name {
+        params.push(format!("name={target_name}"));
+    }
+    if let Some(target_kind) = kind {
+        params.push(format!("kind={}", target_kind.slug()));
+    }
+    let mut reply = c
+        .get(&page.path(&format!("groups/{group}/materials"), params))
+        .await?;
     let Some(items) = reply["materials"].as_array_mut() else {
         return Ok(reply);
     };
@@ -151,7 +160,7 @@ async fn list_materials(
         let slug = target_kind.slug();
         items.retain(|item| item["kind"].as_str() == Some(slug));
     }
-    if !full {
+    if !page.full {
         for item in items.iter_mut() {
             summarize(item);
         }
@@ -166,7 +175,9 @@ pub(super) async fn show_material(
     version: Option<u32>,
     raw: bool,
 ) -> Result {
-    let reply = c.get(&format!("groups/{group}/materials")).await?;
+    let reply = c
+        .get(&format!("groups/{group}/materials?full=true&limit=100"))
+        .await?;
     let items = reply["materials"]
         .as_array()
         .cloned()
@@ -186,8 +197,8 @@ pub async fn execute(c: &Client, m: &Material) -> Result {
             group,
             name,
             kind,
-            full,
-        } => list_materials(c, *group, name.as_deref(), *kind, *full).await,
+            page,
+        } => list_materials(c, *group, name.as_deref(), *kind, page).await,
         Material::Show {
             target,
             group,

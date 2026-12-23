@@ -1,15 +1,55 @@
 use super::*;
 
-pub(super) const DEFAULT_MS: u64 = 7_000;
+pub(super) const DEFAULT_MS: u64 = 15_000;
 const CAP_FACTOR: u32 = 2;
-const MAX_MS: u64 = 15_000;
+const MAX_MS: u64 = 30_000;
 
 pub(super) fn window() -> Duration {
-    let ms = std::env::var("WORKSHOP_WAKE_DEBOUNCE_MS")
+    let raw = std::env::var("WORKSHOP_WAKE_COALESCE_MS")
         .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("WORKSHOP_WAKE_DEBOUNCE_MS").ok());
+    let ms = raw
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_MS);
     Duration::from_millis(ms.min(MAX_MS))
+}
+
+pub(super) fn merge_duplicate(
+    items: &mut [Entry],
+    item: &Item,
+    materials: &[(MaterialId, String)],
+) -> bool {
+    if item.seq > 0
+        && items
+            .iter()
+            .any(|e| e.item.group_id == item.group_id && e.item.seq == item.seq)
+    {
+        return true;
+    }
+    let Some(ref task) = item.task else {
+        return false;
+    };
+    let Some(existing) = items.iter_mut().find(|e| {
+        e.item.group_id == item.group_id
+            && e.item
+                .task
+                .as_ref()
+                .is_some_and(|t| t.id == task.id && t.action == task.action)
+    }) else {
+        return false;
+    };
+    if let Some(detail) = task.detail.as_ref().filter(|d| !d.trim().is_empty())
+        && let Some(prev) = existing.item.task.as_mut()
+    {
+        prev.detail = Some(detail.clone());
+    }
+    for mat in materials {
+        if !existing.materials.iter().any(|m| m.0 == mat.0) {
+            existing.materials.push(mat.clone());
+        }
+    }
+    true
 }
 
 pub(super) fn non_leaf(agent: &Agent) -> bool {
@@ -126,9 +166,50 @@ mod tests {
     }
 
     #[test]
-    fn default_window_is_seven_seconds() {
-        assert!((5_000..=10_000).contains(&DEFAULT_MS));
-        assert_eq!(DEFAULT_MS, 7_000);
+    fn default_window_is_fifteen_seconds() {
+        assert_eq!(DEFAULT_MS, 15_000);
+        assert!(DEFAULT_MS <= MAX_MS);
+    }
+
+    #[test]
+    fn merge_duplicate_dedups_same_task_action_and_merges_materials() {
+        let gid = GroupId::new();
+        let tid = TaskId::new();
+        let m1 = MaterialId::new();
+        let m2 = MaterialId::new();
+        let make = |seq: i64, action: &str, detail: &str| Item {
+            group_id: gid,
+            seq,
+            author: "Worker".into(),
+            body: format!("seq {seq}"),
+            queued_at: Instant::now(),
+            task: Some(TaskNotice {
+                id: tid,
+                kind: "implement".into(),
+                action: action.into(),
+                actor: "Worker".into(),
+                title: "Task".into(),
+                detail: Some(detail.into()),
+            }),
+        };
+        let mut items = vec![Entry {
+            item: make(1, "submitted", "first"),
+            materials: vec![(m1, "a".into())],
+        }];
+        let dup = make(2, "submitted", "second");
+        assert!(merge_duplicate(
+            &mut items,
+            &dup,
+            &[(m1, "a".into()), (m2, "b".into())]
+        ));
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].item.task.as_ref().unwrap().detail.as_deref(),
+            Some("second")
+        );
+        assert_eq!(items[0].materials.len(), 2);
+        let other = make(3, "rejected", "fix");
+        assert!(!merge_duplicate(&mut items, &other, &[]));
     }
 
     #[test]

@@ -395,12 +395,8 @@ fn parse_message_event(
         .and_then(|v| v.as_str())
         .unwrap_or("text");
     let raw = string_field(message, "content");
-    let content: serde_json::Value =
-        serde_json::from_str(&raw).unwrap_or(serde_json::json!({"text": raw}));
-    let mut text = string_field(&content, "text");
-    if message_type == "post" {
-        text = flatten(&content);
-    }
+    let text = crate::card::flatten_message(message_type, &raw);
+    let risk = crate::delivery::cage::risk::scan_inbound(message_type, &text, &raw);
     let mentions = message
         .get("mentions")
         .and_then(|v| v.as_array())
@@ -438,24 +434,15 @@ fn parse_message_event(
         mentioned_bot,
         text,
         raw_event_type: event_type.clone(),
+        msg_type: Some(message_type.to_string()),
+        raw_payload_json: Some(raw),
+        risk_flags: risk.flags,
     };
     Ok(Some(FeishuEvent {
         event_type,
         ingress: Some(ingress),
         card: None,
     }))
-}
-fn flatten(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Array(a) => a.iter().map(flatten).collect::<Vec<_>>().join(""),
-        serde_json::Value::Object(o) => o
-            .iter()
-            .filter(|(k, _)| *k == "text")
-            .map(|(_, v)| flatten(v))
-            .collect(),
-        _ => String::new(),
-    }
 }
 fn log_driver(channel_id: ChannelId, msg: &str) {
     host_log("driver", &format!("channel={channel_id} {msg}"));

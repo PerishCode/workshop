@@ -29,11 +29,11 @@ workshop group show <id>
 workshop task show <id>
 workshop material show <id>
 workshop material create --name <name> --kind <kind> --content-file <path>
-workshop task submit --task <id> --summary "<result>" --material <material-id>
-workshop board post --body "<handoff>" --mention Leader --wake
+workshop task submit --task <id> --summary "<result>" --material <material-id> --wake
+workshop board post --body "<handoff>" --mention Leader
 ```
 
-When blocked, post `@Leader` with `--wake` (or assign a `decide` task to `Leader`) and end your turn. Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`.
+Deliver assignments via single-path `workshop task submit --wake` (do not duplicate with a second `--wake` board post). When blocked, post `@Leader` with `--wake` (or assign a `decide` task to `Leader`) and end your turn. Pure FYI, ack, and confirmation posts MUST NOT pass `--wake`.
 
 ## Charter, bylaws and prompts
 

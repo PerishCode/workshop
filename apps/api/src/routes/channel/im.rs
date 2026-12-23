@@ -114,6 +114,52 @@ pub async fn status(
     Ok(Json(json!({"status": intent.is_some(), "intent": intent})))
 }
 
+async fn record_gate_block(
+    app: &App,
+    id: ChannelId,
+    action: &DeliveryAction,
+    code: &str,
+    reason: &str,
+) {
+    let chat_id = match action {
+        DeliveryAction::SendMessage {
+            receive_id_type,
+            receive_id,
+            ..
+        } if receive_id_type == "chat_id" => Some(receive_id.clone()),
+        _ => None,
+    };
+    let channel_opt = {
+        let db = app.db.lock().await;
+        let Ok(Some(c)) = db.get_channel(id) else {
+            return;
+        };
+        let sev = if code == "credential_leak" {
+            ChannelSecuritySeverity::Critical
+        } else {
+            ChannelSecuritySeverity::High
+        };
+        let detail = json!({"code": code, "reason": reason}).to_string();
+        let sec = crate::bridge::channel::alert::make_security_event(
+            id,
+            chat_id,
+            None,
+            "outbound",
+            sev,
+            ChannelSecurityKind::IronCageBlock,
+            code,
+            "outbound delivery blocked by gate",
+            Some(detail),
+            vec![code.to_string()],
+            None,
+            None,
+        );
+        let _ = db.record_security_event(&sec);
+        (c, sec)
+    };
+    crate::bridge::channel::alert::red_light(app, &channel_opt.0, &channel_opt.1).await;
+}
+
 pub async fn deliver(
     State(app): State<App>,
     mode: Mode,
@@ -125,6 +171,7 @@ pub async fn deliver(
         return Err(StatusCode::FORBIDDEN.into());
     }
     if let workshop_core::GateDecision::Block { code, reason } = gate_action(&req.action) {
+        record_gate_block(&app, id, &req.action, &code, &reason).await;
         return Err(Failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error":"delivery blocked","code":code,"reason":reason}).to_string(),

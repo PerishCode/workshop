@@ -191,4 +191,47 @@ impl Store {
         };
         paginate(&self.0, spec, before, after, limit)
     }
+
+    pub fn list_posts_search(
+        &self,
+        group_id: GroupId,
+        before: Option<i64>,
+        after: Option<i64>,
+        needle: Option<&str>,
+        limit: usize,
+    ) -> Result<Page<Post>> {
+        let mut args = vec![Value::Text(group_id.to_string())];
+        let filter = match needle.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(term) => {
+                let pattern = format!("%{}%", term.to_lowercase());
+                args.push(Value::Text(pattern.clone()));
+                args.push(Value::Text(pattern.clone()));
+                args.push(Value::Text(pattern));
+                "group_id=? AND (lower(coalesce(json_extract(data,'$.body'),'')) LIKE ? OR lower(coalesce(json_extract(data,'$.author_label'),'')) LIKE ? OR lower(coalesce(json_extract(data,'$.system_event'),'')) LIKE ?)".into()
+            }
+            None => "group_id=?".into(),
+        };
+        let spec = Spec {
+            table: "posts",
+            cursor: "seq",
+            filter,
+            args,
+        };
+        paginate(&self.0, spec, before, after, limit)
+    }
+
+    pub fn resolve_post_seq(&self, group_id: GroupId, post_id: PostId) -> Result<Option<i64>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT seq FROM posts WHERE group_id=? AND id=?")?;
+        let mut rows = stmt.query_map(
+            rusqlite::params![group_id.to_string(), post_id.to_string()],
+            |r| r.get::<_, i64>(0),
+        )?;
+        match rows.next() {
+            Some(Ok(seq)) => Ok(Some(seq)),
+            Some(Err(err)) => Err(err.into()),
+            None => Ok(None),
+        }
+    }
 }

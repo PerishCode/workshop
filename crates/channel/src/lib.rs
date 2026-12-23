@@ -85,6 +85,12 @@ pub struct RawIngress {
     pub mentioned_bot: bool,
     pub text: String,
     pub raw_event_type: String,
+    #[serde(default)]
+    pub msg_type: Option<String>,
+    #[serde(default)]
+    pub raw_payload_json: Option<String>,
+    #[serde(default)]
+    pub risk_flags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,12 +205,13 @@ pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verif
 pub use card::{
     AlertCard, ButtonStyle, CallbackSignature, CardOption, CardTemplate, FeishuCard,
     ParsedCardAction, alert_fingerprint, append_card_footer, assert_non_secret_schema,
-    build_auto_footer, build_custom_card, build_interaction_card, markdown_card, notation_footer,
-    parse_alert, parse_card_callback, plain_with_footer, preview_summary, render_card_template,
-    sanitize_card_markdown, strip_trailing_cjk_periods, verify_and_parse_callback,
-    verify_feishu_signature,
+    build_auto_footer, build_custom_card, build_interaction_card, flatten_message, flatten_value,
+    markdown_card, notation_footer, parse_alert, parse_card_callback, plain_with_footer,
+    preview_summary, render_card_template, sanitize_card_markdown, strip_trailing_cjk_periods,
+    verify_and_parse_callback, verify_feishu_signature,
 };
 pub use client::{ChannelClient, DeliveryClient};
+pub use delivery::cage::{has_credential, risk::RiskReport, risk::scan_inbound};
 pub use delivery::{
     BrokerConfig, BrokerPolicy, CapabilityBroker, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW,
     DeliveryAction, DeliveryCommand, DeliveryEngine, DeliveryJournal, DeliveryTransport,

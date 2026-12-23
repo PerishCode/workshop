@@ -1,10 +1,12 @@
 use super::*;
 pub mod charter;
 pub mod org;
+pub mod page;
 pub mod preferences;
 pub mod secretary;
 pub mod snapshot;
 pub use charter::Charter;
+pub use page::PageArgs;
 pub use secretary::{Secretary, Wake};
 #[derive(Subcommand, Serialize)]
 #[serde(untagged)]
@@ -20,6 +22,9 @@ pub enum Group {
         parent: Option<String>,
         #[arg(long)]
         label: Option<String>,
+        #[serde(skip)]
+        #[command(flatten)]
+        page: PageArgs,
     },
     #[command(alias = "spinout")]
     Create {
@@ -286,7 +291,8 @@ pub async fn execute(c: &Client, g: &Group) -> Result {
             all,
             parent,
             label,
-        } => execute_list(c, *retired, *all, parent.as_deref(), label.as_deref()).await,
+            page,
+        } => execute_list(c, *retired, *all, parent.as_deref(), label.as_deref(), page).await,
         Group::Show {
             target,
             group,
@@ -382,6 +388,7 @@ async fn execute_list(
     all: bool,
     parent: Option<&str>,
     label: Option<&str>,
+    page: &PageArgs,
 ) -> Result {
     let status = if retired {
         "retired"
@@ -390,18 +397,18 @@ async fn execute_list(
     } else {
         "active"
     };
-    let mut query = format!("groups?status={status}");
+    let mut params = vec![format!("status={status}")];
     if let Some(raw) = parent {
         let value = match raw {
             "root" => "root".into(),
             _ => resolve_group(c, raw).await?.to_string(),
         };
-        query.push_str(&format!("&parent_id={value}"));
+        params.push(format!("parent_id={value}"));
     }
     if let Some(raw) = label {
-        query.push_str(&format!("&label={raw}"));
+        params.push(format!("label={raw}"));
     }
-    c.get(&query).await
+    c.get(&page.path("groups", params)).await
 }
 fn show_target(target: &Option<String>, group: &Option<String>) -> Result<String> {
     let env_id = || {

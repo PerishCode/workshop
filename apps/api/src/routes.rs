@@ -182,7 +182,7 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/interactions",
-            get(board::interact::list).post(board::interact::create),
+            get(system::page::interactions).post(board::interact::create),
         )
         .route("/interactions/{id}", get(board::interact::show))
         .route("/interactions/{id}/defer", post(board::interact::defer))

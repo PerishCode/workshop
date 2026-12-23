@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRawSnippet } from "svelte";
 import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
-import { ROOMS, Splash, Tag } from "@/ui/index";
+import { Fold, ROOMS, Splash, Split, Tag } from "@/ui/index";
 
 const pane = readFileSync("src/ui/enclose/Pane.svelte", "utf8");
 const grid = readFileSync("src/ui/arrange/Grid.svelte", "utf8");
@@ -92,5 +92,62 @@ describe("layout and scroll contracts", () => {
     expect(textonly).toContain("custom-tag");
 
     expect(tagsrc).not.toMatch(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i);
+  });
+
+  it("registers and renders responsive Split panes with optional drawer", () => {
+    expect(ROOMS.Split).toBe("arrange");
+    const full = render(Split, {
+      props: {
+        label: "Channel mirror",
+        sidebar: textsnippet("<div>threads</div>"),
+        aside: textsnippet("<div>inspector</div>"),
+        children: textsnippet("<div>timeline</div>"),
+      },
+    }).body;
+    expect(full).toContain('aria-label="Channel mirror"');
+    expect(full).toContain("withside");
+    expect(full).toContain("withaside");
+    expect(full).toContain("threads");
+    expect(full).toContain("timeline");
+    expect(full).toContain("inspector");
+
+    const closed = render(Split, {
+      props: {
+        open: false,
+        sidebar: textsnippet("<div>threads</div>"),
+        aside: textsnippet("<div>inspector</div>"),
+        children: textsnippet("<div>timeline</div>"),
+      },
+    }).body;
+    expect(closed).toContain("withside");
+    expect(closed).not.toContain("withaside");
+    expect(closed).not.toContain("inspector");
+  });
+
+  it("registers and renders collapsible Fold disclosure", () => {
+    expect(ROOMS.Fold).toBe("mark");
+    const collapsed = render(Fold, {
+      props: {
+        label: "Edited",
+        badge: "3 stages",
+        tone: "accent",
+        children: textsnippet("<div>history</div>"),
+      },
+    }).body;
+    expect(collapsed).toContain('aria-expanded="false"');
+    expect(collapsed).toContain("Edited");
+    expect(collapsed).toContain("3 stages");
+    expect(collapsed).not.toContain("history");
+
+    const expanded = render(Fold, {
+      props: {
+        label: "Edited",
+        badge: "3 stages",
+        open: true,
+        children: textsnippet("<div>history</div>"),
+      },
+    }).body;
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain("history");
   });
 });

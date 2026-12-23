@@ -1,5 +1,6 @@
 use super::*;
 use std::path::PathBuf;
+pub(crate) mod deputy;
 pub(crate) mod guidance;
 mod manage;
 pub(crate) mod prune;
@@ -119,6 +120,8 @@ pub(super) fn build(db: &Store, group_id: GroupId, spec: AgentSpec) -> Api<Agent
 pub struct ListQuery {
     status: Option<String>,
     include_retired: Option<bool>,
+    #[serde(flatten)]
+    page: PageQuery,
 }
 pub async fn list(
     State(app): State<App>,
@@ -134,13 +137,10 @@ pub async fn list(
         Some("retired") => items.retain(Agent::is_retired),
         Some("all") => {}
         Some(_) => return Err(StatusCode::BAD_REQUEST.into()),
-        None => {
-            if !q.include_retired.unwrap_or(false) {
-                items.retain(|a| !a.is_retired());
-            }
-        }
+        None if !q.include_retired.unwrap_or(false) => items.retain(|a| !a.is_retired()),
+        None => {}
     }
-    Ok(Json(json!({"agents": items})))
+    crate::routes::system::page::agents_response(items, &q.page)
 }
 #[derive(Clone, Deserialize)]
 pub struct Spawn {
@@ -193,7 +193,7 @@ pub async fn spawn(
     State(app): State<App>,
     mode: Mode,
     Path(id): Path<GroupId>,
-    Json(input): Json<Spawn>,
+    Json(mut input): Json<Spawn>,
 ) -> Api<(StatusCode, Json<Value>)> {
     let quota = app.quota.snapshot().await;
     let (mut a, linked_item, linked_checkout, repos, item_key, routing_warning) = {
@@ -208,7 +208,11 @@ pub async fn spawn(
                 Ok(Some((_, group))) if group.id == id
             );
         if !scout {
-            mode.operator_or_leader(&db, id)?;
+            if let Some(deputy) = deputy::caller_deputy(&mode, &db, id)? {
+                deputy::allow_spawn(&db, &mut input, &deputy)?;
+            } else {
+                mode.operator_or_leader(&db, id)?;
+            }
         }
         crate::routes::group::ensure_active(&db, id)?;
         let group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;

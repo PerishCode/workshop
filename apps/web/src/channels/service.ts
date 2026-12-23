@@ -1,15 +1,20 @@
 import type {
+  Channeldraft,
   Channelmetric,
   Channeloverview,
   Channelrule,
   Channelstatus,
+  Channelthreadpage,
+  Channelthreadquery,
+  Channelthreadspage,
+  Channelthreadsquery,
   Circuitmode,
   Dashboardwindow,
-  Channeldraft,
 } from "@workshop/client";
 import type { Store } from "../lib/store";
 import { demooverview, demorules, emptyoverview } from "./demo";
 import { isunavailable, recountsummary } from "./metrics";
+import { demothread, demothreads, findmuterule } from "./mirror";
 
 export interface Channelstate {
   status: "ready" | "unavailable" | "error";
@@ -106,6 +111,115 @@ export async function togglechannel(
     const channels = overview.channels.map((row) => (row.id === channel.id ? { ...row, status, connected } : row));
     store?.notify(paused ? "Channel resumed" : "Channel paused");
     return { ...overview, summary: recountsummary(overview.summary, channels), channels };
+  } catch (error) {
+    store?.notify(error instanceof Error ? error.message : String(error), true);
+    return null;
+  }
+}
+
+export interface Threadsresult {
+  page: Channelthreadspage;
+  unavailable: boolean;
+  message?: string;
+}
+
+export interface Threadresult {
+  page: Channelthreadpage | null;
+  unavailable: boolean;
+  message?: string;
+}
+
+export async function loadthreads(
+  store: Store | undefined,
+  id: string,
+  query: Channelthreadsquery = {},
+): Promise<Threadsresult> {
+  if (!store?.api) {
+    return { page: demothreads(id), unavailable: false };
+  }
+  try {
+    const page = await store.api.listChannelThreads(id, query);
+    return { page, unavailable: false };
+  } catch (error) {
+    if (isunavailable(error)) {
+      return {
+        page: { channel_id: id, threads: [], next_cursor: null, prev_cursor: null, has_more: false },
+        unavailable: true,
+        message: "Channel threads endpoint is unavailable on this daemon version.",
+      };
+    }
+    return {
+      page: { channel_id: id, threads: [], next_cursor: null, prev_cursor: null, has_more: false },
+      unavailable: false,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function loadthread(
+  store: Store | undefined,
+  id: string,
+  chat: string,
+  query: Channelthreadquery = {},
+): Promise<Threadresult> {
+  if (!store?.api) {
+    return { page: demothread(id, chat), unavailable: false };
+  }
+  try {
+    const page = await store.api.getChannelThread(id, chat, query);
+    return { page, unavailable: false };
+  } catch (error) {
+    if (isunavailable(error)) {
+      return {
+        page: null,
+        unavailable: true,
+        message: "Channel thread timeline endpoint is unavailable on this daemon version.",
+      };
+    }
+    return {
+      page: null,
+      unavailable: false,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function togglethreadmute(
+  store: Store | undefined,
+  channelid: string,
+  chatid: string,
+  rules: Channelrule[],
+): Promise<{ rules: Channelrule[]; muted: boolean } | null> {
+  const existing = findmuterule(rules, chatid);
+  try {
+    if (existing) {
+      if (store?.api) await store.api.deleteChannelRule(channelid, existing.id);
+      store?.notify("Thread unmuted");
+      return { rules: rules.filter((row) => row.id !== existing.id), muted: false };
+    }
+    let created: Channelrule = {
+      id: `demo-mute-${chatid}`,
+      channel_id: channelid,
+      priority: 5,
+      enabled: true,
+      chat_id: chatid,
+      action: { type: "drop_silent" },
+      cooldown_secs: 0,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    if (store?.api) {
+      const payload = {
+        priority: 5,
+        enabled: true,
+        chat_id: chatid,
+        action: { type: "drop_silent" as const },
+        cooldown_secs: 0,
+      };
+      created = (await store.api.createChannelRule(channelid, payload)).rule;
+    }
+    store?.notify("Thread muted (drop silent)");
+    return { rules: [...rules, created], muted: true };
   } catch (error) {
     store?.notify(error instanceof Error ? error.message : String(error), true);
     return null;

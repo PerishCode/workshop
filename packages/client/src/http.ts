@@ -88,11 +88,20 @@ class Client {
       (body) => body.drafts,
     );
   }
-  "createChannelDraft"(
-    id: string,
-    body: Omit<mod.Channeldraft, "id" | "channel_id" | "status" | "gate_verdict" | "created_at" | "updated_at">,
-  ) {
+  "createChannelDraft"(id: string, body: prov.Draftinput) {
     return this.request<{ draft: mod.Channeldraft; merged?: boolean }>(`channels/${encode(id)}/drafts`, "POST", body);
+  }
+  "updateChannel"(id: string, body: prov.Channelpatch) {
+    return this.request<{ channel: prov.Channelrecord }>(`channels/${encode(id)}`, "PATCH", body);
+  }
+  "listChannelThreads"(id: string, query: prov.Channelthreadsquery = {}) {
+    return this.request<prov.Channelthreadspage>(`channels/${encode(id)}/threads${params(query)}`);
+  }
+  "getChannelThread"(id: string, chat: string, query: prov.Channelthreadquery = {}) {
+    return this.request<prov.Channelthreadpage>(`channels/${encode(id)}/threads/${encode(chat)}${params(query)}`);
+  }
+  "listChannelIngress"(query: prov.Ingressquery = {}) {
+    return this.request<{ events: prov.Ingressevent[] }>(`channels/ingress${params(query)}`);
   }
   "publishChannelDraft"(id: string, draft: string) {
     return this.request<{ draft: mod.Channeldraft }>(
@@ -117,6 +126,18 @@ class Client {
   }
   "channelRules"(id: string) {
     return this.request<{ rules: prov.Channelrule[] }>(`channels/${encode(id)}/rules`);
+  }
+  "createChannelRule"(id: string, body: prov.Ruleinput) {
+    return this.request<{ rule: prov.Channelrule }>(`channels/${encode(id)}/rules`, "POST", body);
+  }
+  "updateChannelRule"(id: string, rule: string, body: prov.Rulepatch) {
+    return this.request<{ rule: prov.Channelrule }>(`channels/${encode(id)}/rules/${encode(rule)}`, "PATCH", body);
+  }
+  "deleteChannelRule"(id: string, rule: string) {
+    return this.request<{ deleted: boolean; "rule_id": string }>(
+      `channels/${encode(id)}/rules/${encode(rule)}`,
+      "DELETE",
+    );
   }
   "pauseChannel"(id: string) {
     return this.request<{ channel: prov.Channelrecord }>(`channels/${encode(id)}/pause`, "POST", {});
@@ -243,33 +264,12 @@ class Client {
       (result) => result.dispatches,
     );
   }
-  "createDispatch"(body: {
-    "target_group_id": string;
-    summary: string;
-    body: string;
-    trigger?: req.Dispatchtrigger;
-    "deliver_after"?: string;
-    "auto_deliver"?: boolean;
-    "wake_target"?: boolean;
-    note?: string;
-  }) {
+  "createDispatch"(body: req.Dispatchinput) {
     return this.request<{ dispatch: req.Dispatch }>(`secretary/dispatches`, "POST", body).then(
       (result) => result.dispatch,
     );
   }
-  "patchDispatch"(
-    id: string,
-    body: {
-      action?: "deliver" | "cancel";
-      summary?: string;
-      body?: string;
-      trigger?: req.Dispatchtrigger;
-      "deliver_after"?: string | null;
-      "auto_deliver"?: boolean;
-      "wake_target"?: boolean;
-      note?: string | null;
-    },
-  ) {
+  "patchDispatch"(id: string, body: req.Dispatchpatch) {
     return this.request<{ dispatch: req.Dispatch }>(`secretary/dispatches/${encode(id)}`, "PATCH", body).then(
       (result) => result.dispatch,
     );

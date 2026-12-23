@@ -353,3 +353,134 @@ it("flushes peak sse burst counts and byte totals on rollover and close", () => 
   expect(last[2]).toBe(expectedbytes);
   expect(last[3]).toBeGreaterThanOrEqual(0);
 });
+
+function channelreply(url: string, method: string): Response {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  if (url.includes("/threads/chat%20alpha")) {
+    const items = [
+      {
+        id: "in1",
+        kind: "inbound",
+        created_at: at,
+        rendered_text: "hello",
+        raw_payload_json: '{"text":"hello"}',
+        risk_flags: ["red:oversight_suppression"],
+        external_id: "msg1",
+        dispatch_group_id: "g1",
+      },
+      { id: "out1", kind: "outbound", source: "delivery", created_at: at, rendered_text: "done", external_id: "e1" },
+      {
+        id: "sec1",
+        kind: "security",
+        created_at: at,
+        severity: "red",
+        event_kind: "cage_block",
+        code: "secret_pattern",
+        summary: "Blocked token",
+        source_ref: "rule:secret",
+      },
+    ];
+    const security = [
+      { id: "sec1", channel_id: "ch1", severity: "red", kind: "cage_block", summary: "Blocked token", created_at: at },
+    ];
+    const dispatches = [{ id: "d1", target_group_id: "g1", source_ingress_id: "in1" }];
+    return reply({
+      channel_id: "ch1",
+      chat_id: "chat alpha",
+      thread_id: "th1",
+      items,
+      security_events: security,
+      dispatches,
+      next_cursor: "cur2",
+      prev_cursor: "cur0",
+      has_more: true,
+    });
+  }
+  if (url.includes("/threads")) {
+    const row = {
+      chat_id: "chat alpha",
+      chat_name: "Ops Room",
+      sender_name: "Sender A",
+      muted: true,
+      quarantined: false,
+      security_event_count: 1,
+      max_risk_severity: "red",
+    };
+    return reply({ channel_id: "ch1", threads: [row], next_cursor: "tcur2", prev_cursor: null, has_more: true });
+  }
+  if (url.endsWith("/rules") && method === "POST") {
+    const rule = {
+      id: "r1",
+      channel_id: "ch1",
+      priority: 5,
+      enabled: true,
+      chat_id: "chat alpha",
+      action: { type: "drop_silent" },
+      cooldown_secs: 0,
+      created_at: at,
+      updated_at: at,
+    };
+    return reply({ rule }, 201);
+  }
+  if (url.endsWith("/rules/r1") && method === "DELETE") return reply({ deleted: true, rule_id: "r1" });
+  if (url.endsWith("/pause") || url.endsWith("/resume") || url.endsWith("/channels/ch1")) {
+    const paused = url.endsWith("/pause");
+    const channel = {
+      id: "ch1",
+      name: "Bot",
+      kind: "feishu",
+      mode: paused ? "paused" : "ingress_and_delivery",
+      status: paused ? "paused" : "connected",
+      delivery_policy: "secretary_only",
+      has_credentials: true,
+      created_at: at,
+      updated_at: at,
+    };
+    return reply({ channel });
+  }
+  return reply({});
+}
+
+it("fetches channel threads and timeline with bidirectional cursor pagination", async () => {
+  const calls: Array<{ url: string; method: string }> = [];
+  const fetcher = vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({ url, method });
+    return channelreply(url, method);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const api = new WorkshopClient(base);
+  const list = await api.listChannelThreads("ch1", { chat_id: "chat alpha", limit: 25, cursor: "tcur1" });
+  expect(list.channel_id).toBe("ch1");
+  expect(list.next_cursor).toBe("tcur2");
+  expect(list.prev_cursor).toBeNull();
+  expect(list.has_more).toBe(true);
+  expect(list.threads[0].chat_name).toBe("Ops Room");
+  expect(list.threads[0].muted).toBe(true);
+  const page = await api.getChannelThread("ch1", "chat alpha", {
+    thread_id: "th1",
+    limit: 50,
+    cursor: "cur1",
+    order: "asc",
+  });
+  expect(page.items).toHaveLength(3);
+  expect(page.items[1].source).toBe("delivery");
+  expect(page.items[2].event_kind).toBe("cage_block");
+  expect(page.security_events).toHaveLength(1);
+  expect(page.dispatches?.[0].target_group_id).toBe("g1");
+  expect(page.next_cursor).toBe("cur2");
+  expect(page.prev_cursor).toBe("cur0");
+  const rule = await api.createChannelRule("ch1", {
+    priority: 5,
+    chat_id: "chat alpha",
+    action: { type: "drop_silent" },
+  });
+  expect(rule.rule.id).toBe("r1");
+  expect((await api.deleteChannelRule("ch1", "r1")).deleted).toBe(true);
+  expect((await api.pauseChannel("ch1")).channel.status).toBe("paused");
+  expect((await api.resumeChannel("ch1")).channel.status).toBe("connected");
+  expect((await api.updateChannel("ch1", { delivery_policy: "disabled" })).channel.id).toBe("ch1");
+  expect(calls[0].url).toContain("chat_id=chat%20alpha&limit=25&cursor=tcur1");
+  expect(calls[1].url).toContain("thread_id=th1&limit=50&cursor=cur1&order=asc");
+});

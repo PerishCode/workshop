@@ -263,6 +263,7 @@ it("renders Dashboard Channelpanel, standalone Channels view, 3-link Header, and
   const channelshtml = render(Channels, {
     props: {
       initial: overview,
+      initialtab: "telemetry",
       initialrules: {
         [overview.channels[0].id]: demorules(overview.channels[0].id),
         [overview.channels[1].id]: demorules(overview.channels[1].id),

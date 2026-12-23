@@ -43,13 +43,9 @@ pub enum Board {
         #[arg(long)]
         tail: Option<usize>,
         #[arg(long)]
-        limit: Option<usize>,
-        #[arg(long)]
         head: bool,
-        #[arg(long)]
-        after: Option<i64>,
-        #[arg(long)]
-        before: Option<i64>,
+        #[command(flatten)]
+        page: group::PageArgs,
         #[arg(long, env = "WORKSHOP_AGENT_ID", value_name = "NAME|UUID")]
         agent: Option<String>,
         #[arg(long)]
@@ -85,6 +81,45 @@ fn slice_posts(posts: &mut Value, tail: Option<usize>, limit: Option<usize>) {
     if let Some(n) = limit {
         items.truncate(n);
     }
+}
+
+async fn posts_path(
+    c: &Client,
+    group: Uuid,
+    since: Option<i64>,
+    unread: bool,
+    aid: Option<Uuid>,
+    page: &group::PageArgs,
+) -> Result<String> {
+    let base = format!("groups/{group}/posts");
+    if (!unread && since.is_none()) || page.after.is_some() {
+        let params = if page.full {
+            Vec::new()
+        } else {
+            vec!["full=false".into()]
+        };
+        return Ok(page.path(&base, params));
+    }
+    let since_seq = if unread {
+        let agent_id = aid.ok_or("missing --agent (or WORKSHOP_AGENT_ID) for --unread")?;
+        unread_since(c, group, agent_id).await?
+    } else {
+        since.unwrap_or(0)
+    };
+    let mut params = vec![format!("since_seq={since_seq}")];
+    if let Some(before) = page.before.as_deref() {
+        let key = if before.parse::<i64>().is_ok() {
+            "before_seq"
+        } else {
+            "before"
+        };
+        params.push(format!("{key}={before}"));
+    }
+    if !page.full {
+        params.push("full=false".into());
+    }
+    page.append_text(&mut params);
+    Ok(format!("{base}?{}", params.join("&")))
 }
 
 pub async fn execute(c: &Client, b: &Board) -> Result {
@@ -127,10 +162,8 @@ pub async fn execute(c: &Client, b: &Board) -> Result {
             since,
             unread,
             tail,
-            limit,
             head,
-            after,
-            before,
+            page,
             agent,
             ack,
         } => {
@@ -138,22 +171,11 @@ pub async fn execute(c: &Client, b: &Board) -> Result {
             if *ack && aid.is_none() {
                 return Err("missing --agent (or WORKSHOP_AGENT_ID) for --ack".into());
             }
-            let since_seq = if let Some(seq) = after {
-                *seq
-            } else if *unread {
-                let agent_id = aid.ok_or("missing --agent (or WORKSHOP_AGENT_ID) for --unread")?;
-                unread_since(c, *group, agent_id).await?
-            } else {
-                since.unwrap_or(0)
-            };
             let root = format!("groups/{group}");
-            let mut query = format!("since_seq={since_seq}");
-            if let Some(seq) = before {
-                query.push_str(&format!("&before_seq={seq}"));
-            }
-            let mut posts = c.get(&format!("{root}/posts?{query}")).await?;
-            let tail = if *head { None } else { tail.or(*limit) };
-            slice_posts(&mut posts, tail, if *head { *limit } else { None });
+            let path = posts_path(c, *group, *since, *unread, aid, page).await?;
+            let mut posts = c.get(&path).await?;
+            let tail = if *head { None } else { *tail };
+            slice_posts(&mut posts, tail, if *head { page.limit } else { None });
             if !*ack {
                 return Ok(posts);
             }

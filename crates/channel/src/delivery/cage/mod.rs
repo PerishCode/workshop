@@ -1,3 +1,4 @@
+pub mod risk;
 use super::DeliveryAction;
 use sha2::{Digest, Sha256};
 use std::{
@@ -210,27 +211,7 @@ impl Ironcage {
         Ok(())
     }
     fn credential(&self, text: &str) -> Result<(), CageViolation> {
-        for prefix in [
-            "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xoxb-", "xoxp-", "xoxa-",
-        ]
-        .into_iter()
-        .chain(self.config.secret_prefixes.iter().map(String::as_str))
-        {
-            let min = if prefix == "sk-" || prefix.starts_with('x') {
-                16
-            } else {
-                20
-            };
-            if token_after(text, prefix, min) {
-                return Err(v(CageLayer::CredentialLeak, "credential_leak", true));
-            }
-        }
-        for prefix in ["AKIA", "ASIA"] {
-            if token_upper(text, prefix) {
-                return Err(v(CageLayer::CredentialLeak, "credential_leak", true));
-            }
-        }
-        if bearer(text) || jwt(text) || uri_secret(text) || text.contains("PRIVATE KEY-----") {
+        if has_credential(text, &self.config.secret_prefixes) {
             return Err(v(CageLayer::CredentialLeak, "credential_leak", true));
         }
         Ok(())
@@ -334,6 +315,29 @@ fn uri_secret(text: &str) -> bool {
             auth.contains(':') && auth.split(':').nth(1).is_some_and(|p| p.len() >= 4)
         })
     })
+}
+pub fn has_credential(text: &str, extra_prefixes: &[String]) -> bool {
+    for prefix in [
+        "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xoxb-", "xoxp-", "xoxa-",
+    ]
+    .into_iter()
+    .chain(extra_prefixes.iter().map(String::as_str))
+    {
+        let min = if prefix == "sk-" || prefix.starts_with('x') {
+            16
+        } else {
+            20
+        };
+        if token_after(text, prefix, min) {
+            return true;
+        }
+    }
+    for prefix in ["AKIA", "ASIA"] {
+        if token_upper(text, prefix) {
+            return true;
+        }
+    }
+    bearer(text) || jwt(text) || uri_secret(text) || text.contains("PRIVATE KEY-----")
 }
 pub fn check(action: &DeliveryAction) -> Result<(), String> {
     Ironcage::global()

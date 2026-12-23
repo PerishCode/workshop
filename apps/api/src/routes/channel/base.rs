@@ -191,6 +191,8 @@ pub struct RouteInput {
 pub struct IngressQuery {
     pub channel_id: Option<ChannelId>,
     pub group_id: Option<GroupId>,
+    pub chat_id: Option<String>,
+    pub ingress_id: Option<IngressId>,
     pub limit: Option<u32>,
 }
 #[derive(Deserialize, Default)]
@@ -230,6 +232,53 @@ pub(super) fn reader(mode: &Mode, db: &Store) -> Api<()> {
         Err(StatusCode::FORBIDDEN.into())
     }
 }
+pub(super) fn isolated_envoy(mode: &Mode, db: &Store) -> Api<Option<String>> {
+    if matches!(mode, Mode::Operator) {
+        return Ok(None);
+    }
+    let Some((agent, _)) = mode.secretary_member(db).ok().flatten() else {
+        return Ok(None);
+    };
+    if agent.is_leader() || !agent.tags.iter().any(|tag| tag == "secretary:envoy") {
+        return Ok(None);
+    }
+    Ok(Some(agent.name))
+}
+pub(super) fn reject_unscoped_envoy(
+    db: &Store,
+    channel_id: Option<ChannelId>,
+    actor: String,
+    code: &str,
+) -> Failure {
+    let target = channel_id.or_else(|| {
+        db.list_channels()
+            .ok()
+            .and_then(|xs| xs.first().map(|c| c.id))
+    });
+    if let Some(cid) = target {
+        let sec = ChannelSecurityEvent {
+            id: ChannelSecurityEventId::new(),
+            channel_id: cid,
+            chat_id: None,
+            thread_id: None,
+            direction: "api".into(),
+            severity: ChannelSecuritySeverity::Warning,
+            kind: ChannelSecurityKind::IsolationRejected,
+            code: code.into(),
+            summary: "envoy query rejected without chat_id or ingress_id anchor".into(),
+            detail_json: Some(json!({"code": code, "actor": actor}).to_string()),
+            risk_flags: vec!["isolation_rejected".into()],
+            source_ref: None,
+            actor_label: Some(actor),
+            created_at: now(),
+        };
+        let _ = db.record_security_event(&sec);
+    }
+    Failure(
+        StatusCode::FORBIDDEN,
+        "envoy queries require chat_id or ingress_id anchor".into(),
+    )
+}
 fn resolve_agent(db: &Store, group_id: GroupId, raw: &str) -> Api<AgentId> {
     if let Ok(id) = raw.parse() {
         if db.list_agents(group_id)?.iter().any(|agent| agent.id == id) {
@@ -261,6 +310,8 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/channels", get(list).post(create))
         .route("/channels/overview", get(metrics::overview))
+        .route("/channels/{id}/threads", get(metrics::threads))
+        .route("/channels/{id}/threads/{chat_id}", get(metrics::thread))
         .route("/channels/{id}/callback", post(callback::callback))
         .route("/channels/{id}", get(show).patch(update))
         .route("/channels/{id}/onboard", post(onboard))
@@ -305,10 +356,10 @@ pub fn router() -> Router<App> {
         .route("/channels/ingress", get(ingress))
         .route("/channels/ingress/{id}", get(event))
 }
-pub async fn list(State(app): State<App>, mode: Mode) -> Api {
+pub async fn list(State(app): State<App>, mode: Mode, Query(page): Query<PageQuery>) -> Api {
     let db = app.db.lock().await;
     reader(&mode, &db)?;
-    Ok(Json(json!({"channels":db.list_channels()?})))
+    crate::routes::system::page::channels_response(db.list_channels()?, &page)
 }
 pub async fn create(
     State(app): State<App>,

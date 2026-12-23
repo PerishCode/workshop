@@ -8,6 +8,7 @@ mod ingress;
 mod office;
 mod route;
 mod rule;
+mod threads;
 pub use broker::Broker;
 pub use circuit::Circuit;
 pub use draft::Draft;
@@ -16,6 +17,7 @@ pub use ingress::Ingress;
 pub use office::Office;
 pub use route::Route;
 pub use rule::Rule;
+pub use threads::Threads;
 #[derive(Args)]
 pub struct Target {
     #[arg(value_name = "CHANNEL", conflicts_with = "channel")]
@@ -111,7 +113,10 @@ impl Policy {
 }
 #[derive(Subcommand)]
 pub enum Channel {
-    List,
+    List {
+        #[command(flatten)]
+        page: group::PageArgs,
+    },
     Show {
         #[command(flatten)]
         target: Target,
@@ -168,6 +173,7 @@ pub enum Channel {
     Rule(Rule),
     #[command(subcommand)]
     Ingress(Ingress),
+    Threads(Threads),
     Update {
         #[command(flatten)]
         target: Target,
@@ -335,7 +341,7 @@ fn onboard_body(ttl_secs: Option<u64>, title: Option<&str>) -> Value {
 }
 pub async fn execute(c: &Client, cmd: &Channel) -> Result {
     match cmd {
-        Channel::List => c.get("channels").await,
+        Channel::List { page } => c.get(&page.path("channels", Vec::new())).await,
         Channel::Show { target } => {
             let id = resolve_target(c, target).await?;
             c.get(&format!("channels/{id}")).await
@@ -396,6 +402,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
         Channel::Circuit(b) => circuit::execute(c, b).await,
         Channel::Rule(r) => rule::execute(c, r).await,
         Channel::Ingress(i) => ingress::execute(c, i).await,
+        Channel::Threads(t) => threads::execute(c, t).await,
         Channel::Update {
             target,
             mode,

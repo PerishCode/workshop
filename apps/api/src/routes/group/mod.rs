@@ -26,11 +26,7 @@ pub mod hint;
 pub mod pulse;
 pub(crate) mod retire;
 pub mod secretary;
-fn rfc3339(value: Clock) -> String {
-    value
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_default()
-}
+use crate::routes::system::page::stamp as rfc3339;
 pub mod signal;
 pub mod wakes;
 pub use retire::retire;
@@ -60,6 +56,8 @@ pub struct ListQuery {
     status: Option<String>,
     parent_id: Option<String>,
     label: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
 }
 pub async fn list(State(app): State<App>, mode: Mode, Query(q): Query<ListQuery>) -> Api {
     let db = app.db.lock().await;
@@ -69,10 +67,10 @@ pub async fn list(State(app): State<App>, mode: Mode, Query(q): Query<ListQuery>
         Some(l) => visible_groups(&mode, &db, l)?,
     };
     if let Some(parent) = q.parent_id.as_deref() {
-        let parent = (parent != "root")
-            .then(|| crate::routes::agent::routing::parse_parent(parent))
+        let p = (parent != "root")
+            .then(|| routing::parse_parent(parent))
             .transpose()?;
-        items.retain(|g| g.parent_group_id == parent);
+        items.retain(|g| g.parent_group_id == p);
     }
     if let Some(raw) = q.label.as_deref() {
         let label = normalize_label(raw).map_err(|e| Failure(StatusCode::BAD_REQUEST, e))?;
@@ -84,7 +82,7 @@ pub async fn list(State(app): State<App>, mode: Mode, Query(q): Query<ListQuery>
         Some("retired") => items.retain(Group::is_retired),
         Some(_) => return Err(StatusCode::BAD_REQUEST.into()),
     }
-    Ok(Json(json!({"groups": items})))
+    crate::routes::system::page::groups_response(items, &q.page)
 }
 #[derive(Deserialize)]
 pub struct Create {

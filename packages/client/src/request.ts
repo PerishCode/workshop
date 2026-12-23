@@ -187,9 +187,33 @@ export interface Dispatch {
   status: Dispatchstatus;
   note: string | null;
   "delivered_post_id": string | null;
+  "source_ingress_id"?: string | null;
   "created_at": string;
   "updated_at": string;
   "delivered_at": string | null;
+}
+
+export interface Dispatchinput {
+  "target_group_id": string;
+  summary: string;
+  body: string;
+  trigger?: Dispatchtrigger;
+  "deliver_after"?: string;
+  "auto_deliver"?: boolean;
+  "wake_target"?: boolean;
+  "source_ingress_id"?: string;
+  note?: string;
+}
+
+export interface Dispatchpatch {
+  action?: "deliver" | "cancel";
+  summary?: string;
+  body?: string;
+  trigger?: Dispatchtrigger;
+  "deliver_after"?: string | null;
+  "auto_deliver"?: boolean;
+  "wake_target"?: boolean;
+  note?: string | null;
 }
 
 export type Wakestatus = "pending" | "fired" | "cancelled";

@@ -3,7 +3,10 @@ use crate::{Api, App, Failure};
 use time::OffsetDateTime;
 use workshop_channel::delivery::cage::Ironcage;
 use workshop_channel::{BotSecret, DeliveryAction, DeliveryCommand, ImReadCommand, ImReadQuery};
-use workshop_core::{Channel, ChannelDelivery, DeliveryId, DeliveryStatus};
+use workshop_core::{
+    Channel, ChannelDelivery, ChannelSecurityKind, ChannelSecuritySeverity, DeliveryId,
+    DeliveryStatus,
+};
 
 fn secret(value: &serde_json::Value) -> Option<BotSecret> {
     Some(BotSecret {
@@ -50,6 +53,21 @@ async fn credentials(app: &App, channel: &Channel) -> Api<workshop_core::Credent
     drop(db);
     vault::ensure_delivery_handle(&app.config.dir, channel.id, &bot)
 }
+async fn store_external_id(app: &App, channel: workshop_core::ChannelId, key: &str, ext: &str) {
+    let db = app.db.lock().await;
+    let Ok(mut rows) = db.list_channel_deliveries(Some(channel)) else {
+        return;
+    };
+    let Some(mut row) = rows.drain(..).find(|item| item.idempotency_key == key) else {
+        return;
+    };
+    if let Some(obj) = row.data.as_object_mut() {
+        obj.insert("external_message_id".into(), serde_json::json!(ext));
+    }
+    row.updated_at = OffsetDateTime::now_utc();
+    let _ = db.update_channel_delivery(&row);
+}
+
 async fn update_record(
     app: &App,
     channel_id: workshop_core::ChannelId,
@@ -74,6 +92,67 @@ async fn update_record(
     let _ = db.update_channel_delivery(&row);
 }
 
+fn delivery_meta(
+    db: &crate::Store,
+    channel: &Channel,
+    action: &DeliveryAction,
+) -> serde_json::Value {
+    match action {
+        DeliveryAction::SendMessage {
+            receive_id_type,
+            receive_id,
+            msg_type,
+            content,
+        } => {
+            let chat_id = (receive_id_type == "chat_id").then(|| receive_id.clone());
+            serde_json::json!({
+                "kind": action.kind_name(),
+                "chat_id": chat_id,
+                "receive_id": receive_id,
+                "msg_type": msg_type,
+                "rendered_text": workshop_channel::flatten_message(msg_type, content),
+                "raw_payload_json": content,
+            })
+        }
+        DeliveryAction::ReplyMessage {
+            message_id,
+            msg_type,
+            content,
+            ..
+        } => {
+            let found = db
+                .find_ingress_by_external_id(channel.id, message_id)
+                .ok()
+                .flatten();
+            serde_json::json!({
+                "kind": action.kind_name(),
+                "chat_id": found.as_ref().map(|e| e.chat_id.clone()),
+                "thread_id": found.as_ref().and_then(|e| e.root_id.clone()),
+                "reply_to": message_id,
+                "msg_type": msg_type,
+                "rendered_text": workshop_channel::flatten_message(msg_type, content),
+                "raw_payload_json": content,
+            })
+        }
+        DeliveryAction::PatchCard { message_id, card } => {
+            let found = db
+                .find_ingress_by_external_id(channel.id, message_id)
+                .ok()
+                .flatten();
+            serde_json::json!({
+                "kind": action.kind_name(),
+                "chat_id": found.as_ref().map(|e| e.chat_id.clone()),
+                "thread_id": found.as_ref().and_then(|e| e.root_id.clone()),
+                "reply_to": message_id,
+                "msg_type": "interactive",
+                "rendered_text": workshop_channel::flatten_value("interactive", card),
+                "raw_payload_json": card.to_string(),
+            })
+        }
+        _ => serde_json::json!({"kind": action.kind_name()}),
+    }
+}
+
 pub async fn deliver(
     app: &App,
     channel: &Channel,
@@ -87,12 +166,25 @@ pub async fn deliver(
         ));
     }
     let now = OffsetDateTime::now_utc();
-    let record = ChannelDelivery {
+    let (data, chat_id, thread_id) = {
+        let db = app.db.lock().await;
+        let data = delivery_meta(&db, channel, &action);
+        let chat = data
+            .get("chat_id")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let thread = data
+            .get("thread_id")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        (data, chat, thread)
+    };
+    let mut record = ChannelDelivery {
         id: DeliveryId::new(),
         channel_id: channel.id,
         idempotency_key: key.clone(),
         status: DeliveryStatus::Pending,
-        data: serde_json::json!({"kind": action.kind_name()}),
+        data,
         created_at: now,
         updated_at: now,
     };
@@ -101,28 +193,42 @@ pub async fn deliver(
         let _ = db.create_channel_delivery(&record)?;
     }
     if let Err(violation) = Ironcage::global().check(&action) {
-        update_record(
-            app,
+        record.data = serde_json::json!({
+            "kind": action.kind_name(),
+            "chat_id": chat_id,
+            "thread_id": thread_id,
+            "rendered_text": "[blocked by ironcage]",
+            "code": violation.code,
+        });
+        record.status = DeliveryStatus::FailedTerminal;
+        record.updated_at = OffsetDateTime::now_utc();
+        let sev = if violation.force_leader_fallback {
+            ChannelSecuritySeverity::Critical
+        } else {
+            ChannelSecuritySeverity::High
+        };
+        let sec = super::alert::make_security_event(
             channel.id,
-            &record.idempotency_key,
-            DeliveryStatus::FailedTerminal,
+            chat_id,
+            thread_id,
+            "outbound",
+            sev,
+            ChannelSecurityKind::IronCageBlock,
+            violation.code,
+            "outbound delivery blocked by ironcage",
+            Some(
+                serde_json::json!({"code": violation.code, "reason": violation.reason}).to_string(),
+            ),
+            vec![violation.code.into()],
+            Some(record.id.to_string()),
             None,
-        )
-        .await;
-        let _ = super::notify::dispatch_alert(
-            app,
-            super::notify::ChannelAlert {
-                channel_id: channel.id,
-                channel_name: channel.name.clone(),
-                alert_agent_id: channel.alert_agent_id,
-                category: "iron_cage".into(),
-                severity: super::notify::AlertSeverity::High,
-                summary: "delivery blocked".into(),
-                detail: violation.reason.into(),
-                force_leader_fallback: violation.force_leader_fallback,
-            },
-        )
-        .await;
+        );
+        {
+            let db = app.db.lock().await;
+            let _ = db.update_channel_delivery(&record);
+            let _ = db.record_security_event(&sec);
+        }
+        super::alert::red_light(app, channel, &sec).await;
         let body = serde_json::json!({"error":"delivery blocked","code":violation.code,"reason":violation.reason}).to_string();
         return Err(Failure(axum::http::StatusCode::UNPROCESSABLE_ENTITY, body));
     }
@@ -157,6 +263,13 @@ pub async fn deliver(
                 Some(&intent.intent_id),
             )
             .await;
+            if let Some(ext) = intent
+                .receipt
+                .as_ref()
+                .and_then(|r| r.external_message_id.as_deref())
+            {
+                store_external_id(app, channel.id, &record.idempotency_key, ext).await;
+            }
             spawn_post_withdraw(app, channel, withdrawal);
             Ok(intent)
         }
@@ -183,17 +296,30 @@ pub async fn deliver(
                 None,
             )
             .await;
-            let alert = super::notify::ChannelAlert {
-                channel_id: channel.id,
-                channel_name: channel.name.clone(),
-                alert_agent_id: channel.alert_agent_id,
-                category: "iron_cage".into(),
-                severity: super::notify::AlertSeverity::High,
-                summary: "delivery blocked".into(),
-                detail: reason.clone(),
-                force_leader_fallback: reason == "credential_leak",
+            let sev = if reason == "credential_leak" {
+                ChannelSecuritySeverity::Critical
+            } else {
+                ChannelSecuritySeverity::High
             };
-            let _ = super::notify::dispatch_alert(app, alert).await;
+            let sec = super::alert::make_security_event(
+                channel.id,
+                chat_id,
+                thread_id,
+                "outbound",
+                sev,
+                ChannelSecurityKind::IronCageBlock,
+                &reason,
+                "outbound delivery blocked by delivery host",
+                Some(serde_json::json!({"code": reason}).to_string()),
+                vec![reason.clone()],
+                Some(record.id.to_string()),
+                None,
+            );
+            {
+                let db = app.db.lock().await;
+                let _ = db.record_security_event(&sec);
+            }
+            super::alert::red_light(app, channel, &sec).await;
             let body = format!(
                 "{{\"error\":\"delivery blocked\",\"code\":\"iron_cage\",\"reason\":\"{reason}\"}}"
             );

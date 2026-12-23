@@ -14,7 +14,10 @@ use time::OffsetDateTime;
 use workshop_core::*;
 use workshop_store::Store;
 
-fn stop_runtime_host(state: &std::path::Path) {
+mod seed;
+mod unified;
+
+pub(crate) fn stop_runtime_host(state: &std::path::Path) {
     let Ok(raw) = fs::read_to_string(state.join("runtime.pid")) else {
         return;
     };
@@ -36,7 +39,7 @@ fn stop_runtime_host(state: &std::path::Path) {
     }
 }
 
-struct Process(Child, PathBuf);
+pub(crate) struct Process(pub(crate) Child, pub(crate) PathBuf);
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -45,7 +48,7 @@ impl Drop for Process {
     }
 }
 
-async fn send(req: RequestBuilder, status: u16) -> Value {
+pub(crate) async fn send(req: RequestBuilder, status: u16) -> Value {
     let reply = req.send().await.unwrap();
     let code = reply.status().as_u16();
     let data = reply.text().await.unwrap();
@@ -164,7 +167,6 @@ fn seed(db: &mut Store) -> (GroupId, AgentId, AgentId, TurnId) {
             steers: vec![],
             output: format!("o-{i}-{}", "x".repeat(512)),
             tools: vec![],
-
             tool_count: 0,
             usage: TokenUsage::default(),
             started_at: now,
