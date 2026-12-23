@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
 pub const INTERACT_TTL_DEFAULT: u64 = 600;
+pub const INTERACT_TTL_HUMAN_DEFAULT: u64 = 14_400;
 pub const INTERACT_TTL_MIN: u64 = 1;
 pub const INTERACT_TTL_MAX: u64 = 86_400;
 pub const INTERACT_TITLE_MAX: usize = 80;
@@ -154,6 +155,8 @@ pub struct Interaction {
     pub source_group_id: GroupId,
     pub source_agent_id: Option<AgentId>,
     pub task_id: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<DispatchId>,
     #[serde(default)]
     pub material_id: Option<MaterialId>,
     pub target: InteractionTarget,

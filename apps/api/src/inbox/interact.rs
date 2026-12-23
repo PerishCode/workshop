@@ -126,6 +126,10 @@ fn climb(app: &App, db: &Store, mut item: Interaction, now: Clock) -> Option<Wak
     };
     item.target = target;
     item.holder_group_id = holder;
+    if target == InteractionTarget::Operator {
+        item.on_timeout = TimeoutPolicy::Hold;
+        item.ttl_secs = item.ttl_secs.max(INTERACT_TTL_HUMAN_DEFAULT);
+    }
     item.expires_at = now + time::Duration::seconds(item.ttl_secs as i64);
     item.updated_at = now;
     save(app, db, &item);

@@ -171,6 +171,7 @@ pub(super) fn seed_unified(db: &mut Store) -> (GroupId, AgentId) {
             checkout_id: None,
             assignee_agent_id: None,
             task_ids: Vec::new(),
+            dispatch_id: None,
             verifications: vec![Verification {
                 command: "cargo test".into(),
                 passed: true,
@@ -234,6 +235,7 @@ pub(super) fn seed_unified(db: &mut Store) -> (GroupId, AgentId) {
             source_group_id: main_gid,
             source_agent_id: Some(main_aid),
             task_id: None,
+            dispatch_id: None,
             material_id: None,
             discuss: false,
             target: InteractionTarget::Operator,

@@ -99,6 +99,7 @@ fn mock_ingress(seq: u64, cid: ChannelId, ext: &str, text: &str) -> HostEnvelope
             external_id: ext.into(),
             chat_id: "oc_mock_p99".into(),
             chat_type: "group".into(),
+            parent_id: None,
             root_id: None,
             anchor_key: format!("thread:oc_mock_p99/{ext}"),
             sender_id: "ou_mock_user".into(),

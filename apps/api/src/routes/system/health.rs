@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 pub async fn health(State(app): State<App>) -> Api {
     let status = app.upgrade.status(&app).await?;
+    let telemetry = app.upgrade.telemetry().await;
     let mut value = serde_json::to_value(status).unwrap();
     if let Some(object) = value.as_object_mut() {
         let (draining_pid, draining_agents) = app.bridge.draining_status();
@@ -19,6 +20,14 @@ pub async fn health(State(app): State<App>) -> Api {
         object.insert(
             "channel_host_pid".into(),
             pid.map_or(serde_json::Value::Null, serde_json::Value::from),
+        );
+        object.insert("drain_ms".into(), telemetry.drain_ms.into());
+        object.insert("blocking_turns".into(), telemetry.blocking_turns.into());
+        object.insert(
+            "restart_ms".into(),
+            telemetry
+                .restart_ms
+                .map_or(serde_json::Value::Null, serde_json::Value::from),
         );
     }
     Ok(Json(value))

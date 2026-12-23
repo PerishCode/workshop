@@ -1,5 +1,6 @@
 use super::{DeliveryHost, vault};
 use crate::{App, Clock};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -16,6 +17,17 @@ use workshop_core::{
 type EngineMap = HashMap<PathBuf, Arc<Mutex<AdmissionEngine>>>;
 
 static ENGINES: OnceLock<StdMutex<EngineMap>> = OnceLock::new();
+
+pub(crate) fn parent_id(raw: Option<&str>) -> Option<String> {
+    raw.and_then(|value| serde_json::from_str::<Value>(value).ok())
+        .and_then(|value| {
+            value
+                .get("parent_id")
+                .or_else(|| value.get("parent_message_id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+}
 
 pub(crate) fn engine(dir: &Path) -> Arc<Mutex<AdmissionEngine>> {
     let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());

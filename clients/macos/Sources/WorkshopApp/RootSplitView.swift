@@ -1,70 +1,97 @@
-import Combine
 import SwiftUI
-import WorkshopCore
+import WorkshopFeatures
+import WorkshopKit
+import WorkshopUI
 
 struct RootSplitView: View {
-    @EnvironmentObject private var store: WorkbenchStore
-    @StateObject private var state = ViewState()
+    @Environment(WorkshopContainer.self) private var container
+    @State private var showInspector = true
 
     var body: some View {
         NavigationSplitView {
             sidebarContent
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
-            detailContent
+            detailColumn
         }
-        .inspector(isPresented: $state.showInspector) { inspectorContent }
-        .overlay(alignment: .bottom) { DockbarView() }
+        .inspector(isPresented: inspectorBinding) {
+            inspectorContent
+                .inspectorColumnWidth(min: 240, ideal: 270, max: 340)
+        }
+        .overlay {
+            if container.navigation.isCommandPaletteOpen {
+                paletteBackdrop
+            }
+        }
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                modePicker
-            }
-            ToolbarItemGroup {
-                Label(store.connectionState, systemImage: "circle.fill").foregroundStyle(.secondary)
-                Button("Refresh", systemImage: "arrow.clockwise") { refreshActive() }
-                Button("Inspector", systemImage: "sidebar.right") { state.showInspector.toggle() }
+            ToolbarItem(placement: .navigation) { modePicker }
+            ToolbarItemGroup { toolbarButtons }
+        }
+    }
+
+    private var detailColumn: some View {
+        detailContent
+            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background)
+            .safeAreaInset(edge: .bottom, spacing: 0) { dockbarInset }
+    }
+
+    @ViewBuilder
+    private var dockbarInset: some View {
+        if container.navigation.mode != .gallery {
+            DockbarFeatureView()
+        }
+    }
+
+    @ViewBuilder
+    private var toolbarButtons: some View {
+        Button("Search", systemImage: "magnifyingglass") {
+            container.navigation.isCommandPaletteOpen.toggle()
+        }
+        Button("Refresh", systemImage: "arrow.clockwise") {
+            Task { await container.refresh() }
+        }
+        if container.navigation.mode != .gallery {
+            Button("Inspector", systemImage: "sidebar.right") {
+                showInspector.toggle()
             }
         }
-        .sheet(item: $store.activeFeedbackAnchor) { FeedbackSheet(anchor: $0) }
-        .coordinateSpace(name: "workshopWindow")
+    }
+
+    private var inspectorBinding: Binding<Bool> {
+        Binding(
+            get: { showInspector && container.navigation.mode != .gallery },
+            set: { showInspector = $0 }
+        )
     }
 
     @ViewBuilder
     private var sidebarContent: some View {
-        if store.workspaceMode == .channels {
-            ChannelThreadsView()
+        if container.navigation.mode == .channels {
+            ChannelsThreadsFeatureView()
         } else {
-            GroupSidebarView()
+            SidebarFeatureView()
         }
     }
 
     @ViewBuilder
     private var detailContent: some View {
-        if store.workspaceMode == .channels {
-            ChannelTimelineView()
-        } else {
-            groupsDetail
-        }
-    }
-
-    private var groupsDetail: some View {
-        StreamWorkspaceView()
-            .navigationTitle(store.detail?.group.title ?? "Groups")
-            .overlay(alignment: .top) { loadingBadge }
-    }
-
-    @ViewBuilder
-    private var loadingBadge: some View {
-        if store.groupLoading {
-            ProgressView().controlSize(.small).padding(.top, 6)
+        switch container.navigation.mode {
+        case .groups:
+            SessionFeatureView()
+        case .channels:
+            ChannelsTimelineFeatureView()
+        case .gallery:
+            GalleryFeatureView()
         }
     }
 
     @ViewBuilder
     private var inspectorContent: some View {
-        if store.workspaceMode == .channels {
-            ChannelInspectorView()
+        if container.navigation.mode == .channels {
+            ChannelsInspectorFeatureView()
         } else {
-            InspectorPanelView()
+            SessionInspectorView()
         }
     }
 
@@ -75,78 +102,51 @@ struct RootSplitView: View {
             }
         }
         .pickerStyle(.segmented)
-        .frame(width: 170)
-        .workshopAnchor(
-            component: "channels.mode",
-            scope: "channels",
+        .labelsHidden()
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 234)
+        .padding(.horizontal, WorkshopTokens.Spacing.xs)
+        .uiAnchor(
+            id: "channels.mode",
             role: "switcher",
             label: "Workspace mode",
-            actions: [
-                "select": { value in switchMode(value == "channels" ? .channels : .groups) },
-                "toggle": { _ in switchMode(store.workspaceMode == .channels ? .groups : .channels) },
-                "channels": { _ in switchMode(.channels) },
-                "groups": { _ in switchMode(.groups) },
-            ]
+            inToolbar: true,
+            onAction: { action, value in handleModeAction(action: action, value: value) }
         )
     }
 
-    private func switchMode(_ next: WorkspaceMode) {
-        Task { await store.setWorkspaceMode(next) }
+    private func handleModeAction(action: String, value: String?) -> Bool {
+        switch action {
+        case "select":
+            guard let value, let mode = WorkspaceMode(rawValue: value) else { return false }
+            container.navigation.selectMode(mode)
+            return true
+        case "toggle":
+            let next: WorkspaceMode = container.navigation.mode == .channels ? .groups : .channels
+            container.navigation.selectMode(next)
+            return true
+        case "groups", "channels", "gallery":
+            guard let mode = WorkspaceMode(rawValue: action) else { return false }
+            container.navigation.selectMode(mode)
+            return true
+        default:
+            return false
+        }
     }
 
     private var modeBinding: Binding<WorkspaceMode> {
         Binding(
-            get: { store.workspaceMode },
-            set: { next in Task { await store.setWorkspaceMode(next) } }
+            get: { container.navigation.mode },
+            set: { container.navigation.selectMode($0) }
         )
     }
 
-    private func refreshActive() {
-        Task {
-            if store.workspaceMode == .channels {
-                await store.loadChannels()
-            } else {
-                await store.refresh()
-            }
+    private var paletteBackdrop: some View {
+        ZStack {
+            Color.black.opacity(0.22)
+                .ignoresSafeArea()
+                .onTapGesture { container.navigation.isCommandPaletteOpen = false }
+            CommandPaletteView()
         }
     }
-}
-
-private final class ViewState: ObservableObject {
-    @Published var showInspector = true
-}
-
-private struct FeedbackSheet: View {
-    @EnvironmentObject private var store: WorkbenchStore
-    @StateObject private var draft = FeedbackDraft()
-    let anchor: FeedbackAnchor
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text("Send Feedback").font(.headline)
-            Text("\(anchor.component) · \(anchor.scope) · \(anchor.id ?? "")").foregroundStyle(.secondary)
-            TextEditor(text: $draft.comment).frame(minHeight: 120)
-            Picker("Target", selection: $draft.target) {
-                Text("Secretary forge").tag("forge")
-                Text("Selected agent").tag(store.selectedAgentId ?? "")
-            }
-            HStack {
-                Spacer()
-                Button("Send") { send() }.disabled(draft.comment.isEmpty)
-            }
-        }.padding().frame(width: 420)
-    }
-
-    private func send() {
-        Task {
-            await store.sendFeedback(
-                anchor: anchor, comment: draft.comment, targetAgentId: draft.target == "forge" ? nil : draft.target)
-            store.activeFeedbackAnchor = nil
-        }
-    }
-}
-
-private final class FeedbackDraft: ObservableObject {
-    @Published var comment = ""
-    @Published var target = "forge"
 }

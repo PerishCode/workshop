@@ -79,6 +79,7 @@ fn setup(program: &str, agy: bool) -> (tempfile::TempDir, SpawnSpec, Supervisor,
         lease_token: "secret".into(),
         ca_cert: "cert".into(),
         system_prompt: None,
+        root_secretary_leader: false,
         context: None,
         cancel_grace: Duration::from_secs(2),
     };

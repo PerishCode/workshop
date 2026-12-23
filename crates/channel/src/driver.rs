@@ -416,6 +416,11 @@ fn parse_message_event(
         .get("root_id")
         .and_then(|v| v.as_str())
         .map(String::from);
+    let parent_id = message
+        .get("parent_id")
+        .or_else(|| message.get("parent_message_id"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
     let text = normalize_mentions(&text, &mentions);
     let ingress = RawIngress {
         channel_id,
@@ -423,6 +428,7 @@ fn parse_message_event(
         chat_id: chat_id.clone(),
         chat_type: chat_type.clone(),
         root_id: root_id.clone(),
+        parent_id,
         anchor_key: compute_anchor_key(&chat_type, &chat_id, root_id.as_deref(), &external_id),
         sender_id,
         sender_name: sender

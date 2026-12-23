@@ -370,21 +370,6 @@ fn enqueue_dispatch_post(app: &App, igid: GroupId, post: &Post, aids: &[AgentId]
     }
 }
 
-fn collect_callbacks(
-    open: &[Dispatch],
-) -> Vec<crate::bridge::channel::ack::callback::CallbackItem> {
-    open.iter()
-        .filter_map(|d| {
-            let ingress_id = d.source_ingress_id?;
-            Some(crate::bridge::channel::ack::callback::CallbackItem {
-                dispatch_id: d.id,
-                ingress_id,
-                interaction_id: None,
-            })
-        })
-        .collect()
-}
-
 pub(crate) async fn notify_completed(
     app: &App,
     target_group_id: GroupId,
@@ -393,6 +378,7 @@ pub(crate) async fn notify_completed(
     detail: Option<&str>,
     mark_done: bool,
     skip_target: Option<(GroupId, AgentId)>,
+    dispatch_id: Option<DispatchId>,
 ) -> Api<bool> {
     let mut wake_ids = Vec::new();
     let callback_items: Vec<crate::bridge::channel::ack::callback::CallbackItem>;
@@ -402,11 +388,18 @@ pub(crate) async fn notify_completed(
             .list_dispatches(Some(DispatchStatus::Delivered), Some(target_group_id), 200)?
             .into_iter()
             .filter(|d| d.completed_at.is_none() && d.issuer_group_id.is_some())
+            .filter(|d| dispatch_id.is_none_or(|id| d.id == id))
             .collect();
         if open.is_empty() {
             return Ok(false);
         }
-        callback_items = collect_callbacks(&open);
+        callback_items = crate::bridge::channel::ack::callback::select_callbacks(
+            &open,
+            dispatch_id,
+            None,
+            target_group_id,
+            kind,
+        );
         let title = db
             .get_group(target_group_id)?
             .map(|g| g.title)

@@ -143,6 +143,7 @@ fn mock_ingress(
             external_id: ext.into(),
             chat_id: chat_id.into(),
             chat_type: chat_type.into(),
+            parent_id: None,
             root_id: None,
             anchor_key: format!("thread:{chat_id}/{ext}"),
             sender_id: sender_id.into(),

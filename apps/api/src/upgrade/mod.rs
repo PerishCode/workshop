@@ -3,6 +3,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, watch};
 use workshop_core::*;
 
+mod drain;
 mod migrate;
 mod notice;
 mod recover;
@@ -26,6 +27,7 @@ pub struct Upgrade {
     probe: Arc<Mutex<Option<(Stamp, u32)>>>,
     state: Arc<Mutex<State>>,
     shutdown: watch::Sender<Option<Target>>,
+    pub(super) telemetry: Arc<Mutex<drain::Telemetry>>,
 }
 
 struct State {
@@ -74,6 +76,7 @@ impl Upgrade {
                 rolling: false,
             })),
             shutdown,
+            telemetry: Arc::new(Mutex::new(drain::Telemetry::default())),
         }
     }
 
@@ -81,7 +84,13 @@ impl Upgrade {
         self.shutdown.subscribe()
     }
     pub async fn draining(&self) -> bool {
-        self.state.lock().await.kind != UpgradeState::Idle
+        matches!(
+            self.state.lock().await.kind,
+            UpgradeState::Draining | UpgradeState::Restarting
+        )
+    }
+    pub async fn telemetry(&self) -> drain::Telemetry {
+        *self.telemetry.lock().await
     }
     async fn hot_ready(&self, app: &App, binary_changed: bool) -> bool {
         if !app.bridge.is_remote() || !app.bridge.is_connected() {
@@ -225,7 +234,7 @@ impl Upgrade {
             let timeout = (!request.when_idle).then_some(request.timeout);
             let restart_host = request.restart_host;
             tokio::spawn(async move {
-                drain(upgrade, pending, epoch, timeout, restart_host).await;
+                drain::run(upgrade, pending, epoch, timeout, restart_host).await;
             });
         }
         Ok(current)
@@ -299,10 +308,10 @@ impl Upgrade {
         let _ = app.db.lock().await.save_handoff(&handoff);
     }
 
-    async fn epoch(&self) -> u64 {
+    pub(super) async fn epoch(&self) -> u64 {
         self.state.lock().await.epoch
     }
-    async fn enter_restarting(&self, epoch: u64) -> bool {
+    pub(super) async fn enter_restarting(&self, epoch: u64) -> bool {
         let mut state = self.state.lock().await;
         if state.epoch != epoch {
             return false;
@@ -310,7 +319,7 @@ impl Upgrade {
         state.kind = UpgradeState::Restarting;
         true
     }
-    async fn reset_idle(&self, epoch: u64, error: String) -> bool {
+    pub(super) async fn reset_idle(&self, epoch: u64, error: String) -> bool {
         let mut state = self.state.lock().await;
         if state.epoch != epoch {
             return false;
@@ -320,7 +329,7 @@ impl Upgrade {
         state.rolling = false;
         true
     }
-    fn trigger_shutdown(&self, hot: bool) {
+    pub(super) fn trigger_shutdown(&self, hot: bool) {
         let Some(exe) = self.exe.clone().or_else(|| std::env::current_exe().ok()) else {
             return;
         };
@@ -343,72 +352,6 @@ async fn probe_binary_protocol(exe: &std::path::Path) -> Option<u32> {
         .then(|| String::from_utf8(output.stdout).ok()?.trim().parse().ok())
         .flatten()
 }
-fn timeout_message(status: Option<&DaemonStatus>) -> String {
-    let Some(st) = status else {
-        return "graceful drain timed out".into();
-    };
-    if st.busy_names.is_empty() {
-        format!(
-            "graceful drain timed out with {} busy agent(s)",
-            st.busy_agents
-        )
-    } else {
-        format!(
-            "graceful drain timed out with {} busy agent(s): {}",
-            st.busy_agents,
-            st.busy_names.join(", ")
-        )
-    }
-}
-
-async fn drain(
-    upgrade: Upgrade,
-    app: App,
-    epoch: u64,
-    timeout_secs: Option<u64>,
-    restart_host: bool,
-) {
-    let deadline =
-        timeout_secs.map(|s| tokio::time::Instant::now() + std::time::Duration::from_secs(s));
-    loop {
-        if upgrade.epoch().await != epoch {
-            return;
-        }
-        let status = upgrade.status(&app).await;
-        if let Ok(ref st) = status
-            && st.busy_agents == 0
-        {
-            if !upgrade.enter_restarting(epoch).await {
-                return;
-            }
-            if let Ok(restarting) = upgrade.status(&app).await {
-                let _ = emit_status(&app, restarting).await;
-            }
-            upgrade.trigger_shutdown(!restart_host && st.hot_upgrade_ready);
-            return;
-        }
-        if let Some(limit) = deadline
-            && tokio::time::Instant::now() >= limit
-        {
-            if !upgrade
-                .reset_idle(epoch, timeout_message(status.ok().as_ref()))
-                .await
-            {
-                return;
-            }
-            notice::clear(&app).await;
-            if let Ok(idle) = upgrade.status(&app).await {
-                let _ = emit_status(&app, idle).await;
-            }
-            for aid in app.inbox.queued_agents() {
-                crate::inbox::flush(&app, aid).await;
-            }
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-}
-
 fn watch_interval() -> std::time::Duration {
     std::env::var("WORKSHOP_UPGRADE_WATCH_MS")
         .ok()

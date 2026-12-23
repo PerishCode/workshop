@@ -16,6 +16,7 @@ fn raw_bystander(
             external_id: ext.into(),
             chat_id: chat_id.into(),
             chat_type: "group".into(),
+            parent_id: None,
             root_id: None,
             anchor_key: format!("{chat_id}:root"),
             sender_id: "ou_bystander".into(),

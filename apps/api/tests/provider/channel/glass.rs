@@ -19,6 +19,7 @@ fn raw_in_chat(
             external_id: ext.into(),
             chat_id: chat_id.into(),
             chat_type: "group".into(),
+            parent_id: None,
             root_id: root_id.map(String::from),
             anchor_key: format!("thread:{chat_id}/{}", root_id.unwrap_or(ext)),
             sender_id: "ou_alice".into(),

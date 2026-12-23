@@ -37,6 +37,7 @@ fn item(group_id: GroupId, target: InteractionTarget) -> Interaction {
         source_group_id: group_id,
         source_agent_id: None,
         task_id: None,
+        dispatch_id: None,
         material_id: None,
         target,
         holder_group_id: None,

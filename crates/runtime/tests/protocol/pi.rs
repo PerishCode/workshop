@@ -32,6 +32,7 @@ fn setup(program: &str) -> (tempfile::TempDir, SpawnSpec, Supervisor, Receiver<E
         lease_token: "token".into(),
         ca_cert: cwd.join("ca.pem"),
         system_prompt: None,
+        root_secretary_leader: false,
         context: None,
         cancel_grace: Duration::from_secs(1),
     };

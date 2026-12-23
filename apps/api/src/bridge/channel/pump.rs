@@ -151,12 +151,14 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             chat_id: raw.chat_id,
             chat_type: raw.chat_type,
             root_id: raw.root_id,
+            parent_id: raw.parent_id,
             anchor_key: raw.anchor_key,
             sender_id: raw.sender_id,
             sender_name: raw.sender_name,
             sender_type: raw.sender_type,
             mentions: raw.mentions,
             mentioned_bot: raw.mentioned_bot,
+            direct_bot_reply: false,
             text: raw.text,
             raw_event_type: raw.raw_event_type,
             msg_type: raw.msg_type,
@@ -172,6 +174,23 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             live_stages: Vec::new(),
             created_at: Clock::now_utc(),
         };
+        let parent_id = event
+            .parent_id
+            .clone()
+            .or_else(|| super::admission::parent_id(event.raw_payload_json.as_deref()));
+        let direct_reply = parent_id
+            .as_deref()
+            .is_some_and(|parent| db.has_outbound_message(channel.id, parent).unwrap_or(false))
+            && event.chat_type != "p2p"
+            && !event.mentioned_bot
+            && !event
+                .mentions
+                .iter()
+                .any(|mention| mention.open_id.as_deref() != channel.bot_open_id.as_deref());
+        if direct_reply && !workshop_core::direct_reply_ack(&event.text) {
+            event.direct_bot_reply = true;
+            event.mentioned_bot = true;
+        }
         if !db.record_ingress(&event)? {
             return Ok(());
         }
@@ -256,7 +275,8 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         db.update_ingress(&event)?;
         return Ok(());
     }
-    if should_ack_onit(&channel, &routes) {
+    let silent_candidate = event.direct_bot_reply;
+    if !silent_candidate && should_ack_onit(&channel, &routes) {
         let owned = app.clone();
         let channel_copy = channel.clone();
         let event_copy = event.clone();
@@ -264,7 +284,7 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             super::ack::trigger(&owned, &channel_copy, &event_copy).await;
         });
     }
-    if should_live_status(&channel, &routes) {
+    if !silent_candidate && should_live_status(&channel, &routes) {
         let owned = app.clone();
         let channel_copy = channel.clone();
         let event_copy = event.clone();

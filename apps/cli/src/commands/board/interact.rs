@@ -1,4 +1,5 @@
 use super::super::*;
+use super::validate;
 use std::io::Write;
 use std::process::Stdio;
 use workshop_core::{REDACTED, extract_redacted, parse_path, secret_paths};
@@ -56,6 +57,8 @@ pub enum Interact {
         material: Option<Uuid>,
         #[arg(long)]
         discuss: bool,
+        #[arg(long)]
+        dispatch_id: Option<Uuid>,
     },
     List {
         #[arg(long)]
@@ -321,6 +324,7 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
             group,
             material,
             discuss,
+            dispatch_id,
         } => {
             let resolved = resolve_schema(
                 schema.as_ref(),
@@ -328,12 +332,14 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
                 options.as_ref(),
                 *discuss,
             )?;
+            validate::create(title, facts, &resolved)?;
             let mut body = json!({
                 "title": compact_title(title),
                 "schema": resolved,
                 "facts": compact_facts(facts),
                 "material_id": material,
                 "discuss": discuss,
+                "dispatch_id": dispatch_id,
             });
             let parsed: Option<Value> = action
                 .as_ref()

@@ -34,11 +34,93 @@ pub fn normalize_mentions(text: &str, mentions: &[IngressMention]) -> String {
     })
 }
 
+fn courtesy_edge(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '.' | '!'
+                | '?'
+                | '。'
+                | '！'
+                | '？'
+                | '~'
+                | '～'
+                | ','
+                | '，'
+                | '、'
+                | '👌'
+                | '👍'
+                | '🙏'
+                | '👏'
+        )
+}
+
+pub fn direct_reply_ack(text: &str) -> bool {
+    let trimmed = text.trim_matches(courtesy_edge);
+    if trimmed.is_empty() {
+        return true;
+    }
+    let value = trimmed.to_ascii_lowercase();
+    matches!(
+        trimmed,
+        "好的"
+            | "好"
+            | "好哒"
+            | "好滴"
+            | "行"
+            | "行的"
+            | "收到"
+            | "收到了"
+            | "谢谢"
+            | "多谢"
+            | "感谢"
+            | "辛苦了"
+            | "辛苦"
+            | "了解"
+            | "明白了"
+            | "明白"
+            | "知道了"
+            | "知道"
+            | "嗯"
+            | "嗯嗯"
+            | "哦"
+            | "噢"
+            | "赞"
+            | "棒"
+            | "可以"
+            | "没问题"
+            | "👌"
+            | "👍"
+            | "🙏"
+            | "👏"
+            | "+1"
+    ) || matches!(
+        value.as_str(),
+        "ok" | "okay"
+            | "k"
+            | "kk"
+            | "thanks"
+            | "thank you"
+            | "thx"
+            | "ty"
+            | "got it"
+            | "roger"
+            | "noted"
+            | "cool"
+            | "nice"
+            | "great"
+            | "sure"
+            | "np"
+            | "ack"
+            | "lgtm"
+    )
+}
+
 pub fn format_board_body(event: &IngressEvent) -> String {
     let sender = event.sender_name.as_deref().unwrap_or(&event.sender_id);
     let body = normalize_mentions(&event.text, &event.mentions);
     format!(
-        "<workshop-channel event=\"ingress\" channel_id=\"{}\" ingress_id=\"{}\" anchor=\"{}\" external_id=\"{}\" chat_id=\"{}\" root_id=\"{}\" sender=\"{}\" reply_rights=\"none\">{}</workshop-channel>",
+        "<workshop-channel event=\"ingress\" channel_id=\"{}\" ingress_id=\"{}\" anchor=\"{}\" external_id=\"{}\" chat_id=\"{}\" root_id=\"{}\" sender=\"{}\" reply_rights=\"none\"{}>{}</workshop-channel>",
         event.channel_id,
         event.id,
         escape_xml(&event.anchor_key),
@@ -46,6 +128,11 @@ pub fn format_board_body(event: &IngressEvent) -> String {
         escape_xml(&event.chat_id),
         escape_xml(event.root_id.as_deref().unwrap_or("")),
         escape_xml(sender),
+        if event.direct_bot_reply {
+            " confidence_candidate=\"direct_bot_reply\" confidence_instruction=\"if any doubt below 95 percent, silently discard without reply or reaction, and reply directly only when fully certain this is a bot follow-up\""
+        } else {
+            ""
+        },
         escape_xml(&body)
     )
 }
@@ -94,4 +181,22 @@ pub fn format_board_body_named(channel_name: &str, event: &IngressEvent) -> Stri
         escape_xml(sender),
         escape_xml(&body)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_reply_ack;
+
+    #[test]
+    fn direct_reply_ack_rejects_courtesy_variants() {
+        for value in ["好的！", "谢谢。", "ok 👍", "  ", "LGTM!"] {
+            assert!(direct_reply_ack(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn direct_reply_ack_accepts_substantive_text() {
+        assert!(!direct_reply_ack("请解释这个结果？"));
+        assert!(!direct_reply_ack("Can you check this?"));
+    }
 }

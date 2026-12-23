@@ -23,6 +23,7 @@ fn mk_event(
         external_id: format!("om_{}", IngressId::new()),
         chat_id: chat_id.into(),
         chat_type: chat_type.into(),
+        parent_id: None,
         root_id: None,
         anchor_key: format!("thread:{chat_id}/root"),
         sender_id: sender_id.into(),
@@ -33,6 +34,7 @@ fn mk_event(
             name: "Bot".into(),
             open_id: Some("ou_bot".into()),
         }],
+        direct_bot_reply: false,
         mentioned_bot: true,
         text: text.into(),
         raw_event_type: "im.message.receive_v1".into(),
@@ -234,7 +236,8 @@ fn deterministic_rule_priority_help_0token_drop_and_pass() {
     assert_eq!(
         d_urgent,
         AdmissionDecision::AllowWake {
-            matched_rule_id: Some(pass_rule.id)
+            matched_rule_id: Some(pass_rule.id),
+            silent_candidate: false
         }
     );
 }

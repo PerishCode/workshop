@@ -70,7 +70,9 @@
     "format": ["fix format"],
     "swift-shape": ["x"],
     "swift-comments": ["x"],
-    "swift-color": ["x"]
+    "swift-color": ["x"],
+    "swift-layers": ["x"],
+    "swift-hygiene": ["x"]
   },
   "swift": {
     "view": 280,
@@ -78,6 +80,28 @@
     "indent": 4,
     "children": 10,
     "depth": 4,
-    "file": "^[A-Z][A-Za-z0-9]*\\.swift$"
+    "file": "^[A-Z][A-Za-z0-9]*\\.swift$",
+    "macos": {
+      "root": ["Package.swift", ".swift-format", "Sources", "Tests"],
+      "targets": ["WorkshopKit", "WorkshopUI", "WorkshopFeatures", "WorkshopApp"],
+      "children": 10,
+      "lines": {
+        "WorkshopKit": 400,
+        "WorkshopUI": 300,
+        "WorkshopFeatures": 300,
+        "WorkshopApp": 200,
+        "Tests": 400
+      },
+      "dag": {
+        "WorkshopKit": ["SwiftUI", "AppKit", "WorkshopUI", "WorkshopFeatures", "WorkshopApp"],
+        "WorkshopUI": ["WorkshopKit", "WorkshopFeatures", "WorkshopApp"],
+        "WorkshopFeatures": ["WorkshopApp"]
+      },
+      "legacy": ["ObservableObject", "@Published", "@StateObject", "@EnvironmentObject"],
+      "bridge": {
+        "tokens": ["AppKit", "NSViewRepresentable"],
+        "allow": ["WorkshopUI/AppKitBridge/", "WorkshopApp/"]
+      }
+    }
   }
 }

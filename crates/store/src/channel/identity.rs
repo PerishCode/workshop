@@ -330,10 +330,10 @@ mod tests {
         let ts = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
         serde_json::from_value(serde_json::json!({
             "id": IngressId::new(), "channel_id": cid, "external_id": ext,
-            "chat_id": chat, "chat_type": "group", "root_id": null,
+            "chat_id": chat, "chat_type": "group", "root_id": null, "parent_id": null,
             "anchor_key": format!("thread:{chat}/{ext}"), "sender_id": sender,
             "sender_name": name, "sender_type": "user", "mentions": [],
-            "mentioned_bot": true, "matched_route_ids": [], "posted_group_ids": [],
+            "mentioned_bot": true, "direct_bot_reply": false, "matched_route_ids": [], "posted_group_ids": [],
             "text": "hello team", "raw_event_type": "im.message.receive_v1",
             "msg_type": "text", "status": "recorded", "created_at": ts
         }))

@@ -147,6 +147,7 @@ fn open_work_and_last_activity_checks() {
             checkout_id: None,
             assignee_agent_id: None,
             task_ids: Vec::new(),
+            dispatch_id: None,
             verifications: Vec::new(),
             integration: None,
             created_at: base,

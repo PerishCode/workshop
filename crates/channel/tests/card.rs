@@ -18,6 +18,7 @@ fn base_interaction(schema: serde_json::Value, action: Option<InteractionAction>
         source_group_id: GroupId::new(),
         source_agent_id: None,
         task_id: None,
+        dispatch_id: None,
         material_id: None,
         target: InteractionTarget::Operator,
         holder_group_id: None,

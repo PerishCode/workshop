@@ -5,6 +5,7 @@ mod draft;
 mod im;
 mod metrics;
 mod office;
+pub(super) use crate::bridge::channel::alert::{check_user_write, wants_user_identity};
 use crate::{auth::Mode, bridge::channel, *};
 use axum::{
     Router,

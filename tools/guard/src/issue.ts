@@ -31,6 +31,8 @@ export const advised = [
   "swift-shape",
   "swift-comments",
   "swift-color",
+  "swift-layers",
+  "swift-hygiene",
 ] as const;
 
 export const rules = ["guard-config", ...advised] as const;

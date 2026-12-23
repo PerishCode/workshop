@@ -267,6 +267,7 @@ pub async fn onboard(
             .ok_or(StatusCode::BAD_REQUEST)?,
         source_agent_id: None,
         task_id: None,
+        dispatch_id: None,
         material_id: None,
         target: InteractionTarget::Operator,
         holder_group_id: None,

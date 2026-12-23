@@ -26,6 +26,8 @@ pub struct Report {
     wake: Option<bool>,
     #[serde(default)]
     material_ids: Vec<MaterialId>,
+    #[serde(default)]
+    dispatch_id: Option<DispatchId>,
 }
 
 pub async fn report(
@@ -60,6 +62,7 @@ pub async fn report(
                 input.detail.as_deref(),
                 input.kind == "done",
                 None,
+                input.dispatch_id,
             )
             .await?
         } else {
@@ -152,6 +155,7 @@ pub async fn report(
             input.detail.as_deref(),
             input.kind == "done",
             skip,
+            input.dispatch_id,
         )
         .await?
     } else {

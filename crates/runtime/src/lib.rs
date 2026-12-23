@@ -121,6 +121,8 @@ pub struct SpawnSpec {
     pub context: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub root_secretary_leader: bool,
     pub cancel_grace: Duration,
 }
 

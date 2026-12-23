@@ -2,6 +2,7 @@ use super::*;
 
 pub mod interact;
 pub mod signal;
+mod validate;
 pub use interact::Interact;
 pub use signal::{Report, Signal, execute_report, execute_signal};
 

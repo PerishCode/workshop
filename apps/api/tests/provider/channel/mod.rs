@@ -10,11 +10,13 @@ use workshop_channel::{
     RawIngress, SessionAuth,
 };
 use workshop_core::{ChannelId, HostRole};
+mod callback;
 mod clean;
 mod glass;
 mod live;
 mod liveness;
 mod quarantine;
+mod userlock;
 async fn write_line<T: serde::Serialize>(writer: &mut OwnedWriteHalf, val: &T) {
     let mut bytes = serde_json::to_vec(val).unwrap();
     bytes.push(b'\n');
@@ -168,6 +170,7 @@ fn raw_envelope(
             external_id: ext.into(),
             chat_id: "oc_live".into(),
             chat_type: "group".into(),
+            parent_id: None,
             root_id: None,
             anchor_key: "oc_live:root".into(),
             sender_id: sender.into(),

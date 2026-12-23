@@ -452,6 +452,7 @@ fn project_v8_migration_and_crud() {
         checkout_id: None,
         assignee_agent_id: None,
         task_ids: vec![],
+        dispatch_id: None,
         verifications: vec![],
         integration: None,
         created_at: now,
@@ -459,8 +460,7 @@ fn project_v8_migration_and_crud() {
     };
     let i1 = db.create_item(mk_item("First")).unwrap();
     let i2 = db.create_item(mk_item("Second")).unwrap();
-    assert_eq!(i1.key, "P-1");
-    assert_eq!(i2.key, "P-2");
+    assert_eq!((i1.key.as_str(), i2.key.as_str()), ("P-1", "P-2"));
 
     let checkout = Checkout {
         id: CheckoutId::new(),

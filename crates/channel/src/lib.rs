@@ -77,6 +77,8 @@ pub struct RawIngress {
     pub chat_id: String,
     pub chat_type: String,
     pub root_id: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub anchor_key: String,
     pub sender_id: String,
     pub sender_name: Option<String>,

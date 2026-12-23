@@ -67,6 +67,8 @@ pub struct CreateItem {
     repo_root: Option<PathBuf>,
     base_branch: Option<String>,
     assignee_agent_id: Option<AgentId>,
+    #[serde(default)]
+    dispatch_id: Option<DispatchId>,
 }
 
 pub async fn create_item(
@@ -103,6 +105,7 @@ pub async fn create_item(
         checkout_id: None,
         assignee_agent_id: input.assignee_agent_id,
         task_ids: Vec::new(),
+        dispatch_id: input.dispatch_id,
         verifications: Vec::new(),
         integration: None,
         created_at: now,
@@ -130,6 +133,8 @@ pub struct PatchItem {
     checkout_id: Option<Option<CheckoutId>>,
     #[serde(default, deserialize_with = "null_or")]
     assignee_agent_id: Option<Option<AgentId>>,
+    #[serde(default, deserialize_with = "null_or")]
+    dispatch_id: Option<Option<DispatchId>>,
     task_ids: Option<Vec<TaskId>>,
 }
 
@@ -179,6 +184,9 @@ pub async fn update_item(
         }
         item.assignee_agent_id = aid;
     }
+    if let Some(dispatch_id) = input.dispatch_id {
+        item.dispatch_id = dispatch_id;
+    }
     if let Some(task_ids) = input.task_ids {
         for tid in &task_ids {
             db.get_task(*tid)?
@@ -202,6 +210,7 @@ pub async fn update_item(
             None,
             false,
             None,
+            item.dispatch_id,
         )
         .await?;
     }
@@ -436,6 +445,7 @@ pub async fn integrate_item(
         detail.as_deref(),
         false,
         None,
+        item.dispatch_id,
     )
     .await?;
     if let Some(push) = push_report {

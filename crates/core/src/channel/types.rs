@@ -137,12 +137,16 @@ pub struct IngressEvent {
     pub chat_id: String,
     pub chat_type: String,
     pub root_id: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub anchor_key: String,
     pub sender_id: String,
     pub sender_name: Option<String>,
     pub sender_type: String,
     pub mentions: Vec<IngressMention>,
     pub mentioned_bot: bool,
+    #[serde(default)]
+    pub direct_bot_reply: bool,
     pub text: String,
     pub raw_event_type: String,
     #[serde(default)]

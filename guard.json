@@ -234,7 +234,11 @@
     "format": ["运行 pnpm format 统一用 rustfmt 和 Biome 格式化 Rust、TS、JSON、HTML、CSS/SCSS 与 Svelte 文件"],
     "swift-shape": ["Keep Swift files small and shallow."],
     "swift-comments": ["Express intent through names and tests."],
-    "swift-color": ["Use semantic colors or Theme.swift."]
+    "swift-color": ["Use semantic colors or Theme.swift."],
+    "swift-layers": ["Follow the clients/macos unidirectional import DAG and AppKit bridge boundaries."],
+    "swift-hygiene": [
+      "Use modern Swift 6 @Observable APIs instead of legacy ObservableObject/@Published/@StateObject/@EnvironmentObject."
+    ]
   },
   "swift": {
     "view": 280,
@@ -242,6 +246,28 @@
     "indent": 4,
     "children": 10,
     "depth": 4,
-    "file": "^[A-Z][A-Za-z0-9]*\\.swift$"
+    "file": "^[A-Z][A-Za-z0-9]*\\.swift$",
+    "macos": {
+      "root": ["Package.swift", ".swift-format", "Sources", "Tests"],
+      "targets": ["WorkshopKit", "WorkshopUI", "WorkshopFeatures", "WorkshopApp"],
+      "children": 10,
+      "lines": {
+        "WorkshopKit": 400,
+        "WorkshopUI": 300,
+        "WorkshopFeatures": 300,
+        "WorkshopApp": 200,
+        "Tests": 400
+      },
+      "dag": {
+        "WorkshopKit": ["SwiftUI", "AppKit", "WorkshopUI", "WorkshopFeatures", "WorkshopApp"],
+        "WorkshopUI": ["WorkshopKit", "WorkshopFeatures", "WorkshopApp"],
+        "WorkshopFeatures": ["WorkshopApp"]
+      },
+      "legacy": ["ObservableObject", "@Published", "@StateObject", "@EnvironmentObject"],
+      "bridge": {
+        "tokens": ["AppKit", "NSViewRepresentable"],
+        "allow": ["WorkshopUI/AppKitBridge/", "WorkshopApp/"]
+      }
+    }
   }
 }

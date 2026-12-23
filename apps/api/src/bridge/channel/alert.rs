@@ -1,5 +1,6 @@
-use crate::{Api, App, Store};
-use serde_json::Value;
+use crate::{Api, App, Failure, Store, auth::Mode};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -8,9 +9,60 @@ use std::{
 use time::{Duration, OffsetDateTime};
 use workshop_channel::{AlertCard, parse_alert};
 use workshop_core::{
-    Channel, ChannelId, ChannelSecurityEvent, ChannelSecurityEventId, ChannelSecurityKind,
-    ChannelSecuritySeverity, IngressId,
+    ActorKind, Channel, ChannelId, ChannelSecurityEvent, ChannelSecurityEventId,
+    ChannelSecurityKind, ChannelSecuritySeverity, IngressId,
 };
+
+pub(crate) const USER_WRITE_CODE: &str = "user_identity_write_non_delegable";
+
+pub(crate) fn wants_user_identity(
+    has_token: bool,
+    identity_mode: Option<&str>,
+    actor_kind: Option<ActorKind>,
+) -> bool {
+    has_token
+        || matches!(identity_mode, Some("user" | "human"))
+        || actor_kind == Some(ActorKind::User)
+}
+
+pub(crate) fn check_user_write(
+    mode: &Mode,
+    db: &Store,
+    channel_id: ChannelId,
+    is_user: bool,
+) -> Api<(ActorKind, Option<String>)> {
+    if !is_user {
+        return Ok((ActorKind::Bot, None));
+    }
+    if matches!(mode, Mode::Operator) {
+        return Ok((ActorKind::User, Some("Operator".into())));
+    }
+    if let Ok(Some((agent, _))) = mode.secretary_leader(db) {
+        return Ok((ActorKind::User, Some(agent.name)));
+    }
+    let actor = mode
+        .lease(db)
+        .ok()
+        .flatten()
+        .and_then(|l| db.get_agent(l.agent_id).ok().flatten().map(|a| a.name));
+    let sec = make_security_event(
+        channel_id,
+        None,
+        None,
+        "api",
+        ChannelSecuritySeverity::High,
+        ChannelSecurityKind::PolicyDenial,
+        USER_WRITE_CODE,
+        "user identity write is non-delegable",
+        Some(json!({"code": USER_WRITE_CODE, "actor": actor}).to_string()),
+        vec![USER_WRITE_CODE.into()],
+        None,
+        actor,
+    );
+    let _ = db.record_security_event(&sec);
+    let body = json!({"error": "user identity write is non-delegable", "code": USER_WRITE_CODE});
+    Err(Failure(StatusCode::FORBIDDEN, body.to_string()))
+}
 
 pub(crate) fn parse(text: &str) -> Option<AlertCard> {
     parse_alert(&Value::Null, text)

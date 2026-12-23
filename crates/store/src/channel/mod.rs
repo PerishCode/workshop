@@ -21,6 +21,18 @@ fn decode_delivery(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelDelivery>
 }
 
 impl Store {
+    pub fn has_outbound_message(&self, channel: ChannelId, external_id: &str) -> Result<bool> {
+        let delivery = self.0.query_row("SELECT EXISTS(SELECT 1 FROM channel_deliveries WHERE channel_id=? AND json_extract(data,'$.data.external_message_id')=?)", (channel.to_string(), external_id), |row| row.get(0))?;
+        if delivery {
+            return Ok(true);
+        }
+        let draft = self.0.query_row("SELECT EXISTS(SELECT 1 FROM channel_drafts WHERE channel_id=? AND json_extract(data,'$.safe_receipt')=?)", (channel.to_string(), external_id), |row| row.get(0))?;
+        if draft {
+            return Ok(true);
+        }
+        crate::channel::live::find_live_status_by_message_id(self, channel, external_id)
+            .map(|v| v.is_some())
+    }
     pub fn save_channel(&self, value: &Channel) -> Result<()> {
         let data = json(value)?;
         let updated = self.0.execute(

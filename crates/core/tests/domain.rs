@@ -73,6 +73,7 @@ fn project_wire() {
         checkout_id: Some(cid),
         assignee_agent_id: Some(aid),
         task_ids: vec![tid],
+        dispatch_id: None,
         verifications: vec![Verification {
             command: "cargo test".into(),
             passed: true,

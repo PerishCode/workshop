@@ -56,7 +56,10 @@ impl Store {
 mod tests {
     use super::*;
     use time::OffsetDateTime;
-    use workshop_core::{IngressId, IngressStatus};
+    use workshop_core::{
+        Channel, ChannelDelivery, ChannelKind, ChannelMode, ChannelStatus, DeliveryId,
+        DeliveryKind, DeliveryPolicy, DeliveryStatus, IngressId, IngressStatus,
+    };
     fn store() -> Store {
         Store::open(tempfile::tempdir().unwrap().path().join("db")).unwrap()
     }
@@ -67,12 +70,14 @@ mod tests {
             external_id: format!("e{i}"),
             chat_id: "chat".into(),
             chat_type: "group".into(),
+            parent_id: None,
             root_id: None,
             anchor_key: "a".into(),
             sender_id: "s".into(),
             sender_name: Some("Sender".into()),
             sender_type: "user".into(),
             mentions: Vec::new(),
+            direct_bot_reply: false,
             mentioned_bot: false,
             text: format!("text{i}"),
             raw_event_type: "message".into(),
@@ -120,6 +125,47 @@ mod tests {
         );
         db.withdraw_ack_reaction(channel, "m").unwrap();
         assert!(db.unwithdrawn_ack(channel, "m").unwrap().is_none());
+    }
+    #[test]
+    fn outbound_message_lookup_uses_delivery_payload() {
+        let db = store();
+        let channel = ChannelId::new();
+        let now = OffsetDateTime::now_utc();
+        db.save_channel(&Channel {
+            id: channel,
+            name: "channel".into(),
+            kind: ChannelKind::Feishu,
+            mode: ChannelMode::IngressAndDelivery,
+            status: ChannelStatus::Connected,
+            delivery_policy: DeliveryPolicy::SecretaryOnly,
+            preserve_periods: false,
+            footer_mode: Default::default(),
+            app_id: None,
+            bot_open_id: None,
+            admin_open_id: None,
+            has_credentials: false,
+            credential_hint: None,
+            last_event_at: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            retired_at: None,
+            alert_agent_id: None,
+        })
+        .unwrap();
+        let delivery = ChannelDelivery {
+            id: DeliveryId::new(),
+            channel_id: channel,
+            idempotency_key: "key".into(),
+            status: DeliveryStatus::Applied,
+            delivery_kind: DeliveryKind::Message,
+            data: serde_json::json!({"external_message_id": "om_bot"}),
+            created_at: now,
+            updated_at: now,
+        };
+        db.create_channel_delivery(&delivery).unwrap();
+        assert!(db.has_outbound_message(channel, "om_bot").unwrap());
+        assert!(!db.has_outbound_message(channel, "om_other").unwrap());
     }
 }
 

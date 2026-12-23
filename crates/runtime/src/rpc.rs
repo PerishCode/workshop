@@ -115,7 +115,7 @@ async fn write_stdin(mut stdin: ChildStdin, mut writes: mpsc::Receiver<Value>, a
 
 fn env_blocked(kind: HarnessKind, key: &str) -> bool {
     let k = key.to_ascii_uppercase();
-    if k.starts_with("WORKSHOP_")
+    if (k.starts_with("WORKSHOP_") && k != "WORKSHOP_LARK_CLI_SHIM")
         || k == "CLAUDECODE"
         || k.starts_with("CLAUDE_CODE_")
         || k.starts_with("ANTIGRAVITY_")
@@ -170,7 +170,7 @@ fn state_dir_from_adapter(adapter: &Adapter) -> Option<PathBuf> {
     }
 }
 
-fn resolve_state_dir(spec: &SpawnSpec, env_state_dir: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn resolve_state_dir(spec: &SpawnSpec, env_state_dir: Option<&str>) -> Option<PathBuf> {
     if let Some(dir) = state_dir_from_adapter(&spec.adapter) {
         return Some(dir);
     }
@@ -437,6 +437,7 @@ mod tests {
             base_branch: Some("main".into()),
             worktree_root: None,
             worktree_branch: None,
+            root_secretary_leader: false,
             thread_ref: None,
             fork_from_thread: None,
             system_prompt: None,
@@ -465,8 +466,7 @@ mod tests {
         let dir = shared_cargo_target(&spec, false, None, None, None, None).unwrap();
         assert_eq!(dir.parent(), Some(state.join("cache/cargo").as_path()));
         let hash = dir.file_name().unwrap().to_str().unwrap();
-        assert_eq!(hash.len(), 12);
-        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
         let same = test_spec(&state, &repo, Some(repo.clone()));
         assert_eq!(
             shared_cargo_target(&same, false, None, None, None, None).unwrap(),

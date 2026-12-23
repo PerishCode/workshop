@@ -14,6 +14,14 @@ pub struct BrokerInput {
     pub granted_scopes: Option<Vec<String>>,
     #[serde(default)]
     pub scopes: Option<Vec<String>>,
+    #[serde(default)]
+    pub actor: Option<ActorKind>,
+    #[serde(default)]
+    pub actor_kind: Option<ActorKind>,
+    #[serde(default)]
+    pub identity_mode: Option<String>,
+    #[serde(default)]
+    pub user_access_token: Option<String>,
 }
 
 pub async fn rules(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
@@ -38,7 +46,14 @@ pub async fn execute(
     Json(input): Json<BrokerInput>,
 ) -> Api {
     let is_write = input.request.method.is_write();
+    let is_user = is_write
+        && wants_user_identity(
+            input.user_access_token.is_some(),
+            input.identity_mode.as_deref(),
+            input.actor_kind.or(input.actor),
+        );
     let db = app.db.lock().await;
+    check_user_write(&mode, &db, id, is_user)?;
     if is_write {
         executive(&mode, &db)?;
     } else {

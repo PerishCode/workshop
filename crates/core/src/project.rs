@@ -129,6 +129,8 @@ pub struct Item {
     pub assignee_agent_id: Option<AgentId>,
     #[serde(default)]
     pub task_ids: Vec<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<DispatchId>,
     #[serde(default)]
     pub verifications: Vec<Verification>,
     #[serde(default)]

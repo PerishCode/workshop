@@ -1,40 +1,56 @@
+import AppKit
 import SwiftUI
-import WorkshopCore
+import WorkshopFeatures
+import WorkshopKit
 
 @main
 struct WorkshopApp: App {
-    @StateObject private var store = WorkbenchStore()
-    @StateObject private var anchors = AnchorRegistry()
-    private let bridge = GuiBridgeClient()
+    @State private var container = WorkshopContainer()
     @Environment(\.openWindow) private var openWindow
+    private let anchors = AnchorRegistry.shared
 
     var body: some Scene {
-        WindowGroup("Workshop", id: "main") {
-            RootSplitView()
-                .environmentObject(store)
-                .environmentObject(anchors)
-                .task { await store.start() }
-                .task { configureBridge() }
-        }
-        MenuBarExtra("Workshop", systemImage: "bolt") {
-            Text(store.connectionState)
-            Text("Streaming \(store.streamingAgentCount)")
-            Text("Pending \(store.interactions.count)")
-            Button("Open Window") {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
+        WindowGroup("Workshop", id: "main") { mainWindow }
+            .defaultSize(width: 1200, height: 760)
+            .commands { WorkshopCommands(container: container) }
+            .handlesExternalEvents(matching: ["workshop"])
+
+        MenuBarExtra("Workshop", systemImage: "bolt") { menuItems }
+    }
+
+    private var mainWindow: some View {
+        RootSplitView()
+            .environment(container)
+            .workshopAnchorSink(anchors)
+            .onOpenURL { container.navigation.openURL($0) }
+            .task {
+                let host = AppGuiHost.makeHost(container: container, anchors: anchors)
+                container.guiBridge.configure(container: container, anchors: anchors, host: host)
+                await container.start()
             }
-            Button("Reconnect") { Task { await store.reconnect() } }
-            Button("Quit") { NSApp.terminate(nil) }
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Text(container.connectionState)
+        Text("Pending \(container.dockbar.pendingInteractions.count)")
+        Button("Command Palette") {
+            container.navigation.isCommandPaletteOpen = true
+            focusMainWindow()
         }
+        Button("Component Gallery") {
+            if let url = URL(string: "workshop://gallery") {
+                container.navigation.openURL(url)
+            }
+            focusMainWindow()
+        }
+        Button("Open Window") { focusMainWindow() }
+        Divider()
+        Button("Quit") { NSApp.terminate(nil) }
     }
 
-    private func configureBridge() {
-        bridge.configure(store: store, anchors: anchors, stageFactory: Self.snapshotView)
-        bridge.start()
-    }
-
-    private static func snapshotView(_ snapshot: WorkbenchStore) -> NSView {
-        NSHostingView(rootView: RootSplitView().environmentObject(snapshot).environmentObject(AnchorRegistry()))
+    private func focusMainWindow() {
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
     }
 }

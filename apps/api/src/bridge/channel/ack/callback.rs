@@ -1,8 +1,8 @@
 use crate::{App, Clock, EventPayload, Store, inbox};
 use std::collections::HashSet;
 use workshop_core::{
-    Agent, AgentId, ChannelId, DispatchId, DispatchStatus, GroupId, IngressId, InteractionId, Post,
-    PostId, PostOrigin,
+    Agent, AgentId, ChannelId, Dispatch, DispatchId, DispatchStatus, GroupId, IngressId,
+    InteractionId, Post, PostId, PostOrigin,
 };
 
 #[derive(Clone, Debug)]
@@ -159,21 +159,64 @@ pub(crate) async fn on_dispatch_callback(
     }
 }
 
+pub(crate) fn select_callbacks(
+    open: &[Dispatch],
+    explicit_dispatch_id: Option<DispatchId>,
+    interaction_id: Option<InteractionId>,
+    group_id: GroupId,
+    kind: &str,
+) -> Vec<CallbackItem> {
+    let candidates: Vec<&Dispatch> = open
+        .iter()
+        .filter(|d| d.source_ingress_id.is_some())
+        .collect();
+    if let Some(did) = explicit_dispatch_id {
+        return candidates
+            .into_iter()
+            .filter(|d| d.id == did)
+            .filter_map(|d| callback_from_dispatch(d, interaction_id))
+            .collect();
+    }
+    if candidates.len() == 1 {
+        return callback_from_dispatch(candidates[0], interaction_id)
+            .into_iter()
+            .collect();
+    }
+    if candidates.len() > 1 {
+        crate::bridge::log::log_line(
+            "channel",
+            &format!(
+                "skip ambiguous ingress callback kind={kind} group_id={group_id} candidates={}",
+                candidates.len()
+            ),
+        );
+    }
+    Vec::new()
+}
+
 pub(crate) async fn on_hierarchical_interaction(
     app: &App,
     source_group_id: GroupId,
     interaction_id: InteractionId,
+    dispatch_id: Option<DispatchId>,
     title: &str,
     already_woken: Option<AgentId>,
 ) {
     let items: Vec<CallbackItem> = {
         let db = app.db.lock().await;
-        db.list_dispatches(Some(DispatchStatus::Delivered), Some(source_group_id), 200)
+        let open: Vec<Dispatch> = db
+            .list_dispatches(Some(DispatchStatus::Delivered), Some(source_group_id), 200)
             .unwrap_or_default()
             .into_iter()
             .filter(|d| d.completed_at.is_none())
-            .filter_map(|d| callback_from_dispatch(d, interaction_id))
-            .collect()
+            .collect();
+        select_callbacks(
+            &open,
+            dispatch_id,
+            Some(interaction_id),
+            source_group_id,
+            "awaiting_confirm",
+        )
     };
     if items.is_empty() {
         return;
@@ -183,12 +226,12 @@ pub(crate) async fn on_hierarchical_interaction(
 }
 
 fn callback_from_dispatch(
-    d: workshop_core::Dispatch,
-    interaction_id: InteractionId,
+    d: &Dispatch,
+    interaction_id: Option<InteractionId>,
 ) -> Option<CallbackItem> {
     Some(CallbackItem {
         dispatch_id: d.id,
         ingress_id: d.source_ingress_id?,
-        interaction_id: Some(interaction_id),
+        interaction_id,
     })
 }

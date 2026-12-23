@@ -38,6 +38,8 @@ pub struct DraftInput {
     pub identity_mode: Option<String>,
     pub allow_human_identity: Option<bool>,
     #[serde(default)]
+    pub actor_kind: Option<ActorKind>,
+    #[serde(default)]
     pub footer: Option<String>,
     #[serde(default)]
     pub raw_text: bool,
@@ -47,6 +49,15 @@ pub struct DraftInput {
 #[derive(Debug, Deserialize, Default)]
 pub struct DiscardInput {
     pub reason: Option<String>,
+}
+#[derive(Debug, Deserialize, Default)]
+pub struct PublishInput {
+    #[serde(default)]
+    pub user_access_token: Option<String>,
+    #[serde(default)]
+    pub identity_mode: Option<String>,
+    #[serde(default)]
+    pub actor_kind: Option<ActorKind>,
 }
 fn merged(draft: ChannelDraft) -> (StatusCode, Json<Value>) {
     (StatusCode::OK, Json(json!({"draft":draft,"merged":true})))
@@ -84,15 +95,16 @@ pub async fn create(
     let db = app.db.lock().await;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let is_user = wants_user_identity(
+        input.user_access_token.is_some(),
+        input.identity_mode.as_deref(),
+        input.actor_kind,
+    );
+    check_user_write(&mode, &db, id, is_user)?;
     if channel.delivery_policy == DeliveryPolicy::SecretaryOnly {
         outbound(&mode, &db)?;
     }
     let (group, agent, label) = active(&mode, &db)?;
-    let human =
-        input.user_access_token.is_some() || input.identity_mode.as_deref() == Some("human");
-    if human && (!matches!(mode, Mode::Operator) || !input.allow_human_identity.unwrap_or(false)) {
-        return Err(StatusCode::FORBIDDEN.into());
-    }
     if let Some(key) = input.dedupe_key.as_deref() {
         let since = (OffsetDateTime::now_utc() - time::Duration::seconds(300))
             .format(&time::format_description::well_known::Rfc3339)
@@ -217,8 +229,21 @@ pub async fn publish(
     State(app): State<App>,
     mode: Mode,
     Path((id, did)): Path<(ChannelId, ChannelDraftId)>,
+    body: axum::body::Bytes,
 ) -> Api {
+    let input: PublishInput = if body.is_empty() {
+        PublishInput::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| Failure(StatusCode::BAD_REQUEST, "invalid json".into()))?
+    };
+    let is_user = wants_user_identity(
+        input.user_access_token.is_some(),
+        input.identity_mode.as_deref(),
+        input.actor_kind,
+    );
     let db = app.db.lock().await;
+    let (actor_kind, delegated_by) = check_user_write(&mode, &db, id, is_user)?;
     outbound(&mode, &db)?;
     let mut draft = db
         .get_channel_draft(did)?
@@ -316,7 +341,8 @@ pub async fn publish(
         workshop_channel::DeliveryAction::PatchCard { message_id, .. } => Some(message_id.clone()),
         _ => None,
     };
-    let intent = bridge::deliver(&app, &channel, key, action).await?;
+    let intent =
+        bridge::deliver_with_actor(&app, &channel, key, action, actor_kind, delegated_by).await?;
     if matches!(
         intent.outcome,
         workshop_core::DeliveryOutcome::Applied { .. }

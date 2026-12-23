@@ -26,6 +26,8 @@ pub struct Create {
     #[serde(default)]
     task_id: Option<TaskId>,
     #[serde(default)]
+    dispatch_id: Option<DispatchId>,
+    #[serde(default)]
     material_id: Option<MaterialId>,
     #[serde(default)]
     discuss: bool,
@@ -94,18 +96,6 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             .map(|l| db.get_agent(l.agent_id))
             .transpose()?
             .flatten();
-        let policy = req.on_timeout.unwrap_or_default();
-        let facts = check_input(&db, group_id, &req, policy)?;
-        if let Some(material_id) = req.material_id {
-            let material = db.get_material(material_id)?.ok_or(StatusCode::NOT_FOUND)?;
-            if material.group_id != group_id {
-                return Err(StatusCode::FORBIDDEN.into());
-            }
-        }
-        let ttl = req.ttl_secs.unwrap_or(INTERACT_TTL_DEFAULT);
-        if !(INTERACT_TTL_MIN..=INTERACT_TTL_MAX).contains(&ttl) {
-            return Err(bad("ttl_secs must be within 1..=86400"));
-        }
         let priority = req.priority.unwrap_or_default();
         let origin = Start {
             target: req.target,
@@ -113,12 +103,34 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             priority,
         };
         let ((target, holder), route) = start(&db, &group, caller.as_ref(), &origin)?;
+        let is_human = target == InteractionTarget::Operator;
+        let policy = req.on_timeout.unwrap_or(if is_human {
+            TimeoutPolicy::Hold
+        } else {
+            TimeoutPolicy::default()
+        });
+        let facts = check_input(&db, group_id, &req, policy)?;
+        if let Some(material_id) = req.material_id {
+            let material = db.get_material(material_id)?.ok_or(StatusCode::NOT_FOUND)?;
+            if material.group_id != group_id {
+                return Err(StatusCode::FORBIDDEN.into());
+            }
+        }
+        let ttl = req.ttl_secs.unwrap_or(if is_human {
+            INTERACT_TTL_HUMAN_DEFAULT
+        } else {
+            INTERACT_TTL_DEFAULT
+        });
+        if !(INTERACT_TTL_MIN..=INTERACT_TTL_MAX).contains(&ttl) {
+            return Err(bad("ttl_secs must be within 1..=86400"));
+        }
         let now = Clock::now_utc();
         let item = Interaction {
             id: InteractionId::new(),
             source_group_id: group_id,
             source_agent_id: lease.as_ref().map(|l| l.agent_id),
             task_id: req.task_id,
+            dispatch_id: req.dispatch_id,
             material_id: req.material_id,
             target,
             holder_group_id: holder,
@@ -160,6 +172,7 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             &app,
             item.source_group_id,
             item.id,
+            item.dispatch_id,
             &item.title,
             woke_agent,
         )

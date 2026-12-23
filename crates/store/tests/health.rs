@@ -346,6 +346,7 @@ fn seed_pending(db: &Store, gid: GroupId, aid: AgentId, now: OffsetDateTime) {
         source_group_id: gid,
         source_agent_id: Some(aid),
         task_id: None,
+        dispatch_id: None,
         material_id: None,
         target: InteractionTarget::Secretary,
         holder_group_id: None,

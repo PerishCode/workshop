@@ -5,30 +5,40 @@ use axum::{
     extract::{Path, State},
 };
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub enum OfficeInput {
-    Wrapped { action: OfficeAction },
-    Direct(OfficeAction),
-}
-
-impl OfficeInput {
-    fn into_action(self) -> OfficeAction {
-        match self {
-            Self::Wrapped { action } | Self::Direct(action) => action,
-        }
+fn parse_office_input(raw: &Value) -> Api<(OfficeAction, bool)> {
+    fn flag<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
+        obj.get(key).and_then(|v| v.as_str())
     }
+    let action_val = raw.get("action").filter(|v| v.is_object()).unwrap_or(raw);
+    let action: OfficeAction = serde_json::from_value(action_val.clone())
+        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "invalid office action".into()))?;
+    let actor_of = |obj: &Value| {
+        obj.get("actor_kind")
+            .or_else(|| obj.get("actor"))
+            .and_then(|v| serde_json::from_value::<ActorKind>(v.clone()).ok())
+    };
+    let is_user = wants_user_identity(
+        raw.get("user_access_token").is_some_and(|v| !v.is_null())
+            || action_val
+                .get("user_access_token")
+                .is_some_and(|v| !v.is_null()),
+        flag(raw, "identity_mode").or_else(|| flag(action_val, "identity_mode")),
+        actor_of(raw).or_else(|| actor_of(action_val)),
+    );
+    Ok((action, is_user))
 }
 
 pub async fn execute(
     State(app): State<App>,
     mode: Mode,
     Path(id): Path<ChannelId>,
-    Json(input): Json<OfficeInput>,
+    Json(raw): Json<Value>,
 ) -> Api {
-    let action = input.into_action();
+    let (action, wants_user) = parse_office_input(&raw)?;
+    let is_write = action.is_write();
     let db = app.db.lock().await;
-    if action.is_write() {
+    check_user_write(&mode, &db, id, is_write && wants_user)?;
+    if is_write {
         executive(&mode, &db)?;
     } else {
         reader(&mode, &db)?;
@@ -37,7 +47,7 @@ pub async fn execute(
     if channel.is_retired() || !channel.has_credentials {
         return Err(StatusCode::FORBIDDEN.into());
     }
-    if action.is_write() && channel.status == ChannelStatus::Paused {
+    if is_write && channel.status == ChannelStatus::Paused {
         return Err(StatusCode::FORBIDDEN.into());
     }
     drop(db);

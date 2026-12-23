@@ -15,7 +15,9 @@ import { structure } from "./structure.js";
 
 export type { Issue } from "./issue.js";
 
-export async function guard(root: string): Promise<{ issues: Issue[]; config?: Config }> {
+export type Options = { strict?: boolean };
+
+export async function guard(root: string, options: Options = {}): Promise<{ issues: Issue[]; config?: Config }> {
   const { config, issues } = await load(root);
   if (!config) return { issues };
   const files = await list(root);
@@ -27,7 +29,7 @@ export async function guard(root: string): Promise<{ issues: Issue[]; config?: C
       ...(await skills(root, config)),
       ...(await binding(root)),
       ...(await rust(root, files, config)),
-      ...(await swift(root, files, config)),
+      ...(await swift(root, files, config, options.strict)),
       ...(await presentation(root, files)),
       ...(await packages(root, config)),
       ...(await dependencies(root, config)),
@@ -52,8 +54,10 @@ export function render(issues: Issue[], hints: Record<string, string[]> = {}): s
 }
 
 export async function main(argv: string[], fallback: string): Promise<number> {
-  const root = path.resolve(argv[0] ?? fallback);
-  const { issues, config } = await guard(root);
+  const strict = argv.includes("--strict-macos");
+  const args = argv.filter((arg) => arg !== "--strict-macos");
+  const root = path.resolve(args[0] ?? fallback);
+  const { issues, config } = await guard(root, { strict });
   if (issues.length === 0) {
     console.log("guard: ok");
     return 0;

@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use workshop_channel::delivery::cage::Ironcage;
 use workshop_channel::{BotSecret, DeliveryAction, DeliveryCommand, ImReadCommand, ImReadQuery};
 use workshop_core::{
-    Channel, ChannelDelivery, ChannelSecurityKind, ChannelSecuritySeverity, DeliveryId,
+    ActorKind, Channel, ChannelDelivery, ChannelSecurityKind, ChannelSecuritySeverity, DeliveryId,
     DeliveryKind, DeliveryStatus,
 };
 
@@ -150,7 +150,36 @@ pub async fn deliver(
     key: String,
     action: DeliveryAction,
 ) -> Api<workshop_core::DeliveryIntent> {
-    deliver_kind(app, channel, key, action, DeliveryKind::Message).await
+    deliver_kind_with_actor(
+        app,
+        channel,
+        key,
+        action,
+        DeliveryKind::Message,
+        ActorKind::Bot,
+        None,
+    )
+    .await
+}
+
+pub async fn deliver_with_actor(
+    app: &App,
+    channel: &Channel,
+    key: String,
+    action: DeliveryAction,
+    actor_kind: ActorKind,
+    delegated_by: Option<String>,
+) -> Api<workshop_core::DeliveryIntent> {
+    deliver_kind_with_actor(
+        app,
+        channel,
+        key,
+        action,
+        DeliveryKind::Message,
+        actor_kind,
+        delegated_by,
+    )
+    .await
 }
 
 pub async fn deliver_kind(
@@ -159,6 +188,27 @@ pub async fn deliver_kind(
     key: String,
     action: DeliveryAction,
     delivery_kind: DeliveryKind,
+) -> Api<workshop_core::DeliveryIntent> {
+    deliver_kind_with_actor(
+        app,
+        channel,
+        key,
+        action,
+        delivery_kind,
+        ActorKind::Bot,
+        None,
+    )
+    .await
+}
+
+pub async fn deliver_kind_with_actor(
+    app: &App,
+    channel: &Channel,
+    key: String,
+    action: DeliveryAction,
+    delivery_kind: DeliveryKind,
+    actor_kind: ActorKind,
+    delegated_by: Option<String>,
 ) -> Api<workshop_core::DeliveryIntent> {
     if key.trim().is_empty() {
         return Err(Failure(
@@ -175,6 +225,10 @@ pub async fn deliver_kind(
                 "delivery_kind".into(),
                 serde_json::json!(delivery_kind.as_str()),
             );
+            obj.insert("actor_kind".into(), serde_json::json!(actor_kind.as_str()));
+            if let Some(by) = delegated_by.as_deref() {
+                obj.insert("delegated_by".into(), serde_json::json!(by));
+            }
         }
         let chat = data
             .get("chat_id")

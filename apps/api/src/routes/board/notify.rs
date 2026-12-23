@@ -1,4 +1,47 @@
+use super::task::kind_slug;
 use super::*;
+
+pub(super) fn settled(db: &Store, group_id: GroupId, task_id: TaskId) -> Api<Option<Task>> {
+    Ok(db
+        .get_task(task_id)?
+        .filter(|task| task.group_id == group_id && task.status == TaskStatus::Settled))
+}
+
+pub(super) fn apply_step_updates(
+    steps: &mut [TaskStep],
+    updates: Vec<task::Stepupdate>,
+) -> Api<bool> {
+    if updates.is_empty() {
+        return Ok(false);
+    }
+    for upd in updates {
+        let Some(step) = steps.iter_mut().find(|s| s.id == upd.id) else {
+            return Err(Failure(
+                StatusCode::BAD_REQUEST,
+                format!("unknown step id: {}", upd.id),
+            ));
+        };
+        step.status = upd.status;
+        if let Some(raw) = upd.label {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(Failure(StatusCode::BAD_REQUEST, "empty step label".into()));
+            }
+            step.label = trimmed;
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn settled_response(
+    db: &Store,
+    mode: &Mode,
+    group_id: GroupId,
+    task_id: TaskId,
+) -> Api<Option<Value>> {
+    mode.scope_or_parent_leader(db, group_id)?;
+    Ok(settled(db, group_id, task_id)?.map(|task| json!({"task": task, "already_settled": true})))
+}
 
 pub(super) fn recipient(
     db: &Store,
@@ -78,7 +121,19 @@ pub(super) fn submitted(
         targets.clone(),
         t.material_ids.clone(),
     )?;
-    Ok((post, targets, materials, None))
+    Ok((
+        post,
+        targets,
+        materials,
+        Some(inbox::TaskNotice {
+            id: t.id,
+            kind: kind_slug(t.kind).into(),
+            action: "submitted".into(),
+            actor: "System".into(),
+            title: t.title.clone(),
+            detail: t.verdict.clone(),
+        }),
+    ))
 }
 
 #[derive(Default, Deserialize)]

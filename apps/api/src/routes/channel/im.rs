@@ -65,6 +65,8 @@ pub struct DeliverInput {
     pub user_access_token: Option<String>,
     pub identity_mode: Option<String>,
     pub allow_human_identity: Option<bool>,
+    #[serde(default)]
+    pub actor_kind: Option<ActorKind>,
     pub overwrite_ingress: Option<workshop_core::IngressId>,
     #[serde(default)]
     pub footer: Option<String>,
@@ -168,10 +170,15 @@ pub async fn deliver(
     Path(id): Path<ChannelId>,
     Json(req): Json<DeliverInput>,
 ) -> Api {
-    let human = req.user_access_token.is_some() || req.identity_mode.as_deref() == Some("human");
-    if human && (!matches!(mode, Mode::Operator) || !req.allow_human_identity.unwrap_or(false)) {
-        return Err(StatusCode::FORBIDDEN.into());
-    }
+    let is_user = wants_user_identity(
+        req.user_access_token.is_some(),
+        req.identity_mode.as_deref(),
+        req.actor_kind,
+    );
+    let (actor_kind, delegated_by) = {
+        let db = app.db.lock().await;
+        check_user_write(&mode, &db, id, is_user)?
+    };
     if let Err(violation) = Ironcage::global().check_content(&req.action) {
         record_gate_block(
             &app,
@@ -228,11 +235,13 @@ pub async fn deliver(
         let interactive = interactive_card(&action);
         if let Some(card) = interactive {
             drop(db);
-            let intent = bridge::deliver(
+            let intent = bridge::deliver_with_actor(
                 &app,
                 &c,
                 req.idempotency_key,
                 patch_action(live.message_id, card),
+                actor_kind,
+                delegated_by.clone(),
             )
             .await?;
             close_live_if_applied(&app, &c, Some(ingress_id), None, &intent).await;
@@ -244,7 +253,15 @@ pub async fn deliver(
         DeliveryAction::PatchCard { message_id, .. } => Some(message_id.clone()),
         _ => None,
     };
-    let intent = bridge::deliver(&app, &c, req.idempotency_key, action).await?;
+    let intent = bridge::deliver_with_actor(
+        &app,
+        &c,
+        req.idempotency_key,
+        action,
+        actor_kind,
+        delegated_by,
+    )
+    .await?;
     close_live_if_applied(&app, &c, None, patched_message_id.as_deref(), &intent).await;
     if let Some(ingress_id) = req.overwrite_ingress {
         let live = {

@@ -404,6 +404,8 @@ impl RuntimeBridge for Runtime {
             lease_token: token.into(),
             ca_cert: CertPaths::new(&live.dir).ca_cert,
             system_prompt: Some(system_prompt),
+            root_secretary_leader: matches!(hierarchy, HierarchyHint::Secretary)
+                && agent.is_leader(),
             context: compose_context(agent.context.as_deref(), feedback_enabled, &hierarchy),
             cancel_grace: Duration::from_secs(5),
         };

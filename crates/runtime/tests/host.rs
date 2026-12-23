@@ -73,6 +73,7 @@ fn stub_spec(dir: &TempHostDir) -> SpawnSpec {
         lease_token: "token".into(),
         ca_cert: dir.0.join("ca.pem"),
         system_prompt: None,
+        root_secretary_leader: false,
         context: None,
         cancel_grace: Duration::from_secs(2),
     }

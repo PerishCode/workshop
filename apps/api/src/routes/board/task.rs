@@ -39,10 +39,10 @@ pub struct Assignment {
 }
 #[derive(Deserialize)]
 pub struct Stepupdate {
-    id: String,
-    status: StepStatus,
+    pub(super) id: String,
+    pub(super) status: StepStatus,
     #[serde(default)]
-    label: Option<String>,
+    pub(super) label: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Progress {
@@ -103,7 +103,7 @@ fn normalize_steps(raw: Vec<Stepinput>) -> Api<Vec<TaskStep>> {
         .map(|item| to_task_step(item, &mut used, &mut next))
         .collect()
 }
-fn kind_slug(kind: TaskKind) -> &'static str {
+pub(super) fn kind_slug(kind: TaskKind) -> &'static str {
     match kind {
         TaskKind::Implement => "implement",
         TaskKind::Verify => "verify",
@@ -333,6 +333,14 @@ pub async fn transition(
         "cancel" => Cancelled,
         _ => return Err(StatusCode::BAD_REQUEST.into()),
     };
+    if t.settle {
+        let db = app.db.lock().await;
+        if next == Settled {
+            if let Some(body) = notify::settled_response(&db, &mode, id, tid)? {
+                return Ok(Json(body));
+            }
+        }
+    }
     let (updated, wake, submitted, retired, settled_agent) = {
         let mut db = app.db.lock().await;
         let worker = mode.scope_or_parent_leader(&db, id)?;
@@ -425,28 +433,6 @@ pub async fn transition(
     }
     Ok(Json(json!({"task": updated})))
 }
-fn apply_step_updates(steps: &mut [TaskStep], updates: Vec<Stepupdate>) -> Api<bool> {
-    if updates.is_empty() {
-        return Ok(false);
-    }
-    for upd in updates {
-        let Some(step) = steps.iter_mut().find(|s| s.id == upd.id) else {
-            return Err(Failure(
-                StatusCode::BAD_REQUEST,
-                format!("unknown step id: {}", upd.id),
-            ));
-        };
-        step.status = upd.status;
-        if let Some(raw) = upd.label {
-            let trimmed = raw.trim().to_string();
-            if trimmed.is_empty() {
-                return Err(Failure(StatusCode::BAD_REQUEST, "empty step label".into()));
-            }
-            step.label = trimmed;
-        }
-    }
-    Ok(true)
-}
 pub async fn progress(
     State(app): State<App>,
     mode: Mode,
@@ -482,7 +468,7 @@ pub async fn progress(
         task.steps = normalize_steps(raw_steps)?;
         steps_touched = true;
     }
-    if apply_step_updates(&mut task.steps, input.step_updates)? {
+    if notify::apply_step_updates(&mut task.steps, input.step_updates)? {
         steps_touched = true;
     }
     if let Some(p) = input.progress {

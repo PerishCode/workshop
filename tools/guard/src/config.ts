@@ -7,7 +7,27 @@ import { advised, type Issue } from "./issue.js";
 const regex = z.string().refine(valid, { error: "is not a valid regular expression" });
 const layer = z.record(regex, regex);
 const count = z.number().int().positive();
-const swift = z.strictObject({ view: count, code: count, indent: count, children: count, depth: count, file: regex });
+const macos = z.strictObject({
+  root: z.array(z.string()),
+  targets: z.array(z.string()),
+  children: count,
+  lines: z.record(z.string(), count),
+  dag: z.record(z.string(), z.array(z.string())),
+  legacy: z.array(z.string()),
+  bridge: z.strictObject({
+    tokens: z.array(z.string()),
+    allow: z.array(z.string()),
+  }),
+});
+const swift = z.strictObject({
+  view: count,
+  code: count,
+  indent: count,
+  children: count,
+  depth: count,
+  file: regex,
+  macos,
+});
 
 export const raw = z.strictObject({
   version: z.literal(3, { error: "unsupported version; expected 3" }),

@@ -50,6 +50,7 @@ pub enum AdmissionDecision {
     },
     AllowWake {
         matched_rule_id: Option<RuleId>,
+        silent_candidate: bool,
     },
 }
 
@@ -108,7 +109,9 @@ impl AdmissionDecision {
     pub fn matched_rule_id(&self) -> Option<RuleId> {
         match self {
             Self::StaticReply { rule_id, .. } | Self::DropSilent { rule_id } => Some(*rule_id),
-            Self::AllowWake { matched_rule_id } => *matched_rule_id,
+            Self::AllowWake {
+                matched_rule_id, ..
+            } => *matched_rule_id,
             Self::Quarantined { .. } | Self::CircuitBlocked { .. } | Self::QuotaShed { .. } => None,
         }
     }
@@ -153,6 +156,12 @@ impl AdmissionEngine {
         quota_min_pct: Option<f64>,
         now: OffsetDateTime,
     ) -> AdmissionDecision {
+        if event.direct_bot_reply && workshop_core::direct_reply_ack(&event.text) {
+            return AdmissionDecision::Quarantined {
+                reply: None,
+                suppressed: false,
+            };
+        }
         let passed_rule = match self.apply_rule(event, rules, now) {
             RuleEval::Decided(decision) => return decision,
             RuleEval::Continue(rule_id) => rule_id,
@@ -183,7 +192,10 @@ impl AdmissionEngine {
         now: OffsetDateTime,
     ) -> AdmissionDecision {
         if matches!(outcome, BreakerOutcome::Allowed) {
-            return AdmissionDecision::AllowWake { matched_rule_id };
+            return AdmissionDecision::AllowWake {
+                matched_rule_id,
+                silent_candidate: event.direct_bot_reply,
+            };
         }
         let (reply, suppressed) = self.degrade_notice(event, config, now);
         match outcome {

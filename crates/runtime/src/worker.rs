@@ -63,7 +63,7 @@ impl Worker {
         inbox: Inbox,
         timeout: Duration,
     ) -> Result<Self> {
-        let (command, managed) = match &spec.adapter {
+        let (mut command, managed) = match &spec.adapter {
             Adapter::Codex(config) => (driver::codex::command(config)?, None),
             Adapter::Antigravity(config) => {
                 let (command, dir) = driver::agy::Managed::launch(config, spec.agent_id)?;
@@ -71,6 +71,10 @@ impl Worker {
             }
             Adapter::Pi(config) => (driver::pi::command(config, &spec)?, None),
         };
+        let env_state_dir = std::env::var("WORKSHOP_STATE_DIR").ok();
+        if let Some(state_dir) = rpc::resolve_state_dir(&spec, env_state_dir.as_deref()) {
+            driver::shim::apply_harness_env(&mut command, &state_dir, spec.root_secretary_leader)?;
+        }
         let rpc = Rpc::launch(command, &spec, events.clone())?;
         Ok(Self {
             spec,
