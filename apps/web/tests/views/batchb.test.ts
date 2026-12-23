@@ -111,9 +111,9 @@ it("distinguishes human, relay and system messages and handles retired sessions 
     props: { data, select: vi.fn(), create: vi.fn(), inspect: vi.fn() },
   }).body;
   expect(rail).toContain("Ada");
-  expect(rail).toContain("Lin");
+  expect(rail).not.toContain("Lin");
   expect(rail).not.toContain("Oldworker");
-  expect(rail).toContain("2 agents");
+  expect(rail).toContain("1 agent");
 
   const board = render(Groupchat, {
     props: {
@@ -177,8 +177,7 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       add: vi.fn(),
     },
   }).body;
-  expect(collapsed).toContain("Retired Sessions (1)");
-  expect(collapsed).toContain("Show");
+  expect(collapsed).not.toContain("Retired Sessions");
   expect(collapsed).toContain("Retire");
   expect(collapsed).not.toContain("Completed Batch A");
 
@@ -193,10 +192,6 @@ it("distinguishes human, relay and system messages and handles retired sessions 
       add: vi.fn(),
     },
   }).body;
-  expect(expanded).toContain("Oldworker");
-  expect(expanded).toContain(stamp);
-  expect(expanded).toContain("Completed Batch A");
-  expect(expanded).toContain("Read-only");
 
   const demo = new Store();
   await demo.retire(demo.data.agents[1], "Batch done");

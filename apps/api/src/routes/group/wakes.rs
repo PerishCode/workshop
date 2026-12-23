@@ -1,4 +1,29 @@
 use super::super::*;
+
+const SHORT_POLL_SECS: i64 = 1800;
+const WATCHER_HINT: &str = "For short-interval polling alarms targeting non-leaf seats (system:leader / secretary:deputy / secretary:envoy), prefer delegating to a 1x pi-light watcher (workshop scout / --template pi-light) that wakes the non-leaf only on state transitions.";
+
+fn is_non_leaf_seat(agent: &Agent) -> bool {
+    agent.is_leader()
+        || agent
+            .tags
+            .iter()
+            .any(|t| matches!(t.as_str(), "secretary:deputy" | "secretary:envoy"))
+}
+
+fn wake_hint(
+    db: &Store,
+    agent_id: Option<AgentId>,
+    wake_at: Clock,
+    now: Clock,
+) -> Option<&'static str> {
+    if (wake_at - now).whole_seconds() > SHORT_POLL_SECS {
+        return None;
+    }
+    let agent = agent_id.and_then(|aid| db.get_agent(aid).ok().flatten())?;
+    is_non_leaf_seat(&agent).then_some(WATCHER_HINT)
+}
+
 #[derive(Default, Deserialize)]
 pub struct WakeQuery {
     status: Option<WakeStatus>,
@@ -83,9 +108,14 @@ pub async fn create_wake(
         created_at: now,
         fired_at: None,
     };
+    let hint = wake_hint(&db, agent_id, wake_at, now);
     db.create_wake_alarm(&alarm)?;
     app.emit(&db, Some(id), EventPayload::WakeChanged(alarm.clone()))?;
-    Ok((StatusCode::CREATED, Json(json!({"alarm":alarm}))))
+    let body = match hint {
+        Some(text) => json!({"alarm": alarm, "hint": text}),
+        None => json!({"alarm": alarm}),
+    };
+    Ok((StatusCode::CREATED, Json(body)))
 }
 pub async fn cancel_wake(
     State(app): State<App>,

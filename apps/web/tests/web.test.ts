@@ -57,15 +57,12 @@ it("renders the dark folio workbench, ChatGPT threads and centered material moda
   expect(app).not.toContain("Group Inspector");
 
   const rail = render(Rail, {
-    props: {
-      data: props.data,
-      select,
-      create: vi.fn(),
-      inspect: vi.fn(),
-    },
+    props: { data: props.data, select, create: vi.fn(), inspect: vi.fn() },
   }).body;
-  for (const label of ["Groups", "Actions", "Release readiness", "Ada", "leader", "Lin", "Dependency audit"])
+  for (const label of ["Groups", "Actions", "Release readiness", "Ada", "leader", "Dependency audit"])
     expect(rail).toContain(label);
+  expect(rail).not.toContain("Archive");
+  expect(rail).not.toContain("Lin");
   expect(rail).toContain('role="tree"');
   expect(rail).toContain("Filter groups");
   expect(rail).not.toContain("Spawn Agent");

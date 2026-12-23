@@ -11,8 +11,15 @@ pub struct OverviewQuery {
 pub struct ThreadsQuery {
     pub chat_id: Option<String>,
     pub actor: Option<String>,
+    pub q: Option<String>,
+    pub tag: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ThreadTagsInput {
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -82,16 +89,38 @@ pub async fn threads(
             "envoy_unscoped_threads",
         ));
     }
-    let page = db.list_channel_threads_for_actor(
+    let page = db.list_channel_threads_filtered(
         id,
         chat,
         actor,
+        query.q.as_deref(),
+        query.tag.as_deref(),
         query.limit.unwrap_or(50).min(200),
         query.cursor.as_deref(),
     )?;
     Ok(Json(
         serde_json::to_value(page).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     ))
+}
+
+pub async fn set_thread_tags(
+    State(app): State<App>,
+    mode: Mode,
+    Path((id, chat_id)): Path<(ChannelId, String)>,
+    Json(req): Json<ThreadTagsInput>,
+) -> Api {
+    let chat = chat_id.trim();
+    if chat.is_empty() {
+        return Err(Failure(StatusCode::BAD_REQUEST, "chat_id required".into()));
+    }
+    let normalized = workshop_store::channel::thread::normalize_chat_tags(&req.tags)
+        .map_err(|msg| Failure(StatusCode::BAD_REQUEST, msg))?;
+    let db = app.db.lock().await;
+    reader(&mode, &db)?;
+    let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let saved = db.set_chat_tags(id, chat, &normalized)?;
+    app.emit(&db, None, EventPayload::ChannelChanged(channel))?;
+    Ok(Json(json!({"chat_id": chat, "tags": saved})))
 }
 
 pub async fn thread(

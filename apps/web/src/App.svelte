@@ -26,17 +26,18 @@ import Dockbar from "./dock/Dockbar.svelte";
 import Groupchat from "./views/Groupchat.svelte";
 import Projectview from "./views/Project.svelte";
 import Agentchat from "./views/Agentchat.svelte";
+import { targets } from "./chat/context";
 import Channels from "./channels/Channels.svelte";
 import { WorkshopClient, empty } from "@workshop/client";
-import type { Dashboard, Dashboardwindow, Dashtab, Harnessinfo, Theme } from "@workshop/client";
+import type { Agent, Dashboard, Dashboardwindow, Dashtab, Harnessinfo, Theme } from "@workshop/client";
 import { Shell, Frame, Line, Empty, Button, Note, Toast, Band, Splash } from "@workshop/components";
-import { setopener, settelemetry, telemetryscope, type Sign, type Tone } from "@workshop/components";
+import { setopener, settelemetry, telemetryscope, type Tone } from "@workshop/components";
 import { daemonnote, safereload, singleflight, syncconnect } from "./lib/daemon";
 import { formathash, jumptelemetry, navnext, parsehash, type Desk } from "./lib/route";
 import { load, Store, view, type Drill, type Upgrademode } from "./lib/store";
 import { loaddrafts, savedrafts, type Drafts } from "./lib/drafts";
 import { getrecorder } from "./recorder";
-import { groupretired, isleader, tagsign, usertags } from "./lib/format";
+import { groupretired } from "./lib/format";
 import { demodashboard, demoharnesses } from "./lib/fixture";
 import { remember } from "./window/swr";
 import { applytheme, detectlight, parsedashtab, parsetheme } from "./window/theme";
@@ -98,33 +99,7 @@ let webstale = $derived(
   stale || Boolean(loadedweb && data.daemon?.web_version && data.daemon.web_version !== loadedweb),
 );
 
-let feedbacktargets = $derived.by(() => {
-  const secid = data.secretary?.group_id;
-  if (!secid) return [];
-  const rank = (a: { name: string; tags: string[] }) => {
-    const t = a.tags.map((item) => item.toLowerCase());
-    const n = a.name.toLowerCase();
-    if (t.includes("domain:platform") || n === "forge" || n === "platform-sec") return 0;
-    if (t.includes("secretary:feedback-triage") || n === "feedback-triage") return 1;
-    return isleader(a) ? 2 : 3;
-  };
-  const seats = data.agents
-    .filter((row) => row.group_id === secid && !row.retired_at)
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-  return seats.map((agent, idx) => {
-    const tags = usertags(agent.tags);
-    const domain = tags.find((tag) => tag.toLowerCase().startsWith("domain:"));
-    const known = (domain && tagsign(domain) ? domain : null) ?? tags.find((tag) => tagsign(tag));
-    const icon: Sign = (known ? tagsign(known) : null) ?? (isleader(agent) ? "leader" : "secretary");
-    return {
-      id: agent.id,
-      label: "@" + agent.name,
-      icon,
-      badge: domain ? domain.slice(7) : isleader(agent) ? "leader" : undefined,
-      default: idx === 0,
-    };
-  });
-});
+let feedbacktargets = $derived(targets(data));
 
 let disposed = false;
 

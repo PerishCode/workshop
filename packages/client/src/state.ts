@@ -46,6 +46,7 @@ export interface Snapshot extends Omit<Detail, "group" | "turns"> {
   turns: Record<string, Turn>;
   usage: Record<string, Usage>;
   workspaces: Record<string, number>;
+  retiredcounts: Record<string, number>;
   turnwindows: Record<string, Window>;
   postwindows: Record<string, Window>;
 }
@@ -84,6 +85,7 @@ export function empty(): Snapshot {
     turns: {},
     usage: {},
     workspaces: {},
+    retiredcounts: {},
     turnwindows: {},
     postwindows: {},
     secretary: { group_id: null, alert_on_decide: true },

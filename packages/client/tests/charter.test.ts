@@ -55,3 +55,76 @@ it("applies charter_changed events", () => {
   expect(next.charter).toEqual(charter);
   expect(data.charter).toBeUndefined();
 });
+
+it("serializes paginated retired agent query and handles legacy shapes", async () => {
+  const page = {
+    agents: [
+      {
+        id: "w-ret-1",
+        group_id: "g1",
+        template_id: null,
+        name: "worker-alpha",
+        tags: [],
+        harness: "codex",
+        tier: "standard",
+        model: "gpt",
+        effort: "medium",
+        context: null,
+        cwd: null,
+        repo_root: null,
+        base_branch: null,
+        worktree_path: null,
+        branch: null,
+        active_lease: null,
+        turn_state: "cancelled",
+        retired_at: at,
+        created_at: at,
+      },
+    ],
+    retired_count: 14,
+    has_more: true,
+    next_cursor: "cur-2",
+    prev_cursor: null,
+  };
+  const legacy = { agents: page.agents };
+  const detail = {
+    group: {
+      id: "g1",
+      title: "Alpha",
+      goal: null,
+      leader_agent_id: "lead-1",
+      status: "active",
+      retired_agent_count: 14,
+      created_at: at,
+      updated_at: at,
+    },
+    agents: [],
+    leases: [],
+    materials: [],
+    tasks: [],
+    posts: [],
+    cursors: [],
+    turns: [],
+    retired_agent_count: 14,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json(detail)),
+  );
+  await expect(
+    client.queryAgents("g1", { status: "retired", q: "alpha", limit: 20, before: "cur-1" }),
+  ).resolves.toEqual(page);
+  await expect(client.queryAgents("g1", { status: "retired" })).resolves.toEqual(legacy);
+  const loaded = await client.getGroup("g1");
+  expect(loaded.retired_agent_count).toBe(14);
+  expect(loaded.group.retired_agent_count).toBe(14);
+  expect(empty().retiredcounts).toEqual({});
+  const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  expect(urls[0]).toBe(base + "/api/v1/groups/g1/agents?status=retired&q=alpha&limit=20&before=cur-1");
+  expect(urls[1]).toBe(base + "/api/v1/groups/g1/agents?status=retired");
+  expect(urls[2]).toBe(base + "/api/v1/groups/g1");
+});

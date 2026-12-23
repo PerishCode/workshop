@@ -234,4 +234,56 @@ impl Store {
             None => Ok(None),
         }
     }
+
+    pub fn last_turn_times(
+        &self,
+        group_id: GroupId,
+    ) -> Result<std::collections::HashMap<AgentId, time::OffsetDateTime>> {
+        let mut stmt = self.0.prepare(
+            "SELECT agent_id, MAX(coalesce(ended_at, json_extract(data,'$.started_at'))) FROM turns WHERE group_id=? GROUP BY agent_id",
+        )?;
+        let rows = stmt.query_map([group_id.to_string()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        let fmt = &time::format_description::well_known::Rfc3339;
+        for row in rows {
+            let (raw_id, raw_ts) = row?;
+            let Some(ts_str) = raw_ts else { continue };
+            let (Ok(aid), Ok(ts)) = (
+                raw_id.parse::<AgentId>(),
+                time::OffsetDateTime::parse(&ts_str, fmt),
+            ) else {
+                continue;
+            };
+            out.insert(aid, ts);
+        }
+        Ok(out)
+    }
+
+    pub fn settle_verified_task(&self, id: TaskId, now: time::OffsetDateTime) -> Result<Task> {
+        let mut stmt = self.0.prepare("SELECT data FROM tasks WHERE id=?")?;
+        let raw: String = stmt
+            .query_row([id.to_string()], |r| r.get(0))
+            .map_err(|_| Error::Conflict)?;
+        let mut task: Task = serde_json::from_str(&raw)?;
+        if task.status != TaskStatus::Verified {
+            return Err(Error::Conflict);
+        }
+        task.status = TaskStatus::Settled;
+        task.phase = TaskPhase::Done;
+        task.progress = Some(100);
+        task.started_at.get_or_insert(now);
+        task.settled_at.get_or_insert(now);
+        task.updated_at = now;
+        let payload = serde_json::to_string(&task)?;
+        let updated = self.0.execute(
+            "UPDATE tasks SET data=?1 WHERE id=?2 AND json_extract(data,'$.status')='verified'",
+            rusqlite::params![payload, id.to_string()],
+        )?;
+        if updated != 1 {
+            return Err(Error::Conflict);
+        }
+        Ok(task)
+    }
 }

@@ -299,6 +299,7 @@ fn collect_dispatch_groups(
     target_group_id: GroupId,
     open: Vec<Dispatch>,
     mark_done: bool,
+    wake_enabled: bool,
     skip_target: Option<(GroupId, AgentId)>,
     now: Clock,
 ) -> Api<Vec<(GroupId, Vec<AgentId>, Vec<DispatchId>)>> {
@@ -307,8 +308,12 @@ fn collect_dispatch_groups(
         let Some(igid) = d.issuer_group_id else {
             continue;
         };
-        let recipient = active_dispatch_recipient(db, igid, d.issuer_agent_id)
-            .filter(|aid| skip_target != Some((igid, *aid)));
+        let recipient = if wake_enabled {
+            active_dispatch_recipient(db, igid, d.issuer_agent_id)
+                .filter(|aid| skip_target != Some((igid, *aid)))
+        } else {
+            None
+        };
         let idx = by_group
             .iter()
             .position(|(g, _, _)| *g == igid)
@@ -404,9 +409,23 @@ pub(crate) async fn notify_completed(
             .get_group(target_group_id)?
             .map(|g| g.title)
             .unwrap_or_else(|| target_group_id.to_string());
+        let wake_enabled = crate::bridge::channel::ack::callback::should_wake_kind(
+            &db,
+            kind,
+            target_group_id,
+            dispatch_id,
+        );
         let now = Clock::now_utc();
-        let by_group =
-            collect_dispatch_groups(app, &db, target_group_id, open, mark_done, skip_target, now)?;
+        let by_group = collect_dispatch_groups(
+            app,
+            &db,
+            target_group_id,
+            open,
+            mark_done,
+            wake_enabled,
+            skip_target,
+            now,
+        )?;
         for (igid, aids, dids) in by_group {
             let body = dispatch_body(kind, &title, target_group_id, &dids, summary, detail);
             let post = db.append_post(Post {

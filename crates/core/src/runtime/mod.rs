@@ -260,6 +260,8 @@ pub struct Turn {
     pub source_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_task_id: Option<TaskId>,
     #[serde(default)]
     pub prompt: String,
     #[serde(default)]
@@ -328,6 +330,8 @@ struct TurnWire {
     #[serde(default)]
     source_ref: Option<String>,
     #[serde(default)]
+    trigger_task_id: Option<TaskId>,
+    #[serde(default)]
     prompt: String,
     #[serde(default)]
     steers: Vec<TurnSteer>,
@@ -373,6 +377,7 @@ impl<'de> serde::Deserialize<'de> for Turn {
             origin,
             source_label: w.source_label,
             source_ref: w.source_ref,
+            trigger_task_id: w.trigger_task_id,
             prompt: w.prompt,
             steers: w.steers,
             output: w.output,

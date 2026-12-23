@@ -3,6 +3,40 @@ import WorkshopKit
 import WorkshopUI
 
 enum ChannelsPresentation {
+    static let emptySelectionHint = "Select any message to inspect details."
+
+    static func directionLabel(_ item: ChannelTimelineItem) -> String {
+        if !item.isOutbound { return "Incoming" }
+        if item.effectiveActorKind == "user" {
+            return item.delegatedBy.map { "User-Delegated Reply · delegated by \($0)" } ?? "User-Delegated Reply"
+        }
+        return "Bot Reply"
+    }
+
+    static func deliveryLabel(_ item: ChannelTimelineItem) -> String {
+        if let disposition = item.disposition, !disposition.isEmpty {
+            return disposition.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+        if item.isSecurity { return "Security event recorded" }
+        return item.isOutbound ? "Reply delivered" : "Message received"
+    }
+
+    static func muteTitle(isMuted: Bool) -> String { "Mute this chat" }
+
+    static func muteSubtitle(isMuted: Bool) -> String {
+        isMuted ? "Muted — incoming messages in this chat are ignored." : "Bot replies normally in this chat."
+    }
+
+    static func muteAction(isMuted: Bool) -> String { isMuted ? "Unmute chat" : "Mute chat" }
+
+    static func emergencySubtitle(isPaused: Bool) -> String {
+        isPaused
+            ? "All outgoing replies from this bot are paused."
+            : "Applies to all chats on this bot. Click to stop all outgoing replies immediately."
+    }
+
+    static func emergencyAction(isPaused: Bool) -> String { isPaused ? "Resume replies" : "Stop all replies" }
+
     static func severityTone(_ severity: String?) -> CompactBadge.Tone {
         switch (severity ?? "").lowercased() {
         case "red", "critical", "high", "error", "blocked": .danger
@@ -24,9 +58,24 @@ enum ChannelsPresentation {
     }
 
     static func kindSymbol(_ item: ChannelTimelineItem) -> String {
-        if item.isSecurity { return "exclamationmark.shield.fill" }
-        if item.isOutbound { return "arrow.up.right.circle" }
-        return "arrow.down.left.circle"
+        if item.isSecurity { return "shield.lefthalf.filled" }
+        if item.isOutbound { return "cpu" }
+        return "arrow.down.left"
+    }
+
+    static func threadSymbol(_ thread: ChannelThreadSummary) -> String {
+        thread.isGroup ? "person.2" : "person"
+    }
+
+    static func shortTimestamp(_ value: String?) -> String? {
+        ChannelTimelineHelper.shortTimestamp(value)
+    }
+
+    static func threadTooltip(_ thread: ChannelThreadSummary) -> String {
+        if let profile = thread.peerProfile?.tooltipSummary, !profile.isEmpty {
+            return "\(profile) · \(thread.idTooltip)"
+        }
+        return thread.idTooltip
     }
 
     static func kindLabel(_ item: ChannelTimelineItem) -> String {
@@ -69,17 +118,18 @@ enum ChannelsPresentation {
 
     static func filteredThreads(
         _ threads: [ChannelThreadSummary],
-        filter: ChannelThreadFilter
+        filter: ChannelThreadFilter,
+        query: String = "",
+        tag: String? = nil,
+        mutedChatIds: Set<String> = []
     ) -> [ChannelThreadSummary] {
-        threads.filter { thread in
-            switch filter {
-            case .all: true
-            case .risk: thread.hasRisk
-            case .quarantined: thread.isQuarantined || thread.isMuted
-            case .blocked: thread.isBlocked
-            case .user: thread.hasUserActorValue
-            }
-        }
+        ChannelTimelineHelper.filterThreads(
+            threads,
+            by: filter,
+            query: query,
+            tag: tag,
+            mutedChatIds: mutedChatIds
+        )
     }
 
     static func visibleTimeline(

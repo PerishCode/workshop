@@ -70,21 +70,23 @@ public struct ChannelsItemRowView: View {
             Spacer(minLength: WorkshopTokens.Spacing.xs)
             headerControls
         }
+        .help(item.idTooltip)
     }
 
     @ViewBuilder
     private var headerIdentity: some View {
         Image(systemName: ChannelsPresentation.kindSymbol(item))
+            .font(.caption)
             .foregroundStyle(item.isSecurity ? Color.red : Color.secondary)
-        Text(ChannelsPresentation.kindLabel(item))
+        Text(item.authorLabel)
             .font(.caption.weight(.semibold))
             .foregroundStyle(item.isSecurity ? Color.red : Color.primary)
-        Text("· \(item.authorLabel)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .lineLimit(1)
         if let profile = item.senderProfile {
             CollaboratorProfileBadgeView(role: profile.role, pronoun: profile.pronoun)
         }
-        if item.isOutbound {
-            ActorAttributionBadgeView(isUser: item.effectiveActorKind == "user", delegatedBy: item.delegatedBy)
+        if item.isOutbound && item.effectiveActorKind == "user" {
+            ActorAttributionBadgeView(isUser: true, delegatedBy: item.delegatedBy)
         }
         if let live = item.liveStatus, live.isActive, let title = live.title {
             LiveProgressBadgeView(
@@ -104,8 +106,12 @@ public struct ChannelsItemRowView: View {
             .buttonStyle(.bordered)
             .controlSize(.mini)
         }
-        if let created = item.createdAt, !created.isEmpty {
-            Text(created).font(WorkshopTokens.Typography.monoSmall).foregroundStyle(.tertiary).lineLimit(1)
+        if let shortTime = ChannelsPresentation.shortTimestamp(item.createdAt) {
+            Text(shortTime)
+                .font(WorkshopTokens.Typography.monoSmall)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .help(item.createdAt ?? "")
         }
         Button(isRaw ? "Rendered" : "Raw") {
             container.channels.selectedItemId = item.id
@@ -117,20 +123,19 @@ public struct ChannelsItemRowView: View {
 
     @ViewBuilder
     private var flagRow: some View {
-        if !item.riskFlags.isEmpty || item.disposition != nil || item.msgType != nil {
-            ScrollView(.horizontal, showsIndicators: false) { flagPills }
+        let flags = ChannelTimelineHelper.highSignalFlags(for: item)
+        let abnormal = ChannelTimelineHelper.abnormalDisposition(for: item)
+        if !flags.isEmpty || abnormal != nil {
+            ScrollView(.horizontal, showsIndicators: false) { flagPills(flags: flags, abnormal: abnormal) }
         }
     }
 
-    private var flagPills: some View {
+    private func flagPills(flags: [String], abnormal: String?) -> some View {
         HStack(spacing: WorkshopTokens.Spacing.xs) {
-            if let msgType = item.msgType, !msgType.isEmpty {
-                CompactBadge(msgType, tone: .neutral)
+            if let disp = abnormal {
+                CompactBadge(disp, tone: disp.lowercased() == "quarantined" ? .warning : .danger)
             }
-            if let disp = item.disposition, !disp.isEmpty {
-                CompactBadge(disp, tone: disp == "quarantined" ? .warning : .neutral)
-            }
-            ForEach(item.riskFlags, id: \.self) { flag in
+            ForEach(flags, id: \.self) { flag in
                 CompactBadge(flag, tone: ChannelsPresentation.riskFlagTone(flag))
             }
         }
@@ -172,7 +177,7 @@ public struct ChannelsItemRowView: View {
     }
 
     private func dispatchButton(_ groupId: String) -> some View {
-        Button("↗ Dispatch -> Group") { container.channels.onOpenDispatchGroup?(groupId) }
+        Button("↗ Open Group") { container.channels.onOpenDispatchGroup?(groupId) }
             .buttonStyle(.bordered)
             .controlSize(.mini)
     }

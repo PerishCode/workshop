@@ -61,6 +61,25 @@ fn parser_drops_bot() {
     );
 }
 
+#[test]
+fn parser_emits_card_action_trigger() {
+    let id = workshop_core::IntakeId::new();
+    let payload = serde_json::json!({
+        "header": {"event_type": "card.action.trigger", "event_id": "evt-card"},
+        "event": {"operator": {"open_id": "ou_alice"}, "action": {"value": {"intake_id": id, "op": "cancel", "nonce": "n"}, "form_value": {}, "tag": "button"}}
+    });
+    let parsed = parse_event(
+        ChannelId::new(),
+        None,
+        serde_json::to_string(&payload).unwrap().as_bytes(),
+    )
+    .unwrap()
+    .unwrap();
+    let (_, card) = parsed.card.unwrap();
+    assert_eq!(card["operator"]["open_id"], "ou_alice");
+    assert_eq!(card["action"]["value"]["op"], "cancel");
+}
+
 #[tokio::test]
 async fn driver_preserves_error_across_reconnect() {
     use std::{sync::Arc, time::Duration};

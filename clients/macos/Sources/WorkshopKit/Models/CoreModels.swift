@@ -6,19 +6,21 @@ public struct GroupRecord: Codable, Sendable, Identifiable, Equatable {
     public var goal: String?
     public var status: String?
     public var parentId: String?
+    public var leaderAgentId: String?
 
     public init(
         id: String,
         title: String,
         goal: String? = nil,
         status: String? = nil,
-        parentId: String? = nil
+        parentId: String? = nil, leaderAgentId: String? = nil
     ) {
         self.id = id
         self.title = title
         self.goal = goal
         self.status = status
         self.parentId = parentId
+        self.leaderAgentId = leaderAgentId
     }
 }
 
@@ -37,6 +39,9 @@ public struct AgentRecord: Codable, Sendable, Identifiable, Equatable {
     public var worktreePath: String?
     public var cwd: String?
     public var turnState: String?
+    public var createdAt: String?
+    public var updatedAt: String?
+    public var completedAt: String?
     public let retiredAt: String?
     public var isRetired: Bool { retiredAt != nil }
 
@@ -53,7 +58,10 @@ public struct AgentRecord: Codable, Sendable, Identifiable, Equatable {
         worktreePath: String? = nil,
         cwd: String? = nil,
         turnState: String? = nil,
-        retiredAt: String? = nil
+        retiredAt: String? = nil,
+        createdAt: String? = nil,
+        updatedAt: String? = nil,
+        completedAt: String? = nil
     ) {
         self.id = id
         self.groupId = groupId
@@ -68,6 +76,9 @@ public struct AgentRecord: Codable, Sendable, Identifiable, Equatable {
         self.cwd = cwd
         self.turnState = turnState
         self.retiredAt = retiredAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.completedAt = completedAt
     }
 }
 
@@ -105,11 +116,19 @@ public struct TaskRecord: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var groupId: String
     public var agentId: String?
+    public var assigneeAgentId: String?
     public var state: String?
+    public var status: String?
     public var title: String?
     public var kind: String?
     public var output: String?
     public var prompt: String?
+    public var createdAt: String?
+    public var startedAt: String?
+    public var submittedAt: String?
+    public var settledAt: String?
+    public var endedAt: String?
+    public var updatedAt: String?
 
     public init(
         id: String,
@@ -119,16 +138,32 @@ public struct TaskRecord: Codable, Sendable, Identifiable, Equatable {
         title: String? = nil,
         kind: String? = nil,
         output: String? = nil,
-        prompt: String? = nil
+        prompt: String? = nil,
+        updatedAt: String? = nil,
+        assigneeAgentId: String? = nil,
+        status: String? = nil,
+        createdAt: String? = nil,
+        startedAt: String? = nil,
+        submittedAt: String? = nil,
+        settledAt: String? = nil,
+        endedAt: String? = nil
     ) {
         self.id = id
         self.groupId = groupId
         self.agentId = agentId
+        self.assigneeAgentId = assigneeAgentId
         self.state = state
+        self.status = status
         self.title = title
         self.kind = kind
         self.output = output
         self.prompt = prompt
+        self.createdAt = createdAt
+        self.startedAt = startedAt
+        self.submittedAt = submittedAt
+        self.settledAt = settledAt
+        self.endedAt = endedAt
+        self.updatedAt = updatedAt
     }
 }
 
@@ -139,12 +174,23 @@ public struct GroupDetail: Codable, Sendable, Equatable {
     public var agents: [AgentRecord]
     public var posts: [PostRecord]
     public var turns: [TaskRecord]
+    public var tasks: [TaskRecord]
+    public var retiredAgentCount: Int?
 
-    public init(group: GroupRecord, agents: [AgentRecord] = [], posts: [PostRecord] = [], turns: [TaskRecord] = []) {
+    public init(
+        group: GroupRecord,
+        agents: [AgentRecord] = [],
+        posts: [PostRecord] = [],
+        turns: [TaskRecord] = [],
+        tasks: [TaskRecord] = [],
+        retiredAgentCount: Int? = nil
+    ) {
         self.group = group
         self.agents = agents
         self.posts = posts
         self.turns = turns
+        self.tasks = tasks
+        self.retiredAgentCount = retiredAgentCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -153,6 +199,43 @@ public struct GroupDetail: Codable, Sendable, Equatable {
         agents = try container.decodeIfPresent([AgentRecord].self, forKey: .agents) ?? []
         posts = try container.decodeIfPresent([PostRecord].self, forKey: .posts) ?? []
         turns = try container.decodeIfPresent([TaskRecord].self, forKey: .turns) ?? []
+        tasks = try container.decodeIfPresent([TaskRecord].self, forKey: .tasks) ?? []
+        retiredAgentCount = try container.decodeIfPresent(Int.self, forKey: .retiredAgentCount)
+    }
+}
+
+public struct RetiredAgentsPage: Codable, Sendable, Equatable {
+    public var agents: [AgentRecord]
+    public var retiredCount: Int?
+    public var total: Int?
+    public var hasMore: Bool?
+    public var nextCursor: String?
+    public var prevCursor: String?
+
+    public init(
+        agents: [AgentRecord] = [],
+        retiredCount: Int? = nil,
+        total: Int? = nil,
+        hasMore: Bool? = nil,
+        nextCursor: String? = nil,
+        prevCursor: String? = nil
+    ) {
+        self.agents = agents
+        self.retiredCount = retiredCount
+        self.total = total
+        self.hasMore = hasMore
+        self.nextCursor = nextCursor
+        self.prevCursor = prevCursor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agents = try container.decodeIfPresent([AgentRecord].self, forKey: .agents) ?? []
+        retiredCount = try container.decodeIfPresent(Int.self, forKey: .retiredCount)
+        total = try container.decodeIfPresent(Int.self, forKey: .total)
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore)
+        nextCursor = try container.decodeIfPresent(String.self, forKey: .nextCursor)
+        prevCursor = try container.decodeIfPresent(String.self, forKey: .prevCursor)
     }
 }
 

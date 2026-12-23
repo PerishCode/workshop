@@ -83,11 +83,14 @@ export async function load(api: WorkshopClient, previous = empty(), active?: str
     tools: { ...previous.tools },
     turns: { ...previous.turns },
     usage: { ...previous.usage },
+    retiredcounts: {},
     turnwindows: {},
     postwindows: {},
   };
   for (const row of details) {
     data.groups.push(row.group);
+    const retired = row.retired_agent_count ?? row.group.retired_agent_count;
+    if (typeof retired === "number") data.retiredcounts[row.group.id] = retired;
     data.agents.push(...row.agents);
     data.leases.push(...row.leases);
     data.posts.push(...row.posts);

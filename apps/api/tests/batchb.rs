@@ -415,7 +415,15 @@ async fn p3_delivery_identity_and_p4_soft_retire() {
     assert_eq!(all_list["agents"].as_array().unwrap().len(), 3);
 
     let detail = send(env.client.get(format!("{}/groups/{gid}", env.api)), 200).await;
-    assert_eq!(detail["agents"].as_array().unwrap().len(), 3);
+    assert_eq!(detail["agents"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["retired_agent_count"], 1);
+    let detail_all = send(
+        env.client
+            .get(format!("{}/groups/{gid}?include_retired=true", env.api)),
+        200,
+    )
+    .await;
+    assert_eq!(detail_all["agents"].as_array().unwrap().len(), 3);
 
     let stop_retire = send(
         env.client

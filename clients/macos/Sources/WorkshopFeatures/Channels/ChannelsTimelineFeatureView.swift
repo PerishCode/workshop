@@ -43,20 +43,16 @@ public struct ChannelsTimelineFeatureView: View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xxs) {
             headerTitleRow
             if let thread = selectedThread {
-                subtitleLabel(thread.secondaryId)
+                ChannelsThreadTagsBar(thread: thread)
             }
         }
     }
 
-    private func subtitleLabel(_ value: String) -> some View {
-        Text(value)
-            .font(WorkshopTokens.Typography.monoSmall)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-    }
-
     private var headerTitleRow: some View {
         HStack(spacing: WorkshopTokens.Spacing.xs) {
+            if let thread = selectedThread {
+                Image(systemName: ChannelsPresentation.threadSymbol(thread)).font(.caption).foregroundStyle(.secondary)
+            }
             Text(selectedThread?.displayTitle ?? selectedChannel?.name ?? "Select a thread")
                 .font(WorkshopTokens.Typography.headline)
                 .lineLimit(1)
@@ -64,6 +60,7 @@ public struct ChannelsTimelineFeatureView: View {
                 CompactBadge("Muted", tone: .warning)
             }
         }
+        .help(selectedThread.map(ChannelsPresentation.threadTooltip) ?? "")
     }
 
     private var rawToggle: some View {

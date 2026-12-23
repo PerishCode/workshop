@@ -107,6 +107,7 @@ fn turn(
         origin: TurnOrigin::Human,
         source_label: None,
         source_ref: None,
+        trigger_task_id: None,
         prompt: String::new(),
         steers: Vec::new(),
         output: String::new(),

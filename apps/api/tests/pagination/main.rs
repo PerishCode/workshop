@@ -163,6 +163,7 @@ fn seed(db: &mut Store) -> (GroupId, AgentId, AgentId, TurnId) {
             origin: TurnOrigin::Human,
             source_label: None,
             source_ref: None,
+            trigger_task_id: None,
             prompt: format!("p-{i}"),
             steers: vec![],
             output: format!("o-{i}-{}", "x".repeat(512)),

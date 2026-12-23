@@ -1,17 +1,5 @@
 use super::*;
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Stepinput {
-    Label(String),
-    Full(Stepdetail),
-}
-#[derive(Deserialize)]
-struct Stepdetail {
-    id: Option<String>,
-    label: String,
-    #[serde(default)]
-    status: StepStatus,
-}
+use notify::{Stepinput, flush_leader_if_queued, normalize_steps};
 #[derive(Deserialize)]
 pub struct Assignment {
     kind: TaskKind,
@@ -60,48 +48,6 @@ pub struct Progress {
 fn clean_note(raw: String) -> Option<String> {
     let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
-}
-fn next_step_id(used: &mut std::collections::HashSet<String>, next: &mut usize) -> String {
-    loop {
-        let candidate = format!("s{}", *next);
-        *next += 1;
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-    }
-}
-fn to_task_step(
-    item: Stepinput,
-    used: &mut std::collections::HashSet<String>,
-    next: &mut usize,
-) -> Api<TaskStep> {
-    let (raw_id, raw_label, status) = match item {
-        Stepinput::Label(l) => (None, l, StepStatus::Pending),
-        Stepinput::Full(d) => (d.id, d.label, d.status),
-    };
-    let label = raw_label.trim().to_string();
-    if label.is_empty() {
-        return Err(Failure(StatusCode::BAD_REQUEST, "empty step label".into()));
-    }
-    let id = match raw_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => id.to_string(),
-        None => next_step_id(used, next),
-    };
-    Ok(TaskStep { id, label, status })
-}
-fn normalize_steps(raw: Vec<Stepinput>) -> Api<Vec<TaskStep>> {
-    let mut used = std::collections::HashSet::new();
-    for item in &raw {
-        if let Stepinput::Full(d) = item
-            && let Some(id) = d.id.as_deref().map(str::trim).filter(|s| !s.is_empty())
-        {
-            used.insert(id.to_string());
-        }
-    }
-    let mut next = 1usize;
-    raw.into_iter()
-        .map(|item| to_task_step(item, &mut used, &mut next))
-        .collect()
 }
 pub(super) fn kind_slug(kind: TaskKind) -> &'static str {
     match kind {
@@ -392,7 +338,7 @@ pub async fn transition(
             None
         };
         let submitted = next == Submitted;
-        let settled_agent = if matches!(next, Settled | Cancelled) && !t.keep_agent {
+        let settled_agent = if matches!(updated.status, Settled | Cancelled) && !t.keep_agent {
             Some(task.assignee_agent_id)
         } else {
             None
@@ -405,18 +351,19 @@ pub async fn transition(
         app.emit(&db, Some(id), EventPayload::TaskChanged(updated.clone()))?;
         (updated, wake, submitted, retired, settled_agent)
     };
+    let wake_targets = wake
+        .as_ref()
+        .map(|(_, targets, _, _)| targets.clone())
+        .unwrap_or_default();
     if let Some((post, targets, materials, notice)) = wake {
         enqueue_wake(&app, id, &post, targets, materials, notice).await;
     }
+    if matches!(next, Submitted | Cancelled | Verified | Settled | Rejected) {
+        flush_leader_if_queued(&app, id, &wake_targets).await;
+    }
     if let Some(aid) = settled_agent {
-        let _ = crate::routes::agent::prune::retire_finished(
-            &app,
-            id,
-            aid,
-            "auto-retired on task settlement",
-            true,
-        )
-        .await;
+        let _ = crate::routes::agent::reaper::try_retire_on_settle(&app, id, aid, Clock::now_utc())
+            .await;
     }
     let auto_settled = retired.is_some();
     if let Some(scout_agent) = retired {
@@ -480,5 +427,10 @@ pub async fn progress(
     task.updated_at = now;
     db.progress_task(&task, expected)?;
     app.emit(&db, Some(id), EventPayload::TaskChanged(task.clone()))?;
+    let is_blocked = task.phase == TaskPhase::Blocked;
+    drop(db);
+    if is_blocked {
+        flush_leader_if_queued(&app, id, &[]).await;
+    }
     Ok(Json(json!({"task": task})))
 }

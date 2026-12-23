@@ -71,6 +71,7 @@ async fn mark_chat_negative(app: &App, channel_id: ChannelId, chat_id: &str, now
         peer_name: None,
         fetched_at: None,
         negative_until: Some(rfc3339(now + NEGATIVE_TTL)),
+        tags: Vec::new(),
     };
     let db = app.db.lock().await;
     let _ = db.upsert_channel_chat(&entry);
@@ -332,6 +333,7 @@ pub async fn resolve_chat(app: &App, channel: &Channel, chat_id: &str, targets: 
             peer_name,
             fetched_at: Some(rfc3339(now)),
             negative_until: None,
+            tags: Vec::new(),
         };
         let db = app.db.lock().await;
         let _ = db.upsert_channel_chat(&entry);

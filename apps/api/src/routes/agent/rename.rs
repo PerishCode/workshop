@@ -66,3 +66,24 @@ pub async fn rename(
     )?;
     Ok(Json(json!({"agent": agent})))
 }
+
+#[derive(Deserialize)]
+pub struct Tags {
+    tags: Vec<String>,
+}
+
+pub async fn tags(
+    State(app): State<App>,
+    mode: Mode,
+    Path((id, aid)): Path<(GroupId, AgentId)>,
+    Json(input): Json<Tags>,
+) -> Api {
+    let db = app.db.lock().await;
+    mode.operator_or_leader(&db, id)?;
+    let mut a = agent(&db, id, aid)?;
+    a.tags = replace_user_tags(&a.tags, input.tags)
+        .map_err(|e| Failure(StatusCode::BAD_REQUEST, e.to_string()))?;
+    db.update_agent(&a)?;
+    app.emit(&db, Some(id), EventPayload::AgentChanged(a.clone()))?;
+    Ok(Json(json!({"agent": a})))
+}

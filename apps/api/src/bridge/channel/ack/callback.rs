@@ -2,7 +2,7 @@ use crate::{App, Clock, EventPayload, Store, inbox};
 use std::collections::HashSet;
 use workshop_core::{
     Agent, AgentId, ChannelId, Dispatch, DispatchId, DispatchStatus, GroupId, IngressId,
-    InteractionId, Post, PostId, PostOrigin,
+    InteractionId, ItemLane, Post, PostId, PostOrigin, Turn,
 };
 
 #[derive(Clone, Debug)]
@@ -63,6 +63,104 @@ fn resolve_channel_id(db: &Store, ingress_id: IngressId) -> Option<ChannelId> {
         .map(|event| event.channel_id)
 }
 
+pub(crate) fn has_open_siblings(
+    db: &Store,
+    target_group_id: GroupId,
+    dispatch_id: Option<DispatchId>,
+) -> bool {
+    let items = db.list_items(target_group_id).unwrap_or_default();
+    let tagged = dispatch_id.is_some_and(|did| items.iter().any(|i| i.dispatch_id == Some(did)));
+    let open_item = items.iter().any(|i| {
+        i.lane != ItemLane::Done
+            && (!tagged || dispatch_id.is_none_or(|d| i.dispatch_id == Some(d)))
+    });
+    if open_item {
+        return true;
+    }
+    let Some(did) = dispatch_id else {
+        return false;
+    };
+    let Some(ingress_id) = db
+        .get_dispatch(did)
+        .ok()
+        .flatten()
+        .and_then(|d| d.source_ingress_id)
+    else {
+        return false;
+    };
+    db.list_dispatches_for_ingress(ingress_id)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|d| d.id != did && d.status == DispatchStatus::Delivered && d.completed_at.is_none())
+}
+
+pub(crate) fn should_wake_kind(
+    db: &Store,
+    kind: &str,
+    target_group_id: GroupId,
+    dispatch_id: Option<DispatchId>,
+) -> bool {
+    match kind {
+        "dispatched" | "progress" => false,
+        "item_done" | "item_integrated" => !has_open_siblings(db, target_group_id, dispatch_id),
+        _ => true,
+    }
+}
+
+fn is_channel_wake_turn(turn: &Turn) -> bool {
+    let label = turn.source_label.as_deref().unwrap_or("");
+    label.contains("Ingress Callback")
+        || turn.prompt.contains("[Ingress Callback ")
+        || turn.prompt.contains("<workshop-ingress")
+        || turn.prompt.contains("channel_id=")
+}
+
+fn tool_is_channel_action(tool: &str, detail: &str) -> bool {
+    let combined = format!("{tool} {detail}").to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "channel reply",
+        "channel send",
+        "channel draft",
+        "channel deliver",
+        "channel react",
+        "channel intake",
+        "secretary dispatch",
+        "interact create",
+        "interact resolve",
+        "interact escalate",
+        "interact defer",
+        "task create",
+        "task assign",
+        "task submit",
+        "task verify",
+    ];
+    PATTERNS.iter().any(|p| combined.contains(p))
+}
+
+pub(crate) fn classify_channel_wake_action(turn: &Turn) -> Option<bool> {
+    if !is_channel_wake_turn(turn) {
+        return None;
+    }
+    Some(
+        turn.tools
+            .iter()
+            .any(|t| tool_is_channel_action(&t.tool, &t.detail)),
+    )
+}
+
+pub(crate) fn annotate_turn_action(turn: &Turn) {
+    let Some(acted) = classify_channel_wake_action(turn) else {
+        return;
+    };
+    crate::bridge::log::log_line(
+        "channel",
+        &format!(
+            "channel_wake_outcome turn_id={} agent_id={} group_id={} action={acted} zero_action={}",
+            turn.id, turn.agent_id, turn.group_id, !acted
+        ),
+    );
+}
+
 fn callback_stage(kind: &str, has_interaction: bool) -> Option<&'static str> {
     if has_interaction || matches!(kind, "blocked" | "decide" | "awaiting_confirm") {
         Some(super::STAGE_AWAITING_CONFIRM)
@@ -118,7 +216,19 @@ pub(crate) async fn on_dispatch_callback(
         else {
             continue;
         };
-        let wake_target = wake_id.filter(|aid| woken_in_batch.insert(*aid));
+        let target_group_id = db
+            .get_dispatch(item.dispatch_id)
+            .ok()
+            .flatten()
+            .map(|d| d.target_group_id);
+        let allow_wake = target_group_id
+            .map(|tgid| should_wake_kind(&db, kind, tgid, Some(item.dispatch_id)))
+            .unwrap_or(!matches!(kind, "dispatched" | "progress"));
+        let wake_target = if allow_wake {
+            wake_id.filter(|aid| woken_in_batch.insert(*aid))
+        } else {
+            None
+        };
         let body = callback_body(kind, channel_id, &item, summary);
         let Ok(post) = db.append_post(Post {
             id: PostId::new(),

@@ -247,15 +247,22 @@ pub fn build_intake_card(intake: &ChannelIntake) -> Value {
     form_elements.push(json!({
         "tag": "button", "name": "intake_submit", "type": "primary", "form_action_type": "submit",
         "text": plain(INTAKE_SUBMIT_LABEL),
-        "value": {"intake_id": iid, "op": "submit", "nonce": intake.action_nonce}
+        "behaviors": [{"type": "callback", "value": {"intake_id": iid, "op": "submit", "nonce": intake.action_nonce}}]
     }));
     elements.push(json!({"tag": "form", "name": "intake_form", "elements": form_elements}));
     elements.push(json!({
         "tag": "button", "name": "intake_cancel", "type": "danger",
         "text": plain(INTAKE_CANCEL_LABEL),
-        "value": {"intake_id": iid, "op": "cancel", "nonce": intake.action_nonce}
+        "behaviors": [{"type": "callback", "value": {"intake_id": iid, "op": "cancel", "nonce": intake.action_nonce}}]
     }));
     frame(&intake.title, "indigo", &intake.title, elements)
+}
+
+pub fn callback_ack_data() -> String {
+    base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        json!({"toast": {"type": "info", "content": "已收到，正在处理..."}}).to_string(),
+    )
 }
 
 pub fn build_submitted_card(
@@ -441,7 +448,7 @@ mod tests {
         let body = card["body"]["elements"].as_array().unwrap();
         let cancel = body
             .iter()
-            .find(|e| e["tag"] == "button" && e["value"]["op"] == "cancel")
+            .find(|e| e["tag"] == "button" && e["behaviors"][0]["value"]["op"] == "cancel")
             .unwrap();
         assert!(
             card["schema"] == "2.0"
@@ -451,6 +458,7 @@ mod tests {
         assert!(
             card.to_string().contains("expires_at")
                 && cancel["text"]["content"] == INTAKE_CANCEL_LABEL
+                && cancel.get("value").is_none()
         );
         assert!(
             body.iter()

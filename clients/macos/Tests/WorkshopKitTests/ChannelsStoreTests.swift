@@ -198,4 +198,105 @@ struct ChannelsStoreTests {
         #expect(recorder.seen.contains { $0.contains("include_ephemeral=true") })
         #expect(store.foldedTimeline.map(\.id) == ["e1", "m1"])
     }
+
+    @Test func threadTagsDefaultSearchAndNoiseTagFiltering() throws {
+        let missingTagsJSON = #"{"chat_id":"chat-no-tags","chat_type":"group","chat_name":"Ops Room"}"#
+        let noTags = try makeDecoder().decode(ChannelThreadSummary.self, from: Data(missingTagsJSON.utf8))
+        #expect(noTags.tags.isEmpty)
+        #expect(noTags.isGroup == true)
+
+        let taggedJSON =
+            #"{"chat_id":"p2p:peer-1","chat_type":"p2p","peer_name":"Alice Example","tags":["triage","release"]}"#
+        let tagged = try makeDecoder().decode(ChannelThreadSummary.self, from: Data(taggedJSON.utf8))
+        #expect(tagged.tags == ["triage", "release"])
+        #expect(tagged.isGroup == false)
+
+        let threads = [
+            ChannelThreadSummary(
+                chatId: "chat-1",
+                chatType: "group",
+                chatName: "Platform Core",
+                peerProfile: PersonProfileSummary(handle: "sam", name: "Sam Example", domains: ["infra"]),
+                tags: ["ops", "oncall"]
+            ),
+            ChannelThreadSummary(
+                chatId: "chat-2",
+                chatType: "p2p",
+                peerName: "Jordan Example",
+                tags: ["design"]
+            ),
+        ]
+        #expect(ChannelTimelineHelper.filterThreads(threads, by: .all, query: "platform").map(\.chatId) == ["chat-1"])
+        #expect(ChannelTimelineHelper.filterThreads(threads, by: .all, query: "infra").map(\.chatId) == ["chat-1"])
+        #expect(ChannelTimelineHelper.filterThreads(threads, by: .all, query: "#oncall").map(\.chatId) == ["chat-1"])
+        #expect(ChannelTimelineHelper.filterThreads(threads, by: .all, tag: "design").map(\.chatId) == ["chat-2"])
+
+        let noisyItem = ChannelTimelineItem(
+            id: "msg-9",
+            kind: "inbound",
+            disposition: "delivered",
+            senderId: "sender-alpha",
+            riskFlags: ["inbound", "woke", "sent", "text", "post", "interactive", "yellow:credential"],
+            createdAt: "2026-12-23T09:42:15Z"
+        )
+        #expect(ChannelTimelineHelper.highSignalFlags(for: noisyItem) == ["yellow:credential"])
+        #expect(ChannelTimelineHelper.abnormalDisposition(for: noisyItem) == nil)
+        #expect(ChannelTimelineHelper.shortTimestamp(noisyItem.createdAt) == "09:42")
+        #expect(noisyItem.idTooltip.contains("sender-alpha"))
+        #expect(noisyItem.idTooltip.contains("msg-9"))
+
+        let quarantinedItem = ChannelTimelineItem(id: "msg-q", kind: "outbound", disposition: "quarantined")
+        #expect(ChannelTimelineHelper.abnormalDisposition(for: quarantinedItem) == "quarantined")
+    }
+
+    @Test @MainActor func threadQueryEncodingAndTagsPatchRollback() async throws {
+        let recorder = RequestRecorder()
+        let toggle = PatchToggle()
+        let taggedThreadsJSON =
+            #"{"channel_id":"ch1","threads":[{"chat_id":"chat-a","chat_type":"group","chat_name":"Room A","tags":["ops"]}],"next_cursor":null,"has_more":false}"#
+        let client = makeStubClient { req in
+            recorder.record(req)
+            let url = req.url!
+            if url.path == "/api/v1/channels/ch1/threads", req.httpMethod == "GET" {
+                return stubJSON(url, taggedThreadsJSON)
+            }
+            if url.path == "/api/v1/channels/ch1/threads/chat-a/tags", req.httpMethod == "PATCH" {
+                let fail = toggle.shouldFail
+                let status = fail ? 404 : 200
+                let body = fail ? #"{"error":"not_found"}"# : #"{"chat_id":"chat-a","tags":["ops","priority"]}"#
+                return stubJSON(url, body, status: status)
+            }
+            return handleChannelRequest(req)
+        }
+        let store = ChannelsStore(client: client)
+        await store.loadChannels()
+
+        await store.toggleTagFilter("#ops")
+        #expect(store.activeTagFilter == "ops")
+        #expect(recorder.seen.contains { $0.contains("tag=ops") })
+
+        store.setSearchQuery("Room")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(recorder.seen.contains { $0.contains("q=Room") })
+
+        await store.addTag("priority", to: "chat-a")
+        #expect(store.threads.first?.tags == ["ops", "priority"])
+        #expect(recorder.body(for: "PATCH /api/v1/channels/ch1/threads/chat-a/tags").contains("priority"))
+        #expect(store.tagError == nil)
+
+        toggle.shouldFail = true
+        await store.addTag("broken", to: "chat-a")
+        #expect(store.threads.first?.tags == ["ops", "priority"])
+        #expect(store.tagError != nil)
+    }
+}
+
+private final class PatchToggle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    var shouldFail: Bool {
+        get { lock.withLock { flag } }
+        set { lock.withLock { flag = newValue } }
+    }
 }

@@ -4,6 +4,7 @@ pub(crate) mod deputy;
 pub(crate) mod guidance;
 mod manage;
 pub(crate) mod prune;
+pub(crate) mod reaper;
 pub(crate) mod rename;
 pub(crate) mod routing;
 pub(in crate::routes) mod worktree;
@@ -131,16 +132,7 @@ pub async fn list(
 ) -> Api {
     let db = app.db.lock().await;
     mode.read_scope(&db, id)?;
-    let mut items = db.list_agents(id)?;
-    match q.status.as_deref() {
-        Some("active") => items.retain(|a| !a.is_retired()),
-        Some("retired") => items.retain(Agent::is_retired),
-        Some("all") => {}
-        Some(_) => return Err(StatusCode::BAD_REQUEST.into()),
-        None if !q.include_retired.unwrap_or(false) => items.retain(|a| !a.is_retired()),
-        None => {}
-    }
-    crate::routes::system::page::agents_response(items, &q.page)
+    reaper::list_agents(&db, id, q)
 }
 #[derive(Clone, Deserialize)]
 pub struct Spawn {
@@ -488,13 +480,4 @@ pub(crate) async fn bind_resume(app: &App, mut a: Agent, thread_ref: Option<Stri
 }
 
 #[cfg(test)]
-mod tests {
-    use super::bound_turn_state;
-    use workshop_core::TurnState;
-
-    #[test]
-    fn bound_turn_state_matches_inbox() {
-        assert_eq!(bound_turn_state(false), TurnState::Completed);
-        assert_eq!(bound_turn_state(true), TurnState::Queued);
-    }
-}
+mod tests;

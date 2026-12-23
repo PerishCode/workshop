@@ -354,6 +354,7 @@ mod tests {
             origin: TurnOrigin::Human,
             source_label: None,
             source_ref: None,
+            trigger_task_id: None,
             prompt: "Direct chat prompt".into(),
             steers: vec![TurnSteer {
                 id: TurnId::new().to_string(),

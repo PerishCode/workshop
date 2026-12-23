@@ -124,7 +124,7 @@ fn climb(app: &App, db: &Store, mut item: Interaction, now: Clock) -> Option<Wak
         hold(app, db, item, now);
         return None;
     };
-    item.target = target;
+    item.target = target.clone();
     item.holder_group_id = holder;
     if target == InteractionTarget::Operator {
         item.on_timeout = TimeoutPolicy::Hold;

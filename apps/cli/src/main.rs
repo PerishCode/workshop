@@ -93,6 +93,8 @@ enum Action {
     Browser {
         #[arg(long, global = true)]
         profile: Option<String>,
+        #[arg(long, global = true)]
+        hijack_operator_browser: bool,
         #[command(subcommand)]
         command: Browser,
     },
@@ -251,23 +253,24 @@ async fn run(cli: &Cli) -> Result {
         Open { no_open } => open_browser(cli, *no_open),
         Browser {
             profile: None,
+            hijack_operator_browser: _,
             command: commands::Browser::Setup { no_open },
         } => commands::browser::setup(&dir, &cli.api_url, *no_open),
         Browser {
             profile: None,
+            hijack_operator_browser: _,
             command: commands::Browser::Profile(profile),
         } => commands::browser::profile(&dir, profile),
         Browser {
             profile: Some(name),
+            hijack_operator_browser,
             command,
-        } => {
-            commands::browser::preflight(&dir, name)?;
-            match command {
-                commands::Browser::Setup { no_open } => setup_browser(&dir, &cli.api_url, *no_open),
-                commands::Browser::Profile(profile) => commands::browser::profile(&dir, profile),
-                command => execute_browser(cli, &dir, command).await,
-            }
-        }
+        } => execute_profiled_browser(cli, &dir, name, command, *hijack_operator_browser).await,
+        Browser {
+            profile: None,
+            hijack_operator_browser,
+            command,
+        } => execute_browser(cli, &dir, command, None, *hijack_operator_browser).await,
         Dispatch(args) => project::execute_dispatch(&client::Client::new(cli, &dir)?, args).await,
         Settle(args) => project::execute_settle(&client::Client::new(cli, &dir)?, args).await,
         Integrate(args) => project::execute_integrate(&client::Client::new(cli, &dir)?, args).await,
@@ -281,8 +284,36 @@ async fn run(cli: &Cli) -> Result {
 fn setup_browser(dir: &Path, url: &str, no_open: bool) -> Result {
     commands::browser::setup(dir, url, no_open)
 }
-async fn execute_browser(cli: &Cli, dir: &Path, command: &commands::Browser) -> Result {
-    commands::browser::execute(&client::Client::new(cli, dir)?, command).await
+async fn execute_browser(
+    cli: &Cli,
+    dir: &Path,
+    command: &commands::Browser,
+    profile: Option<&str>,
+    hijack_operator_browser: bool,
+) -> Result {
+    let agent = cli.token.as_deref().is_some_and(|token| !token.is_empty());
+    commands::browser::execute_guarded(
+        &client::Client::new(cli, dir)?,
+        command,
+        profile,
+        hijack_operator_browser,
+        agent,
+    )
+    .await
+}
+async fn execute_profiled_browser(
+    cli: &Cli,
+    dir: &Path,
+    name: &str,
+    command: &commands::Browser,
+    hijack_operator_browser: bool,
+) -> Result {
+    commands::browser::preflight(dir, name)?;
+    match command {
+        commands::Browser::Setup { no_open } => setup_browser(dir, &cli.api_url, *no_open),
+        commands::Browser::Profile(profile) => commands::browser::profile(dir, profile),
+        command => execute_browser(cli, dir, command, Some(name), hijack_operator_browser).await,
+    }
 }
 fn open_browser(cli: &Cli, no_open: bool) -> Result {
     let url = cli.api_url.trim_end_matches('/');

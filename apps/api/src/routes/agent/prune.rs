@@ -1,14 +1,19 @@
 use super::*;
 use serde::Deserialize;
 
+pub(crate) fn is_exempt_from_reap(agent: &Agent) -> bool {
+    agent.is_leader()
+        || !agent.is_worker()
+        || agent.tags.iter().any(|tag| {
+            tag.starts_with("secretary:")
+                || tag == "resident"
+                || tag == "persistent"
+                || tag == "standing"
+        })
+}
+
 pub(crate) fn is_ephemeral_leaf(agent: &Agent) -> bool {
-    !agent.is_retired()
-        && !agent.is_leader()
-        && agent.is_worker()
-        && !agent
-            .tags
-            .iter()
-            .any(|tag| tag.starts_with("secretary:") || tag == "persistent" || tag == "standing")
+    !agent.is_retired() && !is_exempt_from_reap(agent)
 }
 
 pub(crate) fn is_finished_leaf(
@@ -48,7 +53,7 @@ fn prune_checkout(
     super::super::group::retire::try_prune(path, base, integrated)
 }
 
-async fn run_prune(
+pub(super) async fn run_prune(
     path: std::path::PathBuf,
     base: String,
     integrated: bool,
@@ -72,7 +77,7 @@ async fn mark_checkout(
     app.emit(&db, Some(id), EventPayload::CheckoutChanged(checkout))
 }
 
-async fn fallback_prune(path: std::path::PathBuf) -> Api<String> {
+pub(super) async fn fallback_prune(path: std::path::PathBuf) -> Api<String> {
     match run_prune(path, String::new(), false).await? {
         super::super::group::retire::PruneOutcome::Retired { .. } => Ok("removed".into()),
         super::super::group::retire::PruneOutcome::Retain(reason) => {
@@ -81,7 +86,7 @@ async fn fallback_prune(path: std::path::PathBuf) -> Api<String> {
     }
 }
 
-async fn finish_checkout(
+pub(super) async fn finish_checkout(
     app: &App,
     id: GroupId,
     checkout: Checkout,
@@ -221,68 +226,4 @@ pub async fn endpoint(
     Ok(Json(
         json!({"pruned": pruned, "skipped_count": skipped, "dry_run": input.dry_run}),
     ))
-}
-
-async fn reap(app: &App, group: GroupId, item: &Agent) -> bool {
-    retire_finished(
-        app,
-        group,
-        item.id,
-        "idle leaf reclaimed (no open work)",
-        true,
-    )
-    .await
-    .is_ok()
-}
-
-async fn post_reaped(app: &App, group: GroupId, names: &[String]) {
-    let mut db = app.db.lock().await;
-    let body = format!(
-        "Reaped {} finished leaf session(s): {}",
-        names.len(),
-        names.join(", ")
-    );
-    let _ = board::system_post(
-        app,
-        &mut db,
-        group,
-        "session_reaped",
-        body,
-        vec![],
-        vec![],
-        vec![],
-    );
-}
-
-pub(crate) async fn tick(app: &App) {
-    let raw = std::env::var("WORKSHOP_LEAF_REAP_GRACE_SECS").unwrap_or_else(|_| "600".into());
-    if raw == "off" {
-        return;
-    }
-    let grace = raw.parse::<i64>().unwrap_or(600).max(0);
-    let groups = match app.db.lock().await.list_groups() {
-        Ok(groups) => groups,
-        Err(_) => return,
-    };
-    for group in groups
-        .into_iter()
-        .filter(|group| group.retired_at.is_none())
-    {
-        let agents = match app.db.lock().await.list_agents(group.id) {
-            Ok(items) => items,
-            Err(_) => continue,
-        };
-        let mut names = Vec::new();
-        for item in agents {
-            let eligible = match app.db.lock().await {
-                db => is_finished_leaf(&db, &app.inbox, &item, grace).unwrap_or(false),
-            };
-            if eligible && reap(app, group.id, &item).await {
-                names.push(item.name);
-            }
-        }
-        if !names.is_empty() {
-            post_reaped(app, group.id, &names).await;
-        }
-    }
 }

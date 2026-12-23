@@ -17,26 +17,37 @@ pub fn default_interact_ttl() -> u64 {
     INTERACT_TTL_DEFAULT
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InteractionTarget {
     Leader,
     Secretary,
-    #[serde(
-        rename = "hanyuanxi#human",
-        alias = "hanyuanxi",
-        alias = "human",
-        alias = "operator"
-    )]
     Operator,
+    External(String),
+}
+
+impl serde::Serialize for InteractionTarget {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::External(value) => value,
+            _ => self.as_str(),
+        })
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for InteractionTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 impl InteractionTarget {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Leader => "leader",
             Self::Secretary => "secretary",
             Self::Operator => HUMAN_TAG,
+            Self::External(value) => value,
         }
     }
 }
@@ -58,6 +69,8 @@ impl std::str::FromStr for InteractionTarget {
             Ok(Self::Secretary)
         } else if is_human_mention(key) {
             Ok(Self::Operator)
+        } else if key.starts_with("channel:") {
+            Ok(Self::External(key.to_string()))
         } else {
             Err(format!("invalid interaction target: {s}"))
         }

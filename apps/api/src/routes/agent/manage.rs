@@ -42,25 +42,7 @@ fn mark_retired(
     board::system_post(app, db, id, "session_retired", body, vec![], vec![], vec![])?;
     Ok(updated)
 }
-#[derive(Deserialize)]
-pub struct Tags {
-    tags: Vec<String>,
-}
-pub async fn tags(
-    State(app): State<App>,
-    mode: Mode,
-    Path((id, aid)): Path<(GroupId, AgentId)>,
-    Json(input): Json<Tags>,
-) -> Api {
-    let db = app.db.lock().await;
-    mode.operator_or_leader(&db, id)?;
-    let mut a = agent(&db, id, aid)?;
-    a.tags = replace_user_tags(&a.tags, input.tags)
-        .map_err(|e| Failure(StatusCode::BAD_REQUEST, e.to_string()))?;
-    db.update_agent(&a)?;
-    app.emit(&db, Some(id), EventPayload::AgentChanged(a.clone()))?;
-    Ok(Json(json!({"agent": a})))
-}
+pub use super::rename::tags;
 #[derive(Deserialize)]
 pub struct Rebind {
     template_id: Option<TemplateId>,
@@ -252,7 +234,17 @@ pub struct Delivery {
     pub origin: TurnOrigin,
     pub source_label: Option<String>,
     pub source_ref: Option<String>,
+    pub trigger_task_id: Option<TaskId>,
     pub steer: bool,
+}
+fn resolve_trigger_task(delivery: &Delivery) -> Option<TaskId> {
+    delivery.trigger_task_id.or_else(|| {
+        delivery
+            .source_ref
+            .as_deref()
+            .and_then(|r| r.strip_prefix("task:"))
+            .and_then(|raw| raw.parse().ok())
+    })
 }
 #[derive(Deserialize)]
 pub struct Prompt {
@@ -265,6 +257,7 @@ fn push_steer(open: &mut Turn, delivery: &Delivery) {
         open.origin = delivery.origin;
         open.source_label = delivery.source_label.clone();
         open.source_ref = delivery.source_ref.clone();
+        open.trigger_task_id = resolve_trigger_task(delivery).or(open.trigger_task_id);
         open.prompt = delivery.display.clone();
         return;
     }
@@ -308,6 +301,7 @@ fn record_prompt(
         origin: delivery.origin,
         source_label: delivery.source_label.clone(),
         source_ref: delivery.source_ref.clone(),
+        trigger_task_id: resolve_trigger_task(delivery),
         prompt: delivery.display.clone(),
         steers: Vec::new(),
         output: String::new(),
@@ -439,6 +433,7 @@ pub async fn prompt(
         origin,
         source_label,
         source_ref: None,
+        trigger_task_id: None,
         steer: input.steer,
     };
     let state = deliver_prompt(&app, id, aid, delivery).await?;

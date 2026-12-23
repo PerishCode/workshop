@@ -141,6 +141,8 @@ pub struct ThreadSummary {
     pub active_live_stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_status: Option<ThreadLiveStatus>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -55,6 +55,7 @@ pub(super) fn show(
     turns_limit: Option<usize>,
     include_material_refs: bool,
     compact: bool,
+    include_retired: bool,
 ) -> Api {
     let group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let posts = db.list_posts_page(id, None, None, posts_limit.unwrap_or(5).min(5))?;
@@ -62,12 +63,13 @@ pub(super) fn show(
     let all = db.list_agents(id)?;
     let total_agents = all.len();
     let active_agents = all.iter().filter(|a| !a.is_retired()).count();
+    let retired_agent_count = total_agents.saturating_sub(active_agents);
     let agents: Vec<Value> = all
         .into_iter()
-        .filter(|a| !a.is_retired())
+        .filter(|a| include_retired || !a.is_retired())
         .take(5)
         .map(|a| {
-            json!({"id":a.id,"name":line(&a.name, 48),"model":line(&a.model, 48),"tier":a.tier,"turn_state":a.turn_state,"tags":a.tags.iter().take(8).map(|tag| line(tag, 32)).collect::<Vec<_>>()})
+            json!({"id":a.id,"name":line(&a.name, 48),"model":line(&a.model, 48),"tier":a.tier,"turn_state":a.turn_state,"retired_at":a.retired_at.map(stamp),"tags":a.tags.iter().take(8).map(|tag| line(tag, 32)).collect::<Vec<_>>()})
         })
         .collect();
     let all_tasks = db.list_tasks(id)?;
@@ -147,6 +149,7 @@ pub(super) fn show(
         "group": {"id":group.id,"title":line(&group.title, 80),"kind":group.status,"parent_group_id":group.parent_group_id,"leader_agent_id":group.leader_agent_id,"charter_rev":db.get_charter()?.rev,"bylaws_rev":group.bylaws_rev,"labels":group.labels,"scope":group.scope.as_deref().map(|v| if compact { line(v, 120) } else { v.to_string() }),"scope_bytes":group.scope.as_deref().map_or(0, str::len),"last_human_at":last_human_at,"created_at":stamp(group.created_at),"retired_at":group.retired_at.map(stamp),"goal":group.goal.as_deref().map(|v| if compact { line(v, 120) } else { v.to_string() }),"goal_preview":group.goal.as_deref().map(|v| line(v, 120)),"goal_bytes":group.goal.as_deref().map_or(0, str::len),"charter_bytes":db.get_charter()?.body.len(),"bylaws_bytes":group.goal.as_deref().map_or(0, str::len)},
         "children": children,
         "agents": agents,
+        "retired_agent_count": retired_agent_count,
         "tasks": tasks,
         "materials": material_refs,
         "posts": posts_out,

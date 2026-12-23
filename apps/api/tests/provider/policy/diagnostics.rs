@@ -185,7 +185,12 @@ async fn p85_scout_auto_settle_retires_and_wakes_leader() {
     assert!(submitted["task"]["settled_at"].is_string());
     let detail = env
         .send(
-            authed(&env, Method::GET, &format!("groups/{gid}"), &leader_tok),
+            authed(
+                &env,
+                Method::GET,
+                &format!("groups/{gid}?include_retired=true"),
+                &leader_tok,
+            ),
             200,
         )
         .await;

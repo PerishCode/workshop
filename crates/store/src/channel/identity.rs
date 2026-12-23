@@ -67,6 +67,13 @@ fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bo
     Ok(false)
 }
 
+pub(crate) fn ensure_chat_tags(tx: &Connection) -> rusqlite::Result<()> {
+    if has_column(tx, "channel_chats", "tags_json")? {
+        return Ok(());
+    }
+    tx.execute_batch("ALTER TABLE channel_chats ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';")
+}
+
 pub fn migrate(tx: &Connection) -> rusqlite::Result<()> {
     tx.execute_batch(LIVE_SCHEMA)?;
     if !has_column(tx, "channel_deliveries", "delivery_kind")? {
@@ -136,6 +143,7 @@ fn decode_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelChat> {
         peer_name: row.get(5)?,
         fetched_at: row.get(6)?,
         negative_until: row.get(7)?,
+        tags: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
     })
 }
 
@@ -188,7 +196,7 @@ impl Store {
     ) -> Result<Option<ChannelChat>> {
         self.0
             .query_row(
-                "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until FROM channel_chats WHERE channel_id=? AND chat_id=?",
+                "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until,tags_json FROM channel_chats WHERE channel_id=? AND chat_id=?",
                 params![channel_id.to_string(), chat_id],
                 decode_chat,
             )
@@ -198,7 +206,7 @@ impl Store {
 
     pub fn list_channel_chats(&self, channel_id: ChannelId) -> Result<Vec<ChannelChat>> {
         let mut stmt = self.0.prepare(
-            "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until FROM channel_chats WHERE channel_id=?",
+            "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until,tags_json FROM channel_chats WHERE channel_id=?",
         )?;
         let rows = stmt.query_map([channel_id.to_string()], decode_chat)?;
         rows.collect::<rusqlite::Result<_>>().map_err(Into::into)

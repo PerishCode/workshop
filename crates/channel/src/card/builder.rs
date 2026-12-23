@@ -171,12 +171,12 @@ fn build_card_inner(
                 "content": opt.label
             },
             "type": opt.style.as_feishu(),
-            "value": {
+            "behaviors": [{"type": "callback", "value": {
                 "interaction_id": interaction_id.to_string(),
                 "action_nonce": action_nonce,
                 "field": opt.field,
                 "choice": opt.value
-            }
+            }}]
         }));
     }
     Ok(FeishuCard {

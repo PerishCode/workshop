@@ -273,6 +273,7 @@ mod tests {
             origin: TurnOrigin::Human,
             source_label: Some("Operator".into()),
             source_ref: None,
+            trigger_task_id: None,
             steer: false,
         };
         let app2 = app.clone();
@@ -339,6 +340,7 @@ while True:
             origin: TurnOrigin::Human,
             source_label: Some("Operator".into()),
             source_ref: None,
+            trigger_task_id: None,
             steer: false,
         };
         routes::agent::deliver_prompt(&app, gid, aid, delivery)
@@ -457,16 +459,8 @@ while True:
         );
         let mut rx = app.bus.subscribe();
         inbox::flush(&app, leased).await;
-        assert_eq!(
-            app.db
-                .lock()
-                .await
-                .get_agent(leased)
-                .unwrap()
-                .unwrap()
-                .turn_state,
-            TurnState::Completed
-        );
+        let state = app.db.lock().await.get_agent(leased).unwrap().unwrap();
+        assert_eq!(state.turn_state, TurnState::Completed);
         let event = rx.try_recv().unwrap();
         assert!(matches!(
             event.payload,
@@ -474,26 +468,10 @@ while True:
                 if a.id == leased && a.turn_state == TurnState::Completed
         ));
         inbox::settle_empty_queued(&app, queued.1).await;
-        assert_eq!(
-            app.db
-                .lock()
-                .await
-                .get_agent(queued.1)
-                .unwrap()
-                .unwrap()
-                .turn_state,
-            TurnState::Queued
-        );
+        let state = app.db.lock().await.get_agent(queued.1).unwrap().unwrap();
+        assert_eq!(state.turn_state, TurnState::Queued);
         upgrade::recover(app.clone(), None).await;
-        assert_eq!(
-            app.db
-                .lock()
-                .await
-                .get_agent(detached)
-                .unwrap()
-                .unwrap()
-                .turn_state,
-            TurnState::Completed
-        );
+        let state = app.db.lock().await.get_agent(detached).unwrap().unwrap();
+        assert_eq!(state.turn_state, TurnState::Completed);
     }
 }

@@ -109,19 +109,19 @@ fn card_builder_projects_non_secret_interaction_and_verifies_callback() {
     let elements = card.body["elements"].as_array().unwrap();
     let approve_btn = elements
         .iter()
-        .find(|e| e["tag"] == "button" && e["value"]["choice"] == "approve")
+        .find(|e| e["tag"] == "button" && e["behaviors"][0]["value"]["choice"] == "approve")
         .unwrap();
     assert_eq!(
-        approve_btn["value"]["interaction_id"],
+        approve_btn["behaviors"][0]["value"]["interaction_id"],
         interaction.id.to_string()
     );
-    assert_eq!(approve_btn["value"]["action_nonce"], nonce);
+    assert_eq!(approve_btn["behaviors"][0]["value"]["action_nonce"], nonce);
 
     let event = json!({
         "callback_id": "cb_1",
         "operator": {"open_id": "ou_operator"},
         "context": {"open_message_id": "om_card_9"},
-        "action": { "value": approve_btn["value"] }
+        "action": { "value": approve_btn["behaviors"][0]["value"] }
     });
     let callback_payload = json!({ "header": {"event_id": "evt_1"}, "event": event });
     let raw = serde_json::to_vec(&callback_payload).unwrap();

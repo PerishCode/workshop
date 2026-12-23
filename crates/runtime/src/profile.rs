@@ -2,6 +2,8 @@ use std::{collections::BTreeMap, env, fs, path::PathBuf};
 use workshop_core::{EnvEntry, HarnessKind};
 
 pub const DEFAULT_AGY_COMPACT: &str = "180K";
+pub const NON_LEAF_AGY_COMPACT: &str = "120K";
+pub const NON_LEAF_COMPACT_TOKENS: u64 = 120_000;
 
 pub fn path() -> Option<PathBuf> {
     if let Some(custom) = env::var_os("WORKSHOP_PROFILE")
@@ -227,6 +229,13 @@ mod tests {
             agy_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
             Some(&(DEFAULT_AGY_COMPACT.into(), "default".into()))
         );
+        let non_leaf_default =
+            resolve_from_default(HarnessKind::Antigravity, None, Some(NON_LEAF_AGY_COMPACT));
+        assert_eq!(
+            non_leaf_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+            Some(&("120K".into(), "default".into()))
+        );
+        assert_eq!(NON_LEAF_COMPACT_TOKENS, 120_000);
         assert!(resolve_from(HarnessKind::Codex, None).is_empty());
 
         let sample = r#"
@@ -240,6 +249,15 @@ WORKSHOP_LEASE_TOKEN=spoofed
         let agy = resolve_from(HarnessKind::Antigravity, Some(sample));
         assert_eq!(
             agy.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+            Some(&("240K".into(), "profile".into()))
+        );
+        let non_leaf_override = resolve_from_default(
+            HarnessKind::Antigravity,
+            Some(sample),
+            Some(NON_LEAF_AGY_COMPACT),
+        );
+        assert_eq!(
+            non_leaf_override.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
             Some(&("240K".into(), "profile".into()))
         );
         assert_eq!(

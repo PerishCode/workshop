@@ -6,7 +6,7 @@ mod ops;
 mod telemetry;
 
 use crate::store::*;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, HashMap};
 use time::OffsetDateTime;
 use workshop_core::*;
@@ -149,18 +149,29 @@ fn tier_order(key: &str) -> u8 {
     }
 }
 
+pub(crate) fn migrate_turns(tx: &Connection) -> rusqlite::Result<()> {
+    match tx.execute("ALTER TABLE turns ADD COLUMN trigger_task_id TEXT", []) {
+        Ok(_) => {}
+        Err(err) if err.to_string().contains("duplicate column name") => {}
+        Err(err) => return Err(err),
+    }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_turns_trigger_task ON turns(trigger_task_id);")
+}
+
 impl Store {
     pub fn create_turn(&self, item: &Turn) -> Result<()> {
-        changed(
-            self.0
-                .execute("INSERT INTO turns(data) VALUES (?)", [json(item)?])?,
-        )
+        let trigger = item.trigger_task_id.map(|id| id.to_string());
+        changed(self.0.execute(
+            "INSERT INTO turns(data, trigger_task_id) VALUES (?, ?)",
+            params![json(item)?, trigger],
+        )?)
     }
 
     pub fn update_turn(&self, item: &Turn) -> Result<()> {
+        let trigger = item.trigger_task_id.map(|id| id.to_string());
         changed(self.0.execute(
-            "UPDATE turns SET data=? WHERE id=?",
-            params![json(item)?, item.id.to_string()],
+            "UPDATE turns SET data=?, trigger_task_id=? WHERE id=?",
+            params![json(item)?, trigger, item.id.to_string()],
         )?)
     }
 

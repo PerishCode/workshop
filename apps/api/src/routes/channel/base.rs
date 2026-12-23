@@ -14,7 +14,6 @@ use axum::{
 };
 use serde::Deserialize;
 use workshop_channel::DeliveryAction;
-
 pub(super) fn prepare_outbound(
     channel: &Channel,
     action: DeliveryAction,
@@ -98,7 +97,6 @@ pub(super) fn prepare_outbound(
         value => value,
     }
 }
-
 pub(super) fn resolve_footer_meta(
     mode: &Mode,
     db: &Store,
@@ -117,7 +115,6 @@ pub(super) fn resolve_footer_meta(
         .map(|event| (Clock::now_utc() - event.created_at).whole_seconds().max(0) as u64);
     (actor, elapsed)
 }
-
 fn transform_message(
     channel: &Channel,
     msg_type: String,
@@ -313,10 +310,12 @@ pub fn router() -> Router<App> {
         .route("/channels/overview", get(metrics::overview))
         .route("/channels/{id}/threads", get(metrics::threads))
         .route("/channels/{id}/threads/{chat_id}", get(metrics::thread))
+        .route(
+            "/channels/{id}/threads/{chat_id}/tags",
+            patch(metrics::set_thread_tags),
+        )
         .route("/channels/{id}/callback", post(callback::callback))
-        .route("/channels/{id}/intakes", post(callback::intake::create))
-        .route("/channels/{id}/intakes/{iid}", get(callback::intake::show))
-        .route("/channels/intakes/{iid}", get(callback::intake::show_any))
+        .merge(callback::intake::router())
         .route(
             "/channels/{id}/feishu/auth/status",
             get(callback::auth::status),

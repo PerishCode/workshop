@@ -39,6 +39,17 @@ impl Store {
         )
     }
 
+    pub fn get_intake_by_interaction(
+        &self,
+        interaction_id: workshop_core::InteractionId,
+    ) -> Result<Option<ChannelIntake>> {
+        one(
+            &self.0,
+            "SELECT data FROM channel_intakes WHERE interaction_id=? LIMIT 1",
+            [interaction_id.to_string()],
+        )
+    }
+
     pub fn get_intake_by_message(
         &self,
         channel_id: ChannelId,

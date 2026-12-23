@@ -78,3 +78,14 @@ Security invariants:
 - `/open-apis/auth`, `/open-apis/authen`, `/open-apis/application`, and `/open-apis/security_and_compliance` are permanently hard-blocked for all callers including Operator.
 - `--as user` writes are non-delegable and return `403 user_identity_write_non_delegable` for deputies, workers, and business groups, recording a `channel_security_events` alert.
 - Every broker allow and deny decision is persisted in SQLite (`channel_broker_audits`) without echoing tokens or secrets.
+
+## Thread Tags & Search
+
+```sh
+workshop channel thread list <channel> [--q <keyword>] [--tag <tag>] [--limit 50]
+workshop channel threads <channel> [--q <keyword>] [--tag <tag>] [--limit 50]
+workshop channel thread tag <channel> <chat_id> --set release,oncall
+workshop channel thread tag <channel> <chat_id> --add qa --remove release
+```
+
+`--tag` matches thread `tags` and P2P `peer_profile.domains` case-insensitively. `--q` matches `chat_id`, `chat_name`, `peer_name`, `tags`, and P2P `peer_profile` (`name`, `handle`, `domains`). Both filters can be combined with AND semantics.

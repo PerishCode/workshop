@@ -244,6 +244,8 @@ pub struct ChannelChat {
     pub peer_name: Option<String>,
     pub fetched_at: Option<String>,
     pub negative_until: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelProjection {

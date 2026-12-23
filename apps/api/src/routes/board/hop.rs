@@ -26,6 +26,7 @@ pub(crate) fn above(db: &Store, group: &Group) -> Api<Hop> {
 pub(crate) fn next_hop(db: &Store, item: &Interaction) -> Api<Option<Hop>> {
     match item.target {
         InteractionTarget::Operator => Ok(None),
+        InteractionTarget::External(_) => Ok(None),
         InteractionTarget::Secretary => Ok(Some((InteractionTarget::Operator, None))),
         InteractionTarget::Leader => {
             let holder = item.holder_group_id.unwrap_or(item.source_group_id);
@@ -81,6 +82,7 @@ pub(crate) fn can_act(mode: &Mode, db: &Store, item: &Interaction) -> Api<()> {
     }
     match item.target {
         InteractionTarget::Operator => Err(StatusCode::FORBIDDEN.into()),
+        InteractionTarget::External(_) => Ok(()),
         InteractionTarget::Secretary => mode.secretary_executive(db).map(|_| ()),
         InteractionTarget::Leader => {
             let holder = item.holder_group_id.ok_or(StatusCode::FORBIDDEN)?;
@@ -103,6 +105,7 @@ pub(crate) fn visible(mode: &Mode, db: &Store, item: &Interaction) -> Api<bool> 
 pub(crate) fn holder_agent(db: &Store, item: &Interaction) -> Api<Option<(GroupId, AgentId)>> {
     let group_id = match item.target {
         InteractionTarget::Operator => return Ok(None),
+        InteractionTarget::External(_) => return Ok(None),
         InteractionTarget::Secretary => db.get_secretary_config()?.group_id,
         InteractionTarget::Leader => item.holder_group_id,
     };

@@ -21,9 +21,9 @@ pub use intake::{
     INTAKE_CANCEL_LABEL, INTAKE_CANCELLED_BANNER, INTAKE_EXPIRED_BANNER, INTAKE_SUBMIT_LABEL,
     INTAKE_SUBMITTED_BANNER, INTAKE_TTL_DEFAULT, INTAKE_TTL_MAX, INTAKE_TTL_MIN, IntakeOp,
     ParsedIntakeAction, build_cancelled_card, build_expired_card, build_intake_card,
-    build_submitted_card, format_deadline, intake_json_schema, is_valid_field_key,
-    parse_field_spec, parse_intake_callback, render_intake_template, sha256_full_digest,
-    sha256_short_tag, validate_field_specs, validate_public_key,
+    build_submitted_card, callback_ack_data, format_deadline, intake_json_schema,
+    is_valid_field_key, parse_field_spec, parse_intake_callback, render_intake_template,
+    sha256_full_digest, sha256_short_tag, validate_field_specs, validate_public_key,
 };
 pub use plain::{
     append_card_footer, build_auto_footer, notation_footer, plain_with_footer, preview_summary,

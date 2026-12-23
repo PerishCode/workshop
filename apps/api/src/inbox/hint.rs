@@ -133,6 +133,7 @@ async fn deliver_hint(app: &App, group_id: GroupId, agent_id: AgentId, message: 
         origin: TurnOrigin::System,
         source_label: Some("idle_hint".into()),
         source_ref: None,
+        trigger_task_id: None,
         steer: false,
     };
     if routes::agent::deliver_prompt(app, group_id, agent_id, delivery)

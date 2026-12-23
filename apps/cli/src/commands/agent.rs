@@ -22,6 +22,12 @@ pub enum Agent {
         #[arg(long, conflicts_with = "all")]
         retired: bool,
         #[serde(skip)]
+        #[arg(long, conflicts_with = "retired")]
+        include_retired: bool,
+        #[serde(skip)]
+        #[arg(long, value_parser = ["active", "retired", "all"])]
+        status: Option<String>,
+        #[serde(skip)]
         #[arg(long)]
         brief: bool,
         #[serde(skip)]
@@ -277,7 +283,7 @@ async fn history(c: &Client, target: &Target, limit: Option<usize>) -> Result {
     let aid = resolve_agent(c, target.group, &target.agent).await?;
     let detail = c
         .get(&format!(
-            "groups/{}?turns_limit=0&posts_limit=0",
+            "groups/{}?turns_limit=0&posts_limit=0&include_retired=true",
             target.group
         ))
         .await?;
@@ -339,20 +345,24 @@ pub async fn execute(c: &Client, a: &Agent) -> Result {
             group,
             all,
             retired,
+            include_retired,
+            status,
             brief,
             page,
         } => {
-            let status = if *all {
-                "all"
+            let mut params = Vec::new();
+            if let Some(value) = status {
+                params.push(format!("status={value}"));
+            } else if *all {
+                params.push("status=all".into());
             } else if *retired {
-                "retired"
+                params.push("status=retired".into());
+            } else if *include_retired {
+                params.push("include_retired=true".into());
             } else {
-                "active"
-            };
-            let url = page.path(
-                &format!("groups/{group}/agents"),
-                vec![format!("status={status}")],
-            );
+                params.push("status=active".into());
+            }
+            let url = page.path(&format!("groups/{group}/agents"), params);
             let mut reply = c.get(&url).await?;
             if *brief {
                 strip_agent_context(&mut reply);

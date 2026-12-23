@@ -216,6 +216,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         guard isInbound else { return nil }
         return ChannelTimelineHelper.inboundSecondaryId(for: self)
     }
+
+    public var idTooltip: String {
+        ChannelTimelineHelper.itemIdTooltip(for: self)
+    }
 }
 
 public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {

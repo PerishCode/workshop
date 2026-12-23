@@ -272,6 +272,7 @@ async fn inspect_on_agent_idle_records_material_and_retires_inspector() {
         origin: TurnOrigin::System,
         source_label: None,
         source_ref: None,
+        trigger_task_id: None,
         prompt: "inspect".into(),
         steers: vec![],
         output: "## Findings\n- Missing error code on timeout path".into(),
@@ -462,22 +463,22 @@ async fn non_leaf_debounces_agent_wakes_and_flushes_human_or_leaf_immediately() 
         let hp = append_origin_post(&mut db, group.id, PostOrigin::Human, HUMAN_HANDLE);
         (leader, deputy, worker, ap, hp)
     };
-    let win = Duration::from_millis(90);
+    let cfg = coalesce::Config::window_only(Duration::from_millis(90));
     let enq = |aid, seq| {
         app.inbox
             .enqueue(aid, sample_item(group.id, seq, Instant::now()), vec![])
     };
     enq(leader.id, agent_post.seq);
-    flush_window(&app, leader.id, win).await;
+    flush_config(&app, leader.id, cfg).await;
     assert!(app.inbox.has_items(leader.id) && app.inbox.arm_timer(leader.id).is_none());
     enq(deputy.id, agent_post.seq);
-    flush_window(&app, deputy.id, win).await;
+    flush_config(&app, deputy.id, cfg).await;
     assert!(app.inbox.has_items(deputy.id));
     enq(leader.id, human_post.seq);
-    flush_window(&app, leader.id, win).await;
+    flush_config(&app, leader.id, cfg).await;
     assert!(!app.inbox.has_items(leader.id));
     enq(worker.id, agent_post.seq);
-    flush_window(&app, worker.id, win).await;
+    flush_config(&app, worker.id, cfg).await;
     assert!(!app.inbox.has_items(worker.id));
     tokio::time::sleep(Duration::from_millis(140)).await;
     assert!(!app.inbox.has_items(deputy.id));

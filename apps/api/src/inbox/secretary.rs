@@ -222,6 +222,7 @@ pub async fn tick_wakes_and_dispatches(app: &App) {
             origin: TurnOrigin::System,
             source_label: Some("scheduled_wake".into()),
             source_ref: Some(alarm.id.to_string()),
+            trigger_task_id: None,
             steer: false,
         };
         drop(db);

@@ -414,7 +414,19 @@ async fn group_reorder_retire_guard_and_hint_settings() {
     assert_eq!(retired["group"]["hint_muted"], true);
     assert!(retired["group"]["retired_at"].is_string());
 
-    let detail = api_call(&c, &api2, "GET", &format!("/groups/{g1}"), None, None, 200).await;
+    let active_detail = api_call(&c, &api2, "GET", &format!("/groups/{g1}"), None, None, 200).await;
+    assert!(active_detail["agents"].as_array().unwrap().is_empty());
+    assert!(active_detail["retired_agent_count"].as_u64().unwrap() >= 2);
+    let detail = api_call(
+        &c,
+        &api2,
+        "GET",
+        &format!("/groups/{g1}?include_retired=true"),
+        None,
+        None,
+        200,
+    )
+    .await;
     assert!(
         detail["agents"]
             .as_array()

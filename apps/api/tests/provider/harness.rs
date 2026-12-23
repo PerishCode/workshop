@@ -123,6 +123,9 @@ pub(crate) fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 pub(crate) fn setup_env() -> Env {
+    setup_env_with(&[])
+}
+pub(crate) fn setup_env_with(extra: &[(&str, &str)]) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let state = root.join("state");
@@ -156,6 +159,9 @@ pub(crate) fn setup_env() -> Env {
         .args(["--bind", &format!("127.0.0.1:{port}")])
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    for (key, value) in extra {
+        cmd.env(key, value);
+    }
     let mut child = cmd.spawn().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let mut origin = String::new();

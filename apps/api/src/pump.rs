@@ -105,7 +105,10 @@ async fn handle_event(app: &App, event: Event) {
     if app.inbox.has_items(agent_id) {
         tokio::spawn(async move { inbox::flush(&app, agent_id).await });
     } else {
-        tokio::spawn(async move { inbox::secretary::on_agent_idle(&app, agent_id).await });
+        tokio::spawn(async move {
+            inbox::secretary::on_agent_idle(&app, agent_id).await;
+            bridge::compact::maybe_trigger_milestone(&app, agent_id).await;
+        });
     }
 }
 fn spawn_lane(app: &App, tasks: &mut tokio::task::JoinSet<()>) -> mpsc::UnboundedSender<Event> {
@@ -176,6 +179,7 @@ fn close_open_turn(
     };
     open.ended_at = Some(now);
     open.ops_summary = Some(db.summarize_turn_ops(lease.id, open.started_at, now)?);
+    crate::bridge::channel::ack::callback::annotate_turn_action(&open);
     if open_failed && open.error.is_none() {
         let fallback = || "runtime session exited unexpectedly".into();
         open.error = Some(
@@ -247,6 +251,7 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
                 origin: TurnOrigin::System,
                 source_label: None,
                 source_ref: None,
+                trigger_task_id: None,
                 prompt: String::new(),
                 steers: Vec::new(),
                 output: String::new(),
@@ -271,6 +276,7 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
     if terminal(state) {
         turn.ended_at = Some(now);
         turn.ops_summary = Some(db.summarize_turn_ops(lease.id, turn.started_at, now)?);
+        crate::bridge::channel::ack::callback::annotate_turn_action(&turn);
     }
     db.update_turn(&turn)?;
     Ok(turn)

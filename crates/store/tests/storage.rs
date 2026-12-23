@@ -245,6 +245,7 @@ fn metrics() {
         origin: TurnOrigin::Human,
         source_label: Some("Operator".into()),
         source_ref: None,
+        trigger_task_id: None,
         prompt: "Check cache isolation".into(),
         steers: vec![],
         output: "Verified cold start.".into(),
@@ -483,8 +484,7 @@ fn project_v8_migration_and_crud() {
     db.create_checkout(&checkout).unwrap();
 
     let detached = db.delete_item(g.id, i2.id).unwrap();
-    assert_eq!(detached.len(), 1);
-    assert_eq!(detached[0].item_id, None);
+    assert_eq!((detached.len(), detached[0].item_id), (1, None));
     assert_eq!(db.get_checkout(checkout.id).unwrap().unwrap().item_id, None);
 
     let i3 = db.create_item(mk_item("Third")).unwrap();

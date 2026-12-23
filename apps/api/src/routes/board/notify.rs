@@ -1,6 +1,83 @@
 use super::task::kind_slug;
 use super::*;
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Stepinput {
+    Label(String),
+    Full(Stepdetail),
+}
+
+#[derive(Deserialize)]
+pub(super) struct Stepdetail {
+    id: Option<String>,
+    label: String,
+    #[serde(default)]
+    status: StepStatus,
+}
+
+fn next_step_id(used: &mut std::collections::HashSet<String>, next: &mut usize) -> String {
+    loop {
+        let candidate = format!("s{}", *next);
+        *next += 1;
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
+fn to_task_step(
+    item: Stepinput,
+    used: &mut std::collections::HashSet<String>,
+    next: &mut usize,
+) -> Api<TaskStep> {
+    let (raw_id, raw_label, status) = match item {
+        Stepinput::Label(l) => (None, l, StepStatus::Pending),
+        Stepinput::Full(d) => (d.id, d.label, d.status),
+    };
+    let label = raw_label.trim().to_string();
+    if label.is_empty() {
+        return Err(Failure(StatusCode::BAD_REQUEST, "empty step label".into()));
+    }
+    let id = match raw_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => id.to_string(),
+        None => next_step_id(used, next),
+    };
+    Ok(TaskStep { id, label, status })
+}
+
+pub(super) fn normalize_steps(raw: Vec<Stepinput>) -> Api<Vec<TaskStep>> {
+    let mut used = std::collections::HashSet::new();
+    for item in &raw {
+        if let Stepinput::Full(d) = item
+            && let Some(id) = d.id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        {
+            used.insert(id.to_string());
+        }
+    }
+    let mut next = 1usize;
+    raw.into_iter()
+        .map(|item| to_task_step(item, &mut used, &mut next))
+        .collect()
+}
+
+pub(super) async fn flush_leader_if_queued(app: &App, id: GroupId, skip: &[AgentId]) {
+    let leader = app
+        .db
+        .lock()
+        .await
+        .get_group(id)
+        .ok()
+        .flatten()
+        .and_then(|g| g.leader_agent_id);
+    if let Some(lid) = leader
+        && !skip.contains(&lid)
+        && app.inbox.has_items(lid)
+    {
+        inbox::flush(app, lid).await;
+    }
+}
+
 pub(super) fn settled(db: &Store, group_id: GroupId, task_id: TaskId) -> Api<Option<Task>> {
     Ok(db
         .get_task(task_id)?

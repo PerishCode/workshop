@@ -53,6 +53,7 @@ workshop channel intake create <channel> \
 Field specs follow `<key>:<text|secret|public_key|select[(opt1|opt2)]>:<label>[:required]`. API JSON requests (`POST /channels/{id}/intakes`) also accept an explicit `fields` array with `options`.
 
 - **Mandatory Cancel**: Every intake card includes both `提交并密封` (`submit`) and `取消` (`cancel`); Cancel cannot be disabled.
+- Cancel an intake from the CLI with `workshop channel intake cancel <intake_id> [--channel <channel>]`.
 - **Hard TTL**: `ttl_secs` is bounded to `60..=3600` (default `900`) and `on_timeout` is locked to `expire` (no `hold`).
 - **Authorized single-use**: Only `target_open_id` may submit or cancel. Invalid `public_key` values (must be single-line `ssh-ed25519`, `ecdsa-sha2-*`, `ssh-rsa`, or `sk-ssh-*`) return an error toast without destroying the card.
 - **Terminal overwrite**: `submitted`, `cancelled`, and `expired` (including the 0-token watchdog) patch the card in place, destroying all form inputs. Submitted secret fields display only `[SEALED · sha256:<8hex>…]`.

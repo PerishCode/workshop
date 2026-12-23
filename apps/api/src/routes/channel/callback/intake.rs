@@ -2,6 +2,7 @@ use super::*;
 use crate::bridge::channel::{ack, im};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -43,6 +44,23 @@ pub struct CreateIntake {
 
 fn bad(msg: impl Into<String>) -> Failure {
     Failure(StatusCode::BAD_REQUEST, msg.into())
+}
+
+fn emit_interaction_changed(app: &App, db: &Store, interaction: &Interaction) -> Api<()> {
+    app.emit(
+        db,
+        Some(interaction.source_group_id),
+        EventPayload::InteractionChanged(interaction.clone()),
+    )
+}
+
+pub fn router() -> axum::Router<App> {
+    axum::Router::new()
+        .route("/channels/{id}/intakes", post(create))
+        .route("/channels/{id}/intakes/{iid}", get(show))
+        .route("/channels/{id}/intakes/{iid}/cancel", post(cancel))
+        .route("/channels/intakes/{iid}", get(show_any))
+        .route("/channels/intakes/{iid}/cancel", post(cancel_any))
 }
 
 fn generate_nonce() -> Api<String> {
@@ -140,7 +158,7 @@ pub async fn create(
             task_id: None,
             dispatch_id: None,
             material_id: None,
-            target: InteractionTarget::Operator,
+            target: InteractionTarget::External(format!("channel:{channel_id}:{target_open_id}")),
             holder_group_id: None,
             route: InteractionRoute::Direct,
             priority: InteractionPriority::High,
@@ -260,6 +278,91 @@ pub async fn show_any(State(app): State<App>, mode: Mode, Path(iid): Path<Intake
         .get_interaction(intake.interaction_id)?
         .is_some_and(|item| item.secret_burned);
     Ok(Json(json!({"intake": intake.sanitized(burned)})))
+}
+
+pub async fn cancel_linked_intake(app: &App, interaction_id: InteractionId) -> Api<()> {
+    let db = app.db.lock().await;
+    let intake = db.get_intake_by_interaction(interaction_id)?;
+    drop(db);
+    if let Some(intake) = intake {
+        let _ = cancel_intake(app, intake).await?;
+    }
+    Ok(())
+}
+
+async fn cancel_intake(app: &App, intake: ChannelIntake) -> Api<Response> {
+    let now = Clock::now_utc();
+    {
+        let mut db = app.db.lock().await;
+        let Some(mut current) = db.get_intake(intake.id)? else {
+            return Err(StatusCode::NOT_FOUND.into());
+        };
+        if current.status == IntakeStatus::Pending {
+            current.status = IntakeStatus::Cancelled;
+            current.action_nonce.clear();
+            current.resolved_at = Some(now);
+            current.updated_at = now;
+            db.update_intake(&current)?;
+            if let Some(mut interaction) = db.get_interaction(current.interaction_id)? {
+                db.delete_interaction_secret(interaction.id)?;
+                interaction.status = InteractionStatus::Cancelled;
+                interaction.secret_burned = true;
+                interaction.resolved_by = Some("cancel".into());
+                interaction.resolved_at = Some(now);
+                interaction.updated_at = now;
+                db.update_interaction(&interaction)?;
+                emit_interaction_changed(app, &db, &interaction)?;
+            }
+            current
+        } else {
+            current
+        }
+    };
+    let db = app.db.lock().await;
+    let current = db.get_intake(intake.id)?.ok_or(StatusCode::NOT_FOUND)?;
+    drop(db);
+    if current.message_id.is_some() {
+        let db = app.db.lock().await;
+        if let Some(channel) = db.get_channel(current.channel_id)? {
+            drop(db);
+            ack::intake::patch_intake_card(
+                app,
+                &current,
+                "cancelled",
+                workshop_channel::build_cancelled_card(&current.title),
+            )
+            .await;
+            let _ = channel;
+        }
+    }
+    Ok(Json(json!({"intake": current.sanitized(true)})).into_response())
+}
+
+pub async fn cancel(
+    State(app): State<App>,
+    mode: Mode,
+    Path((channel_id, iid)): Path<(ChannelId, IntakeId)>,
+) -> Api<Response> {
+    let db = app.db.lock().await;
+    outbound(&mode, &db)?;
+    let intake = db
+        .get_intake(iid)?
+        .filter(|item| item.channel_id == channel_id)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    drop(db);
+    cancel_intake(&app, intake).await
+}
+
+pub async fn cancel_any(
+    State(app): State<App>,
+    mode: Mode,
+    Path(iid): Path<IntakeId>,
+) -> Api<Response> {
+    let db = app.db.lock().await;
+    outbound(&mode, &db)?;
+    let intake = db.get_intake(iid)?.ok_or(StatusCode::NOT_FOUND)?;
+    drop(db);
+    cancel_intake(&app, intake).await
 }
 
 async fn handle_action(app: &App, channel_id: ChannelId, payload: &Value) -> Api<Response> {

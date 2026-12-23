@@ -153,3 +153,33 @@ export function secrettitle(badge: Sealedsecret): string {
   const state = badge.burned ? "burned" : `active until ${badge.expires_at}`;
   return `${badge.key} (sha256:${badge.sha256_prefix}) · ${state}`;
 }
+
+export function directionlabel(item: Channelthreaditem): string {
+  if (item.kind === "inbound") return "Incoming";
+  if (item.kind === "security") return "Safety alert";
+  return actorkind(item) === "user" ? "User-Delegated Reply" : "Bot Reply";
+}
+
+export function outcomelabel(item: Channelthreaditem): string {
+  if (item.kind === "security") {
+    const rule = securityrule(item) ?? item.code ?? item.rule_id;
+    return rule ? `Blocked by safety check (${rule})` : "Blocked by safety check";
+  }
+  const state = (item.disposition ?? item.status ?? "").trim().toLowerCase();
+  if (state === "quarantined") return "Quarantined";
+  if (state === "applied" || state === "sent" || state === "delivered") return "Delivered";
+  if (state === "failed") return "Delivery failed";
+  if (state === "unknown") return "Delivery status unknown";
+  if (state === "pending" || state === "queued") return "Pending delivery";
+  if (item.disposition || item.status) return item.disposition ?? item.status ?? "Recorded";
+  return "Recorded";
+}
+
+export function outcometone(item: Channelthreaditem): "ok" | "warn" | "danger" | "neutral" {
+  if (item.kind === "security") return "danger";
+  const state = (item.disposition ?? item.status ?? "").trim().toLowerCase();
+  if (state === "quarantined") return "warn";
+  if (state === "failed" || state === "unknown") return "danger";
+  if (state === "applied" || state === "sent" || state === "delivered") return "ok";
+  return "neutral";
+}

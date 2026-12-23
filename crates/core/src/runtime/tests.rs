@@ -63,8 +63,14 @@ fn turn_steer_roundtrip_and_legacy_defaults() {
     let mut turn: Turn = serde_json::from_value(legacy).unwrap();
     assert!(turn.steers.is_empty());
     assert_eq!(turn.origin, TurnOrigin::Human);
+    assert!(turn.trigger_task_id.is_none());
     assert_eq!(turn.stdout_bytes, 0);
     assert!(turn.tool_outputs.is_empty());
+
+    let trigger_id = TaskId::new();
+    let encoded_none = serde_json::to_value(&turn).unwrap();
+    assert!(encoded_none.get("trigger_task_id").is_none());
+    turn.trigger_task_id = Some(trigger_id);
 
     turn.stdout_bytes = 4096;
     turn.tool_outputs.push(ToolOutput {
@@ -91,6 +97,7 @@ fn turn_steer_roundtrip_and_legacy_defaults() {
     assert_eq!(decoded.steers[0].tool_index, 2);
     assert_eq!(decoded.steers[0].output_offset, Some(7));
     assert_eq!(decoded.prompt, "Initial prompt");
+    assert_eq!(decoded.trigger_task_id, Some(trigger_id));
     assert_eq!(decoded.stdout_bytes, 4096);
     assert_eq!(decoded.tool_outputs.len(), 1);
     assert_eq!(decoded.tool_outputs[0].tool, "commandExecution");

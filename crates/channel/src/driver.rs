@@ -298,14 +298,25 @@ where
     let Some(payload) = fragments.insert(id, frame.seq_id, index, sum, data) else {
         return Ok(());
     };
+    let is_card = frame
+        .headers
+        .iter()
+        .any(|header| header.key == "type" && header.value == "card")
+        || std::str::from_utf8(&payload)
+            .is_ok_and(|value| value.contains("\"event_type\":\"card.action.trigger\""));
     let mut ack = frame;
-    ack.payload = serde_json::to_vec(&serde_json::json!({"code": 200, "headers": {}, "data": ""}))?;
+    let data = is_card
+        .then(crate::card::callback_ack_data)
+        .unwrap_or_default();
+    ack.payload =
+        serde_json::to_vec(&serde_json::json!({"code": 200, "headers": {}, "data": data}))?;
     ack.payload_encoding = "json".into();
     socket
         .send(Message::Binary(ack.encode_to_vec().into()))
         .await?;
     emit_parsed(spec, tx, &payload)
 }
+
 fn emit_parsed(
     spec: &ChannelRuntimeSpec,
     tx: &mpsc::UnboundedSender<HostEvent>,

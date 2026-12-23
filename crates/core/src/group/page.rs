@@ -160,8 +160,17 @@ pub fn paginate_by_id<T>(
     id_of: impl Fn(&T) -> Uuid,
     matches: impl Fn(&T, &str) -> bool,
 ) -> Result<(Vec<T>, PageMeta), PageError> {
+    paginate_by_id_limit(items, query, query.effective_limit(), id_of, matches)
+}
+
+pub fn paginate_by_id_limit<T>(
+    items: Vec<T>,
+    query: &PageQuery,
+    limit: usize,
+    id_of: impl Fn(&T) -> Uuid,
+    matches: impl Fn(&T, &str) -> bool,
+) -> Result<(Vec<T>, PageMeta), PageError> {
     let (before, after) = query.parsed_cursors()?;
-    let limit = query.effective_limit();
     let needle = query.needle();
     let mut filtered: Vec<T> = match needle.as_deref() {
         Some(n) => items.into_iter().filter(|item| matches(item, n)).collect(),

@@ -95,7 +95,6 @@ $effect(() => {
 });
 
 let activeagents = $derived(detail.agents.filter((row) => !row.retired_at));
-let retiredagents = $derived(detail.agents.filter((row) => !!row.retired_at));
 let streaming = $derived(activeagents.filter((row) => active(row.turn_state)).length);
 let activecheckouts = $derived(
   detail.checkouts.filter((row) => row.state === "active" || row.state === "verified").length,
@@ -233,7 +232,7 @@ let moreitems = $derived([
     <Card compact mark={erroragents.length ? "danger" : streaming ? "ok" : "neutral"}>
       <Text kind="label">Crew</Text>
       <Text kind="metric">{activeagents.length}</Text>
-      <Text kind="muted">{streaming} live · {retiredagents.length} retired</Text>
+      <Text kind="muted">{streaming} live</Text>
     </Card>
     <Card compact mark="accent">
       <Line flow="fold" justify="space-between" gap="0.3rem">

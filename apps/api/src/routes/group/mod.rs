@@ -409,6 +409,7 @@ pub async fn create(
                 origin,
                 source_label,
                 source_ref: None,
+                trigger_task_id: None,
                 steer: false,
             };
             agents::deliver_prompt(&app, g.id, bound.agent.id, delivery).await?;
@@ -440,6 +441,8 @@ pub struct ShowQuery {
     slim: bool,
     #[serde(default)]
     include_materials: bool,
+    #[serde(default)]
+    include_retired: bool,
     full: Option<bool>,
 }
 pub async fn show(
@@ -452,12 +455,18 @@ pub async fn show(
     mode.read_scope(&db, id)?;
     let compact = q.full == Some(false);
     if q.brief || compact {
-        return brief::show(&db, id, q.posts_limit, q.turns_limit, !q.brief, compact);
+        return brief::show(
+            &db,
+            id,
+            q.posts_limit,
+            q.turns_limit,
+            !q.brief,
+            compact,
+            q.include_retired,
+        );
     }
-    let turns_limit = q.turns_limit.unwrap_or(20).min(100);
-    let posts_limit = q.posts_limit.unwrap_or(50).min(200);
-    let turns = db.list_turns_page(id, None, None, None, turns_limit)?;
-    let posts = db.list_posts_page(id, None, None, posts_limit)?;
+    let turns = db.list_turns_page(id, None, None, None, q.turns_limit.unwrap_or(20).min(100))?;
+    let posts = db.list_posts_page(id, None, None, q.posts_limit.unwrap_or(50).min(200))?;
     let leases: Vec<Lease> = db
         .list_leases(id)?
         .into_iter()
@@ -467,11 +476,12 @@ pub async fn show(
         })
         .filter(|l| q.full == Some(true) || !q.slim || l.active)
         .collect();
-    let agents = db
-        .list_agents(id)?
+    let all_agents = db.list_agents(id)?;
+    let retired_agent_count = all_agents.iter().filter(|a| a.is_retired()).count();
+    let agents: Vec<Agent> = all_agents
         .into_iter()
-        .filter(|a| q.full == Some(true) || !q.slim || !a.is_retired())
-        .collect::<Vec<_>>();
+        .filter(|a| q.include_retired || !a.is_retired())
+        .collect();
     let materials = brief::materials(&db, id, q.slim, q.full == Some(true), q.include_materials)?;
     let mut group = serde_json::to_value(db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?).unwrap();
     group["last_human_at"] = db
@@ -479,20 +489,12 @@ pub async fn show(
         .map(rfc3339)
         .map_or(Value::Null, |value| json!(value));
     Ok(Json(json!({
-        "group": group,
-        "children": db.list_child_groups(id)?,
-        "agents": agents,
-        "leases": leases,
-        "posts": posts.items,
-        "cursors": db.list_cursors(id)?,
-        "materials": materials,
-        "tasks": db.list_tasks(id)?,
-        "turns": turns.items,
-        "turns_has_older": turns.has_older,
-        "turns_oldest_cursor": turns.oldest_cursor,
-        "turns_newest_cursor": turns.newest_cursor,
-        "posts_has_older": posts.has_older,
-        "posts_oldest_cursor": posts.oldest_cursor,
+        "group": group, "children": db.list_child_groups(id)?, "agents": agents,
+        "retired_agent_count": retired_agent_count, "leases": leases, "posts": posts.items,
+        "cursors": db.list_cursors(id)?, "materials": materials, "tasks": db.list_tasks(id)?,
+        "turns": turns.items, "turns_has_older": turns.has_older,
+        "turns_oldest_cursor": turns.oldest_cursor, "turns_newest_cursor": turns.newest_cursor,
+        "posts_has_older": posts.has_older, "posts_oldest_cursor": posts.oldest_cursor,
         "posts_newest_cursor": posts.newest_cursor,
     })))
 }

@@ -301,6 +301,7 @@ fn seed_usage_turn(env: &Env, gid: &str, aid: &str, lid: &str, usage: TokenUsage
         origin: TurnOrigin::Human,
         source_label: None,
         source_ref: None,
+        trigger_task_id: None,
         prompt: "work".into(),
         steers: Vec::new(),
         output: String::new(),

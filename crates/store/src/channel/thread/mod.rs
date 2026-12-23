@@ -1,5 +1,7 @@
 mod list;
+mod tags;
 mod timeline;
+pub use tags::{MAX_CHAT_TAG_CHARS, MAX_CHAT_TAGS, normalize_chat_tags};
 
 use crate::channel::live::LiveStatus;
 use std::collections::{HashMap, HashSet};

@@ -140,6 +140,16 @@ public struct ChannelRuleRecord: Codable, Sendable, Identifiable, Equatable {
 
 public typealias ChannelRule = ChannelRuleRecord
 
+public struct ChannelThreadTagsResponse: Codable, Sendable, Equatable {
+    public let chatId: String
+    public let tags: [String]
+
+    public init(chatId: String, tags: [String]) {
+        self.chatId = chatId
+        self.tags = tags
+    }
+}
+
 public struct ChannelDispatchLink: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var groupId: String?

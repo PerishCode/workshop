@@ -109,7 +109,7 @@ final class RequestRecorder: @unchecked Sendable {
         let url = req.url!
         let method = req.httpMethod ?? "GET"
         let key = "\(method) \(url.path)\(url.query.map { "?\($0)" } ?? "")"
-        let body = method == "POST" || method == "PUT" ? readRequestBody(req) : ""
+        let body = method == "POST" || method == "PUT" || method == "PATCH" ? readRequestBody(req) : ""
         lock.lock()
         entries.append(key)
         if !body.isEmpty { bodies["\(method) \(url.path)"] = body }

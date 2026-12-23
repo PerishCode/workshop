@@ -87,6 +87,19 @@ public actor DaemonClient {
         return decoded
     }
 
+    public func listGroupAgents(groupId: String, query: String = "", limit: Int = 20, before: String? = nil)
+        async throws -> RetiredAgentsPage
+    {
+        var items = [
+            URLQueryItem(name: "status", value: "retired"),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { items.append(URLQueryItem(name: "q", value: trimmed)) }
+        if let before, !before.isEmpty { items.append(URLQueryItem(name: "before", value: before)) }
+        return try await request("/groups/\(encodeSegment(groupId))/agents", query: items)
+    }
+
     public func listInteractions() async throws -> [InteractionRecord] {
         let v: InteractionEnvelope = try await request("/interactions")
         return v.interactions
@@ -148,13 +161,30 @@ public actor DaemonClient {
     public func listChannelThreads(
         channelId: String,
         chatId: String? = nil,
+        q: String? = nil,
+        tag: String? = nil,
         limit: Int = 50,
         cursor: String? = nil
     ) async throws -> ChannelThreadsPage {
         var items = [URLQueryItem(name: "limit", value: String(limit))]
         if let chatId, !chatId.isEmpty { items.append(URLQueryItem(name: "chat_id", value: chatId)) }
+        if let cleanQ = ChannelTimelineHelper.trimmed(q) { items.append(URLQueryItem(name: "q", value: cleanQ)) }
+        if let rawTag = tag {
+            let cleanTag = ChannelTimelineHelper.normalizeTag(rawTag)
+            if !cleanTag.isEmpty { items.append(URLQueryItem(name: "tag", value: cleanTag)) }
+        }
         if let cursor, !cursor.isEmpty { items.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await request("/channels/\(encodeSegment(channelId))/threads", query: items)
+    }
+
+    public func setThreadTags(
+        channelId: String,
+        chatId: String,
+        tags: [String]
+    ) async throws -> ChannelThreadTagsResponse {
+        let body = try encoder.encode(ThreadTagsRequest(tags: tags))
+        let path = "/channels/\(encodeSegment(channelId))/threads/\(encodeSegment(chatId))/tags"
+        return try await request(path, method: "PATCH", body: body)
     }
 
     public func getChannelThread(
@@ -259,4 +289,7 @@ private struct MuteRuleRequest: Codable {
     let chatId: String
     let action: ChannelRuleAction
     let cooldownSecs: Int
+}
+private struct ThreadTagsRequest: Codable {
+    let tags: [String]
 }

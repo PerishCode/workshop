@@ -267,6 +267,7 @@ fn to_summary(
     };
     let active_live_stage = active_live.get(&b.chat_id).cloned();
     let live_status = live_map.get(&b.chat_id).cloned();
+    let tags = cached.map(|c| c.tags.clone()).unwrap_or_default();
     ThreadSummary {
         chat_id: b.chat_id,
         thread_id: b.thread_id,
@@ -291,6 +292,7 @@ fn to_summary(
         peer_profile,
         active_live_stage,
         live_status,
+        tags,
     }
 }
 
@@ -310,6 +312,19 @@ impl Store {
         channel: ChannelId,
         chat_id: Option<&str>,
         actor: Option<ActorKind>,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPage> {
+        self.list_channel_threads_filtered(channel, chat_id, actor, None, None, limit, cursor)
+    }
+
+    pub fn list_channel_threads_filtered(
+        &self,
+        channel: ChannelId,
+        chat_id: Option<&str>,
+        actor: Option<ActorKind>,
+        q: Option<&str>,
+        tag: Option<&str>,
         limit: u32,
         cursor: Option<&str>,
     ) -> Result<ThreadPage> {
@@ -353,6 +368,7 @@ impl Store {
             .filter(|b| filter_chat.is_none_or(|c| b.chat_id == c))
             .filter(|b| matches_actor_bucket(b, actor))
             .map(|b| to_summary(b, &maps, &active_live, &live_map))
+            .filter(|row| super::tags::matches_thread_filter(row, q, tag))
             .collect();
         rows.sort_by(|a, b| {
             b.last_at

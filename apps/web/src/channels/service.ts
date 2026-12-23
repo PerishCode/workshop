@@ -225,3 +225,19 @@ export async function togglethreadmute(
     return null;
   }
 }
+
+export async function setthreadtags(
+  store: Store | undefined,
+  channelid: string,
+  chatid: string,
+  tags: string[],
+): Promise<string[] | null> {
+  try {
+    const next = store?.api ? (await store.api.setThreadTags(channelid, chatid, tags)).tags : tags;
+    store?.notify("Thread tags updated");
+    return next;
+  } catch (error) {
+    store?.notify(`Thread tags could not be saved: ${error instanceof Error ? error.message : String(error)}`, true);
+    return null;
+  }
+}

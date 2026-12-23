@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Channelthreaditem, Group } from "@workshop/client";
-import { Button, Card, Console, Fold, Line, Note, Prose, Segment, Stack, Tag, Text } from "@workshop/components";
+import { Button, Card, Console, Fold, Icon, Line, Note, Prose, Segment, Stack, Tag, Text } from "@workshop/components";
 import { datetime } from "../../lib/format";
 import * as mirror from "../mirror";
 import type { Foldedentry, Viewmode } from "../mirror";
@@ -24,9 +24,11 @@ let {
   focusedid = "",
   viewmode = "rendered",
   itemmodes = {},
+  showephemeral = false,
   onselect,
   oninspect,
   onmode,
+  ontoggleephemeral,
   opengroup,
 }: {
   entries?: Foldedentry[];
@@ -34,9 +36,11 @@ let {
   focusedid?: string;
   viewmode?: Viewmode;
   itemmodes?: Record<string, Viewmode>;
+  showephemeral?: boolean;
   onselect?: (id: string) => void;
   oninspect?: (id: string) => void;
   onmode?: (id: string, next: string) => void;
+  ontoggleephemeral?: () => void;
   opengroup?: (id: string) => void;
 } = $props();
 
@@ -51,14 +55,15 @@ function markfor(item: Channelthreaditem) {
 </script>
 
 {#snippet stageitem(stage: Channelthreaditem)}
+  {@const abnormal = mirror.abnormaldisposition(stage)}
   <Stack gap="0.2rem">
     <Line flow="fold" gap="0.3rem">
       <Tag>{datetime(mirror.itemtime(stage))}</Tag>
-      {#if stage.payload_kind}
+      {#if stage.payload_kind && !mirror.isnoisytag(stage.payload_kind)}
         <Tag tone="accent">{stage.payload_kind}</Tag>
       {/if}
-      {#if stage.status}
-        <Tag tone="neutral">{stage.status}</Tag>
+      {#if abnormal}
+        <Tag tone={abnormal.toLowerCase() === "quarantined" ? "warn" : "danger"}>{abnormal}</Tag>
       {/if}
     </Line>
     <Text kind="muted">{mirror.itemtext(stage)}</Text>
@@ -119,6 +124,7 @@ function markfor(item: Channelthreaditem) {
   {@const rule = securityrule(item)}
   <Line flow="fold" justify="space-between" gap="0.4rem">
     <Line flow="fold" gap="0.3rem">
+      <Icon name="shield" size={14} />
       <Tag tone="danger" dot>{item.severity ?? "red"}</Tag>
       <Tag tone="danger">{item.event_kind ?? "security"}</Tag>
       {#if rule}
@@ -180,23 +186,14 @@ function markfor(item: Channelthreaditem) {
 {/snippet}
 
 {#snippet messagetags(item: Channelthreaditem)}
+  {@const abnormal = mirror.abnormaldisposition(item)}
+  {@const flags = mirror.highsignalflags(item.risk_flags)}
   <Line flow="fold" gap="0.3rem">
-    <Tag tone={item.kind === "outbound" ? "accent" : "ok"}>{item.kind}</Tag>
     {@render actorbadge(item)}
-    {#if item.source}
-      <Tag tone="neutral">{item.source}</Tag>
+    {#if abnormal}
+      <Tag tone={abnormal.toLowerCase() === "quarantined" ? "warn" : "danger"}>{abnormal}</Tag>
     {/if}
-    {#if item.msg_type}
-      <Tag>{item.msg_type}</Tag>
-    {/if}
-    {#if item.payload_kind}
-      <Tag>{item.payload_kind}</Tag>
-    {/if}
-    {#if item.disposition || item.status}
-      {@const badge = item.disposition ?? item.status ?? ""}
-      <Tag tone={badge === "quarantined" ? "warn" : "neutral"}>{badge}</Tag>
-    {/if}
-    {#each item.risk_flags ?? [] as flag, index (`${index}:${flag}`)}
+    {#each flags as flag, index (`${index}:${flag}`)}
       <Tag tone={mirror.flagtone(flag)}>{flag}</Tag>
     {/each}
   </Line>
@@ -207,12 +204,10 @@ function markfor(item: Channelthreaditem) {
     {@const live = livestatus(item)}
     {@const pill = profilepill(item.sender_profile)}
     <Line flow="fold" gap="0.3rem">
+      <Icon name="feishu" size={14} />
       <Text kind="label">{mirror.senderlabel(item)}</Text>
       {#if pill}
         <Tag tone="neutral" title={profiletitle(item.sender_profile) ?? undefined}>{pill}</Tag>
-      {/if}
-      {#if item.sender_id && item.sender_id !== mirror.senderlabel(item)}
-        <Text kind="muted">{item.sender_id}</Text>
       {/if}
       {#if live}
         <Tag tone="accent" dot pulse>{livelabel(live)}</Tag>
@@ -238,11 +233,22 @@ function markfor(item: Channelthreaditem) {
   </Stack>
 {/snippet}
 
+{#snippet outboundtags(item: Channelthreaditem)}
+  <Line flow="fold" gap="0.3rem">
+    <Icon name={actorkind(item) === "user" ? "seat" : "codex"} size={14} />
+    {@render messagetags(item)}
+  </Line>
+{/snippet}
+
 {#snippet messagehead(item: Channelthreaditem)}
   <Line flow="fold" justify="space-between" gap="0.35rem">
     <Stack gap="0.2rem">
       {@render senderhead(item)}
-      {@render messagetags(item)}
+      {#if item.kind === "outbound"}
+        {@render outboundtags(item)}
+      {:else}
+        {@render messagetags(item)}
+      {/if}
     </Stack>
     <Line flow="fold" gap="0.3rem">
       <Text kind="muted">{datetime(mirror.itemtime(item))}</Text>
@@ -286,6 +292,17 @@ function markfor(item: Channelthreaditem) {
 {/snippet}
 
 <Stack gap="0.5rem">
+  {#if ontoggleephemeral}
+    <Line flow="fold" justify="space-between" gap="0.4rem">
+      <Text kind="muted">Include temporary 'in progress' status cards in the timeline</Text>
+      <Button
+        size="sm"
+        kind={showephemeral ? "primary" : "ghost"}
+        label={showephemeral ? "Hide progress cards" : "Show progress cards"}
+        onclick={ontoggleephemeral}
+      />
+    </Line>
+  {/if}
   {#each entries as entry (entry.key)}
     {#if entry.item.kind === "security"}
       {@render securitycard(entry)}

@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { Channelrule, Channelthread, Channelthreadpage, Channelthreadspage } from "@workshop/client";
 import Channels from "@/channels/Channels.svelte";
 import Mirror from "@/channels/Mirror.svelte";
+import Inspector from "@/channels/pane/Inspector.svelte";
 import { demooverview } from "@/channels/demo";
 import {
   filtercounts,
@@ -304,9 +305,20 @@ it("renders channels mirror with filters, fold stages, security banner, raw JSON
   const defaulthtml = render(Channels, { props: { initial: overview } }).body;
   expect(defaulthtml).toContain("Mirror");
   expect(defaulthtml).toContain("Telemetry");
-  expect(defaulthtml).toContain("Inspector &amp; Safety");
-  expect(defaulthtml).toContain("Pause Outbound");
-  expect(defaulthtml).toContain("Mute / Quarantine");
+  expect(defaulthtml).toContain("Inspector");
+  expect(defaulthtml).toContain("Mute this chat");
+  expect(defaulthtml).toContain("Bot replies normally in this chat.");
+  expect(defaulthtml).toContain("Mute chat");
+  expect(defaulthtml).toContain("Emergency stop bot");
+  expect(defaulthtml).toContain("Applies to all chats on this bot. Click to stop all outgoing replies immediately.");
+  expect(defaulthtml).toContain("Stop all replies");
+  expect(defaulthtml).toContain("Show progress cards");
+  expect(defaulthtml).toContain("Include temporary 'in progress' status cards in the timeline");
+  expect(defaulthtml).toContain("Select any message to inspect details.");
+  expect(defaulthtml).toContain("Technical details (Raw JSON)");
+  expect(defaulthtml).not.toContain("No item selected");
+  expect(defaulthtml).not.toContain("Channel Outbound Kill-Switch");
+  expect(defaulthtml).not.toContain("Ephemeral status");
 
   const html = render(Mirror, {
     props: {
@@ -338,6 +350,74 @@ it("renders channels mirror with filters, fold stages, security banner, raw JSON
   expect(html).toContain("Previous");
   expect(html).toContain('"nested"');
   expect(html).toContain("unparseable or missing");
+});
+
+it("renders inspector context first with human summary and collapsed technical details", () => {
+  const overview = demooverview("24h");
+  const baseprops = {
+    channel: overview.channels[0],
+    activechat: "oc_risk",
+    peerprofile: {
+      name: "Peer One",
+      handle: "peer-one",
+      role: "Reviewer",
+      domains: ["platform"],
+      collaboration_scope: "Read-only reviews",
+    },
+    focuseditem: {
+      id: "out_delegated",
+      kind: "outbound" as const,
+      actor_kind: "user" as const,
+      delegated_by: "operator-a",
+      status: "applied",
+      created_at: "2026-12-23T03:05:00Z",
+      dispatch_group_id: "grp_99",
+      dispatch_group_title: "Specialist Group",
+      raw_outbound_json: '{"ok":true}',
+    },
+    sealedsecrets: [
+      {
+        key: "API_TOKEN",
+        sha256_prefix: "deadbeef",
+        expires_at: "2026-12-23T08:00:00Z",
+        burned: false,
+      },
+    ],
+    envelope: [{ label: "ID", value: "out_delegated" }],
+    focusedraw: { text: '{\n  "ok": true\n}', parsed: true, truncated: false },
+  };
+  const collapsed = render(Inspector, { props: baseprops }).body;
+  expect(collapsed).toContain("Peer One");
+  expect(collapsed).toContain("@peer-one");
+  expect(collapsed).toContain("User-Delegated Reply");
+  expect(collapsed).toContain("Delegated by operator-a");
+  expect(collapsed).toContain("Delivered");
+  expect(collapsed).toContain("API_TOKEN");
+  expect(collapsed).toContain("Open Specialist Group ↗");
+  expect(collapsed).toContain("Technical details (Raw JSON)");
+  expect(collapsed).toContain('aria-expanded="false"');
+  expect(collapsed).not.toContain('"ok": true');
+
+  const profilepos = collapsed.indexOf("Peer One");
+  const summarypos = collapsed.indexOf("User-Delegated Reply");
+  const mutepos = collapsed.indexOf("Mute this chat");
+  const stoppos = collapsed.indexOf("Emergency stop bot");
+  const debugpos = collapsed.indexOf("Technical details (Raw JSON)");
+  expect(profilepos).toBeGreaterThan(-1);
+  expect(profilepos).toBeLessThan(summarypos);
+  expect(summarypos).toBeLessThan(mutepos);
+  expect(mutepos).toBeLessThan(stoppos);
+  expect(stoppos).toBeLessThan(debugpos);
+
+  const expanded = render(Inspector, { props: { ...baseprops, debugopen: true, muted: true, paused: true } }).body;
+  expect(expanded).toContain("Muted — incoming messages in this chat are ignored.");
+  expect(expanded).toContain("Unmute chat");
+  expect(expanded).toContain("All outgoing replies from this bot are paused.");
+  expect(expanded).toContain("Resume replies");
+  expect(expanded).toContain('aria-expanded="true"');
+  expect(expanded).toContain("out_delegated");
+  expect(expanded).toContain('"ok": true');
+  expect(expanded).toContain("Copy");
 });
 
 it("handles backend wire shape using at, message_count, status and detail_json", () => {

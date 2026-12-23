@@ -234,6 +234,7 @@ pub async fn trigger(
         origin: TurnOrigin::System,
         source_label: Some(format!("Meta-Inspection · {}", target.title)),
         source_ref: Some(inspection.id.to_string()),
+        trigger_task_id: None,
         steer: false,
     };
     if let Err(err) = routes::agent::deliver_prompt(app, sec_id, bound.agent.id, delivery).await {

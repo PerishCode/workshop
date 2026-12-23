@@ -81,7 +81,7 @@ public struct SidebarFeatureView: View {
     }
 
     private var agentRows: some View {
-        ForEach(container.session.agents.filter { !$0.isRetired }) { agent in
+        ForEach(container.session.visibleAgents) { agent in
             agentRow(agent)
         }
     }

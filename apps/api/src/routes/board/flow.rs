@@ -77,6 +77,10 @@ pub struct Escalate {
     note: Option<String>,
     #[serde(default)]
     default_patch: Option<Value>,
+    #[serde(default)]
+    ttl_secs: Option<u64>,
+    #[serde(default)]
+    on_timeout: Option<TimeoutPolicy>,
 }
 
 fn merge(base: &mut Value, patch: &Value) {
@@ -108,18 +112,36 @@ pub async fn escalate(
         }
         let (target, holder) = next_hop(&db, &item)?
             .ok_or_else(|| Failure(StatusCode::CONFLICT, "already at operator".into()))?;
+        if let Some(ttl) = req.ttl_secs
+            && !(INTERACT_TTL_MIN..=INTERACT_TTL_MAX).contains(&ttl)
+        {
+            return Err(bad("ttl_secs must be within 1..=86400"));
+        }
+        let to_human = target == InteractionTarget::Operator;
+        let next_policy = req.on_timeout.unwrap_or(if to_human {
+            TimeoutPolicy::Hold
+        } else {
+            item.on_timeout
+        });
+        let next_ttl = req.ttl_secs.unwrap_or(if to_human {
+            INTERACT_TTL_HUMAN_DEFAULT
+        } else {
+            item.ttl_secs
+        });
         if let Some(patch) = &req.default_patch {
             let base = item
                 .schema
                 .as_object_mut()
                 .ok_or_else(|| bad("invalid schema"))?;
             merge(base.entry("default").or_insert(json!({})), patch);
-            validate_schema(&item.schema, item.on_timeout).map_err(bad)?;
+            validate_schema(&item.schema, next_policy).map_err(bad)?;
         }
         let now = Clock::now_utc();
         item.target = target;
         item.holder_group_id = holder;
-        item.expires_at = now + time::Duration::seconds(item.ttl_secs as i64);
+        item.ttl_secs = next_ttl;
+        item.on_timeout = next_policy;
+        item.expires_at = now + time::Duration::seconds(next_ttl as i64);
         item.note = req.note.or(item.note);
         item.updated_at = now;
         db.update_interaction(&item)?;

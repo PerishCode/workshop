@@ -43,6 +43,75 @@ public enum ChannelJSON {
 }
 
 public enum ChannelTimelineHelper {
+    public static let noisyTags: Set<String> = [
+        "inbound", "outbound", "woke", "sent", "applied", "delivered",
+        "text", "post", "interactive", "source", "payload_kind",
+    ]
+
+    public static let abnormalDispositions: Set<String> = [
+        "quarantined", "blocked", "failed", "rejected", "error", "suppressed",
+    ]
+
+    public static func isGroupThread(_ thread: ChannelThreadSummary) -> Bool {
+        if let kind = trimmed(thread.chatType)?.lowercased() {
+            return kind == "group"
+        }
+        if thread.chatId.lowercased().hasPrefix("p2p:") {
+            return false
+        }
+        return trimmed(thread.chatName) != nil && trimmed(thread.peerName) == nil
+    }
+
+    public static func normalizeTag(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.hasPrefix("#") { value.removeFirst() }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func normalizeTags(_ raw: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in raw {
+            let clean = normalizeTag(entry)
+            let key = clean.lowercased()
+            guard !clean.isEmpty, !seen.contains(key) else { continue }
+            seen.insert(key)
+            result.append(clean)
+        }
+        return result
+    }
+
+    public static func highSignalFlags(for item: ChannelTimelineItem) -> [String] {
+        item.riskFlags.filter { flag in
+            guard let clean = trimmed(flag) else { return false }
+            return !noisyTags.contains(clean.lowercased())
+        }
+    }
+
+    public static func abnormalDisposition(for item: ChannelTimelineItem) -> String? {
+        guard let disp = trimmed(item.disposition) else { return nil }
+        let lower = disp.lowercased()
+        if noisyTags.contains(lower) { return nil }
+        return abnormalDispositions.contains(lower) ? disp : nil
+    }
+
+    public static func shortTimestamp(_ value: String?) -> String? {
+        guard let raw = trimmed(value) else { return nil }
+        if raw.count >= 16, raw[raw.index(raw.startIndex, offsetBy: 10)] == "T" {
+            let start = raw.index(raw.startIndex, offsetBy: 11)
+            return String(raw[start...].prefix(5))
+        }
+        return raw
+    }
+
+    public static func itemIdTooltip(for item: ChannelTimelineItem) -> String {
+        var parts: [String] = []
+        if let senderId = trimmed(item.senderId) { parts.append("Sender: \(senderId)") }
+        parts.append("Message: \(item.id)")
+        if let ext = trimmed(item.externalId) { parts.append("External: \(ext)") }
+        return parts.joined(separator: " · ")
+    }
+
     public static func elapsed(from value: String?, now: Date = .now) -> String? {
         guard let value, let date = ISO8601DateFormatter().date(from: value) else { return nil }
         let seconds = max(0, Int(now.timeIntervalSince(date)))
@@ -75,7 +144,9 @@ public enum ChannelTimelineHelper {
     }
 
     public static func inboundDisplayName(for item: ChannelTimelineItem) -> String {
-        trimmed(item.senderName) ?? trimmed(item.sender) ?? trimmed(item.senderId) ?? "Inbound"
+        if let named = trimmed(item.senderName) ?? trimmed(item.sender) { return named }
+        if let id = trimmed(item.senderId), !id.hasPrefix("ou_") { return id }
+        return "Collaborator"
     }
 
     public static func inboundSecondaryId(for item: ChannelTimelineItem) -> String? {
@@ -93,18 +164,55 @@ public enum ChannelTimelineHelper {
     public static func filterThreads(
         _ threads: [ChannelThreadSummary],
         by filter: ChannelThreadFilter,
+        query: String = "",
+        tag: String? = nil,
         mutedChatIds: Set<String> = [],
         timeline: [ChannelTimelineItem] = []
     ) -> [ChannelThreadSummary] {
-        threads.filter { thread in
-            switch filter {
-            case .all: true
-            case .risk: thread.hasRisk
-            case .quarantined: thread.isQuarantined || thread.isMuted || mutedChatIds.contains(thread.chatId)
-            case .blocked: thread.isBlocked
-            case .user:
-                thread.hasUserActorValue || timeline.contains { $0.isOutbound && $0.effectiveActorKind == "user" }
+        let needle = trimmed(query)?.lowercased() ?? ""
+        let tagNeedle = tag.map(normalizeTag).flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        return threads.filter { thread in
+            guard matchesThreadFilter(thread, filter: filter, mutedChatIds: mutedChatIds, timeline: timeline) else {
+                return false
             }
+            if let tagNeedle, !thread.tags.contains(where: { normalizeTag($0).lowercased() == tagNeedle }) {
+                return false
+            }
+            if needle.isEmpty { return true }
+            return matchesThreadQuery(thread, needle: needle)
+        }
+    }
+
+    private static func matchesThreadFilter(
+        _ thread: ChannelThreadSummary,
+        filter: ChannelThreadFilter,
+        mutedChatIds: Set<String>,
+        timeline: [ChannelTimelineItem]
+    ) -> Bool {
+        switch filter {
+        case .all: true
+        case .risk: thread.hasRisk
+        case .quarantined: thread.isQuarantined || thread.isMuted || mutedChatIds.contains(thread.chatId)
+        case .blocked: thread.isBlocked
+        case .user:
+            thread.hasUserActorValue || timeline.contains { $0.isOutbound && $0.effectiveActorKind == "user" }
+        }
+    }
+
+    private static func matchesThreadQuery(_ thread: ChannelThreadSummary, needle: String) -> Bool {
+        let cleanNeedle = needle.hasPrefix("#") ? String(needle.dropFirst()) : needle
+        var fields: [String] = [thread.displayTitle, thread.chatId]
+        if let peer = thread.peerName { fields.append(peer) }
+        if let profile = thread.peerProfile {
+            fields.append(profile.name)
+            fields.append(profile.handle)
+            fields.append(contentsOf: profile.normalizedDomains)
+        }
+        fields.append(contentsOf: thread.tags)
+        if let last = thread.lastText { fields.append(last) }
+        return fields.contains { field in
+            let lower = field.lowercased()
+            return lower.contains(needle) || (!cleanNeedle.isEmpty && lower.contains(cleanNeedle))
         }
     }
 

@@ -168,7 +168,12 @@ pub async fn interactions(
         Some(l) if mode.secretary_member(&db).is_err() => Some(l.group_id),
         _ => q.group_id,
     };
-    let raw = db.list_interactions(q.status, q.target, scope, 500)?;
+    let target = q.target.clone();
+    let raw = db
+        .list_interactions(q.status, target.clone(), scope, 500)?
+        .into_iter()
+        .filter(|item| target.is_some() || !matches!(item.target, InteractionTarget::External(_)))
+        .collect();
     let (items, meta) = paginate_by_id(
         raw,
         &q.page,
@@ -251,22 +256,54 @@ pub fn groups_response(items: Vec<Group>, page: &PageQuery) -> Api {
     Ok(envelope("groups", Value::Array(out), meta))
 }
 
-pub fn agents_response(items: Vec<Agent>, page: &PageQuery) -> Api {
-    let (paged, meta) = paginate_by_id(
+pub fn agents_response(
+    items: Vec<Agent>,
+    tasks: &[Task],
+    last_turns: &std::collections::HashMap<AgentId, Clock>,
+    retired_count: usize,
+    page: &PageQuery,
+) -> Api {
+    let mut task_terms: std::collections::HashMap<AgentId, Vec<String>> =
+        std::collections::HashMap::new();
+    for task in tasks {
+        let entry = task_terms.entry(task.assignee_agent_id).or_default();
+        entry.push(task.id.to_string());
+        entry.push(task.title.clone());
+    }
+    let limit = page.limit.unwrap_or(50).clamp(1, 200);
+    let (paged, meta) = paginate_by_id_limit(
         items,
         page,
+        limit,
         |a| a.id.0,
         |a, needle| {
             let id = a.id.to_string();
             let tags = a.tags.join(" ");
             let branch = a.branch.as_deref().unwrap_or("");
-            matches_needle(Some(needle), &[&a.name, &a.model, &tags, branch, &id])
+            let base = matches_needle(Some(needle), &[&a.name, &a.model, &tags, branch, &id]);
+            base || task_terms
+                .get(&a.id)
+                .is_some_and(|terms| terms.iter().any(|t| t.to_lowercase().contains(needle)))
         },
     )
     .map_err(err)?;
     let full = page.is_full();
-    let out: Vec<Value> = paged.iter().map(|a| compact_agent(a, full)).collect();
-    Ok(envelope("agents", Value::Array(out), meta))
+    let out: Vec<Value> = paged
+        .iter()
+        .map(|a| {
+            let mut val = compact_agent(a, full);
+            if let Some(map) = val.as_object_mut() {
+                let last = last_turns.get(&a.id).copied().unwrap_or(a.created_at);
+                map.insert("last_turn_at".into(), json!(stamp(last)));
+            }
+            val
+        })
+        .collect();
+    let mut body = envelope("agents", Value::Array(out), meta);
+    if let Some(map) = body.0.as_object_mut() {
+        map.insert("retired_count".into(), json!(retired_count));
+    }
+    Ok(body)
 }
 
 pub fn materials_response(items: Vec<Material>, page: &PageQuery) -> Api {

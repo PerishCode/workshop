@@ -176,7 +176,7 @@ fn decode_card(raw_body: &str) -> Value {
 fn find_in_elements(elements: &[Value], name: &str) -> Option<Value> {
     for el in elements {
         if el["name"] == name {
-            return Some(el["value"].clone());
+            return Some(el["behaviors"][0]["value"].clone());
         }
         if let Some(children) = el["elements"].as_array()
             && let Some(found) = find_in_elements(children, name)

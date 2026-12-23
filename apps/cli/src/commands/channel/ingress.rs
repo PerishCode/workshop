@@ -67,12 +67,44 @@ pub struct Threads {
     pub chat: Option<String>,
     #[arg(long, value_name = "THREAD_ID")]
     pub thread: Option<String>,
+    #[arg(long, value_name = "KEYWORD")]
+    pub q: Option<String>,
+    #[arg(long, value_name = "TAG")]
+    pub tag: Option<String>,
     #[arg(long)]
     pub limit: Option<u32>,
     #[arg(long)]
     pub cursor: Option<String>,
     #[arg(long, value_name = "asc|desc")]
     pub order: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum Thread {
+    List {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long, value_name = "KEYWORD")]
+        q: Option<String>,
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    Tag {
+        #[arg(value_name = "CHANNEL")]
+        channel: String,
+        #[arg(value_name = "CHAT_ID")]
+        chat_id: String,
+        #[arg(long, value_name = "T1,T2")]
+        set: Option<String>,
+        #[arg(long = "add", value_name = "TAG")]
+        add: Vec<String>,
+        #[arg(long = "remove", value_name = "TAG")]
+        remove: Vec<String>,
+    },
 }
 
 fn encode_segment(raw: &str) -> String {
@@ -97,6 +129,12 @@ pub async fn execute_threads(c: &Client, cmd: &Threads) -> Result {
     if let Some(cursor) = cmd.cursor.as_deref().filter(|s| !s.trim().is_empty()) {
         query.push(format!("cursor={}", encode_segment(cursor.trim())));
     }
+    if let Some(q) = cmd.q.as_deref().filter(|s| !s.trim().is_empty()) {
+        query.push(format!("q={}", encode_segment(q.trim())));
+    }
+    if let Some(tag) = cmd.tag.as_deref().filter(|s| !s.trim().is_empty()) {
+        query.push(format!("tag={}", encode_segment(tag.trim())));
+    }
     let path = if let Some(chat) = cmd.chat.as_deref().filter(|s| !s.trim().is_empty()) {
         if let Some(thread) = cmd.thread.as_deref().filter(|s| !s.trim().is_empty()) {
             query.push(format!("thread_id={}", encode_segment(thread.trim())));
@@ -112,5 +150,108 @@ pub async fn execute_threads(c: &Client, cmd: &Threads) -> Result {
         c.get(&path).await
     } else {
         c.get(&format!("{path}?{}", query.join("&"))).await
+    }
+}
+
+async fn resolve_tag_update(
+    c: &Client,
+    id: Uuid,
+    encoded: &str,
+    set: Option<&str>,
+    add: &[String],
+    remove: &[String],
+) -> Result<Vec<String>> {
+    if let Some(raw) = set {
+        return Ok(raw
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect());
+    }
+    if add.is_empty() && remove.is_empty() {
+        return Err("pass --set, --add, or --remove".into());
+    }
+    let page = c
+        .get(&format!("channels/{id}/threads?chat_id={encoded}"))
+        .await?;
+    let mut current: Vec<String> = page["threads"]
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|row| row["tags"].as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    for rem in remove {
+        let needle = rem.trim().to_lowercase();
+        current.retain(|t| t.to_lowercase() != needle);
+    }
+    for item in add {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let needle = trimmed.to_lowercase();
+        if !current.iter().any(|t| t.to_lowercase() == needle) {
+            current.push(trimmed.to_string());
+        }
+    }
+    Ok(current)
+}
+
+pub async fn execute_thread(c: &Client, cmd: &Thread) -> Result {
+    match cmd {
+        Thread::List {
+            target,
+            q,
+            tag,
+            limit,
+            cursor,
+        } => {
+            let id = resolve_target(c, target).await?;
+            let mut query = Vec::new();
+            if let Some(q) = q.as_deref().filter(|s| !s.trim().is_empty()) {
+                query.push(format!("q={}", encode_segment(q.trim())));
+            }
+            if let Some(tag) = tag.as_deref().filter(|s| !s.trim().is_empty()) {
+                query.push(format!("tag={}", encode_segment(tag.trim())));
+            }
+            if let Some(limit) = limit {
+                query.push(format!("limit={limit}"));
+            }
+            if let Some(cursor) = cursor.as_deref().filter(|s| !s.trim().is_empty()) {
+                query.push(format!("cursor={}", encode_segment(cursor.trim())));
+            }
+            let path = format!("channels/{id}/threads");
+            if query.is_empty() {
+                c.get(&path).await
+            } else {
+                c.get(&format!("{path}?{}", query.join("&"))).await
+            }
+        }
+        Thread::Tag {
+            channel,
+            chat_id,
+            set,
+            add,
+            remove,
+        } => {
+            let id = resolve(c, channel).await?;
+            let chat = chat_id.trim();
+            if chat.is_empty() {
+                return Err("chat_id required".into());
+            }
+            let encoded = encode_segment(chat);
+            let tags = resolve_tag_update(c, id, &encoded, set.as_deref(), add, remove).await?;
+            c.patch(
+                &format!("channels/{id}/threads/{encoded}/tags"),
+                json!({"tags": tags}),
+            )
+            .await
+        }
     }
 }

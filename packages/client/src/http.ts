@@ -102,6 +102,13 @@ class Client {
       `channels/${encode(id)}/threads/${encode(chat)}${params({ include_ephemeral: false, ...query })}`,
     );
   }
+  "setThreadTags"(id: string, chat: string, tags: string[]) {
+    return this.request<{ "chat_id": string; tags: string[] }>(
+      `channels/${encode(id)}/threads/${encode(chat)}/tags`,
+      "PATCH",
+      { tags },
+    );
+  }
   "listChannelIngress"(query: prov.Ingressquery = {}) {
     return this.request<{ events: prov.Ingressevent[] }>(`channels/ingress${params(query)}`);
   }
@@ -341,6 +348,10 @@ class Client {
   }
   "listAgents"(id: string, status?: "active" | "retired" | "all") {
     return this.request<{ agents: mod.Agent[] }>(`groups/${encode(id)}/agents${params({ status })}`);
+  }
+  "queryAgents"(id: string, opts: req.Agentquery = {}) {
+    const query = params({ status: opts.status, q: opts.q, limit: opts.limit, before: opts.before });
+    return this.request<req.Agentpage>(`groups/${encode(id)}/agents${query}`, "GET", undefined, opts.signal);
   }
   "pruneagents"(group: string, body: Record<string, unknown> = {}) {
     return this.request<Record<string, unknown>>(`groups/${encode(group)}/agents/prune`, "POST", body);

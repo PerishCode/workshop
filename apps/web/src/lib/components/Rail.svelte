@@ -23,6 +23,7 @@ import {
   usertags,
 } from "../format";
 import type { Agent, Group, Snapshot } from "@workshop/client";
+import { partition } from "../../chat/archive";
 import { filter, view } from "../store";
 
 let {
@@ -87,51 +88,33 @@ function agentnode(
   };
 }
 
-function finishedgroup(row: Group, count: number, children: Treenode[]): Treenode {
-  return { id: "finished:" + row.id, label: "Finished (" + count + ")", expanded: false, children };
-}
-
 function groupnode(row: Group, nested = false, matchedids = new Set<string>()): Treenode {
   const detail = view(data, row);
-  const agents = detail.agents.filter((item) => !item.retired_at);
-  const finished = agents.filter((item) => {
-    const tags = item.tags ?? [];
-    const tasks = detail.tasks.filter((task) => task.assignee_agent_id === item.id);
-    return (
-      !isleader(item) &&
-      !running(item.turn_state) &&
-      !tags.some((tag) => tag.startsWith("secretary:") || tag === "persistent" || tag === "standing") &&
-      tasks.length > 0 &&
-      tasks.every((task) => task.status === "settled" || task.status === "cancelled")
-    );
-  });
-  const working = agents.filter((item) => !finished.some((done) => done.id === item.id));
   const ingroup = (surface === "group" || surface === "project" || surface === "board") && active === row.id;
   const inagent = surface === "agent" && active === row.id;
+  const split = partition(detail.agents, row.leader_agent_id, detail.tasks, detail.turns, inagent ? agent : undefined);
   const retired = groupretired(row);
   const parent = row.parent_group_id ? data.groups.find((item) => item.id === row.parent_group_id) : undefined;
   const globalmins = data.hint?.interval_mins ?? 30;
-  const leader = agents.find(isleader);
+  const activeagents = detail.agents.filter((item) => !item.retired_at);
+  const leader = activeagents.find(isleader);
   const childgroups = data.groups.filter((item) => item.parent_group_id === row.id && !groupretired(item));
   const childagents = childgroups.flatMap((item) => view(data, item).agents.filter((agent) => !agent.retired_at));
-  const info = retired ? undefined : liveness(row, leader, [...agents, ...childagents], globalmins);
-  const children = working.length
-    ? working.map((item) => agentnode(row, item, inagent, globalmins, retired))
-    : undefined;
-  const finishednodes = finished.map((item) => agentnode(row, item, inagent, globalmins, retired, true));
-  const settled = finished.length >= 2 ? [finishedgroup(row, finished.length, finishednodes)] : finishednodes;
-  const allchildren = [...(children ?? []), ...settled];
+  const info = retired ? undefined : liveness(row, leader, [...activeagents, ...childagents], globalmins);
+  const entrynodes = split.entries.map((item) =>
+    agentnode(row, item, inagent, globalmins, retired || Boolean(item.retired_at), split.temp?.id === item.id),
+  );
   const visiblechildren = childgroups
     .filter((item) => !searching || matchedids.has(item.id))
     .map((item) => groupnode(item, true, matchedids));
-  const merged = [...allchildren, ...visiblechildren];
-  const count = agents.length + (agents.length === 1 ? " agent" : " agents");
-  const livecount = working.filter((item) => running(item.turn_state)).length;
-  const summary = agents.length
-    ? count +
-      (livecount ? " · " + livecount + " live" : "") +
-      (finished.length ? " · " + finished.length + " finished" : "")
-    : undefined;
+  const merged = [...entrynodes, ...visiblechildren];
+  const visiblecount = split.visible.length;
+  const count = visiblecount + (visiblecount === 1 ? " agent" : " agents");
+  const livecount = split.visible.filter((item) => running(item.turn_state)).length;
+  const summary =
+    visiblecount || livecount
+      ? (visiblecount ? count : "") + (livecount ? (visiblecount ? " · " : "") + livecount + " live" : "")
+      : undefined;
   const groupsub = nested ? "sub-group" + (summary ? " · " + summary : "") : summary;
   const labels = row.labels ?? [];
   const labelicon = labels.map(tagsign).find((icon) => icon !== null) ?? undefined;

@@ -14,11 +14,23 @@ public final class SessionStreamStore {
     public var composerFocusToken = 0
     public var isLoadingDetail = false
     public var lastError: String?
+    public var groupTasks: [TaskRecord] = []
 
     public var groupLookup: ((String) -> GroupRecord?)?
 
     public var streamingAgentCount: Int {
         agents.filter { !$0.isRetired && ($0.turnState == "streaming" || $0.turnState == "started") }.count
+    }
+
+    public var visibleAgents: [AgentRecord] {
+        let combined = groupTasks + tasks
+        var result = AgentVisibility.visibleAgents(agents, leaderId: activeGroup?.leaderAgentId, tasks: combined)
+        if let selectedAgentId, let selected = agents.first(where: { $0.id == selectedAgentId }),
+            !result.contains(selected)
+        {
+            result.append(selected)
+        }
+        return result
     }
 
     private let client: DaemonClient
@@ -148,6 +160,7 @@ public final class SessionStreamStore {
             agents = []
             posts = []
             tasks = []
+            groupTasks = []
         }
         if changed || activeGroup?.id != id {
             activeGroup = groupLookup?(id) ?? GroupRecord(id: id, title: id)
@@ -163,9 +176,17 @@ public final class SessionStreamStore {
             let detail = try await payloadEngine.decodeGroupDetail(from: data)
             guard !Task.isCancelled, token == requestToken else { return }
             activeGroup = detail.group
-            agents = detail.agents
+            let preserved = selectedAgentId.flatMap { id in
+                agents.first { $0.id == id && $0.isRetired }
+            }
+            var nextAgents = detail.agents
+            if let preserved, !nextAgents.contains(where: { $0.id == preserved.id }) {
+                nextAgents.append(preserved)
+            }
+            agents = nextAgents
             posts = detail.posts
             tasks = detail.turns
+            groupTasks = detail.tasks
             if lastError != nil { lastError = nil }
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }

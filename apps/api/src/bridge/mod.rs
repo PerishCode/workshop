@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod channel;
+pub mod compact;
 pub mod gui;
 pub mod host;
 pub mod log;
@@ -43,15 +44,8 @@ pub enum HierarchyHint {
         parent_id: GroupId,
     },
 }
-fn compact_default(hierarchy: &HierarchyHint) -> String {
-    if matches!(hierarchy, HierarchyHint::Secretary) {
-        "360K"
-    } else if matches!(hierarchy, HierarchyHint::None) {
-        "180K"
-    } else {
-        "300K"
-    }
-    .into()
+fn compact_default(agent: &Agent, hierarchy: &HierarchyHint) -> String {
+    compact::default_for(agent, hierarchy)
 }
 pub struct LiveRuntime {
     hosts: host::HostPool,
@@ -371,7 +365,7 @@ impl RuntimeBridge for Runtime {
                 base_dir: live.dir.join("runtime/agy"),
                 workshop_bin: settings.workshop.clone(),
                 effort: Some(agent.effort),
-                compact_default: Some(compact_default(&hierarchy)),
+                compact_default: Some(compact_default(agent, &hierarchy)),
             }),
             HarnessKind::Pi => Adapter::Pi(PiConfig {
                 binary: settings.pi.clone(),

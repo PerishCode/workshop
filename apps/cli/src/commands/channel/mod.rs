@@ -14,7 +14,7 @@ pub use circuit::Circuit;
 pub use draft::{Draft, intake::Intake};
 pub use feishu::Feishu;
 pub use im::Im;
-pub use ingress::{Ingress, Threads};
+pub use ingress::{Ingress, Thread, Threads};
 pub use office::Office;
 pub use route::Route;
 pub use rule::Rule;
@@ -173,6 +173,8 @@ pub enum Channel {
     Rule(Rule),
     #[command(subcommand)]
     Ingress(Ingress),
+    #[command(subcommand)]
+    Thread(Thread),
     Threads(Threads),
     Update {
         #[command(flatten)]
@@ -406,6 +408,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
         Channel::Circuit(b) => circuit::execute(c, b).await,
         Channel::Rule(r) => rule::execute(c, r).await,
         Channel::Ingress(i) => ingress::execute(c, i).await,
+        Channel::Thread(t) => ingress::execute_thread(c, t).await,
         Channel::Threads(t) => ingress::execute_threads(c, t).await,
         Channel::Update {
             target,

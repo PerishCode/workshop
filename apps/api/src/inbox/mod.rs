@@ -12,7 +12,6 @@ mod hint;
 pub mod inspect;
 pub mod interact;
 mod retention;
-use crate::routes::agent::prune;
 pub mod secretary;
 mod stall;
 
@@ -62,7 +61,7 @@ struct Overdue {
 struct Snapshot {
     first_at: Instant,
     last_at: Instant,
-    refs: Vec<(GroupId, i64)>,
+    items: Vec<coalesce::fanin::EntryMeta>,
 }
 
 #[derive(Default)]
@@ -157,15 +156,15 @@ impl Inbox {
         let queue = state.queues.get(&agent_id)?;
         let first = queue.items.first()?;
         let last = queue.items.last()?;
-        let refs = queue
+        let items = queue
             .items
             .iter()
-            .map(|e| (e.item.group_id, e.item.seq))
+            .map(coalesce::fanin::EntryMeta::from_entry)
             .collect();
         Some(Snapshot {
             first_at: first.item.queued_at,
             last_at: last.item.queued_at,
-            refs,
+            items,
         })
     }
 
@@ -297,10 +296,10 @@ pub async fn settle_empty_queued(app: &App, agent_id: AgentId) {
 }
 
 pub async fn flush(app: &App, agent_id: AgentId) {
-    flush_window(app, agent_id, coalesce::window()).await;
+    flush_config(app, agent_id, coalesce::config()).await;
 }
 
-pub(super) async fn flush_window(app: &App, agent_id: AgentId, window: Duration) {
+async fn flush_config(app: &App, agent_id: AgentId, cfg: coalesce::Config) {
     if app.upgrade.draining().await {
         return;
     }
@@ -322,11 +321,11 @@ pub(super) async fn flush_window(app: &App, agent_id: AgentId, window: Duration)
             return;
         }
         let cursor = db.get_cursor(agent_id).ok().flatten();
-        let wait = coalesce::wait(app, &db, &agent, cursor.as_ref(), window);
+        let wait = coalesce::wait(app, &db, &agent, cursor.as_ref(), cfg);
         (agent.group_id, cursor, wait)
     };
     if let Some(wait) = wait {
-        coalesce::schedule(app, agent_id, wait, window);
+        coalesce::schedule(app, agent_id, wait, cfg);
         return;
     }
     let Some((mut items, reminded)) = app.inbox.take(agent_id) else {
@@ -455,14 +454,12 @@ pub async fn watch(app: App, mut stop: watch::Receiver<bool>) {
     let interact_step = interact::tick_interval();
     let retention_delay = retention::startup_delay();
     let retention_step = retention::tick_interval();
-    let lifecycle_step = Duration::from_secs(60);
     let now = tokio::time::Instant::now();
     let mut inbox_timer = tokio::time::interval_at(now + inbox_step, inbox_step);
     let mut hint_timer = tokio::time::interval_at(now + hint_step, hint_step);
     let mut inspect_timer = tokio::time::interval_at(now + inspect_step, inspect_step);
     let mut interact_timer = tokio::time::interval_at(now + interact_step, interact_step);
     let mut retention_timer = tokio::time::interval_at(now + retention_delay, retention_step);
-    let mut lifecycle_timer = tokio::time::interval_at(now + lifecycle_step, lifecycle_step);
     interact_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     inbox_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     hint_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -476,7 +473,6 @@ pub async fn watch(app: App, mut stop: watch::Receiver<bool>) {
             _ = inspect_timer.tick() => inspect::tick(&app).await,
             _ = interact_timer.tick() => interact::tick(&app).await,
             _ = retention_timer.tick() => retention::tick(&app).await,
-            _ = lifecycle_timer.tick() => prune::tick(&app).await,
         }
     }
 }

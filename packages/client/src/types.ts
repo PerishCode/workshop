@@ -179,6 +179,7 @@ export interface Group {
   "hint_consecutive"?: number;
   "last_hint_at"?: Timestamp | null;
   "last_human_at"?: Timestamp | null;
+  "retired_agent_count"?: number;
   "created_at": Timestamp;
   "updated_at": Timestamp;
 }

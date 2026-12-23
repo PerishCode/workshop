@@ -8,7 +8,7 @@ pub struct PageArgs {
     pub before: Option<String>,
     #[arg(long)]
     pub after: Option<String>,
-    #[arg(long)]
+    #[arg(long, alias = "query")]
     pub q: Option<String>,
     #[arg(long)]
     pub full: bool,
@@ -142,5 +142,21 @@ mod tests {
         for argv in cases {
             assert!(Cli::try_parse_from(&argv).is_ok(), "failed: {argv:?}");
         }
+        let parsed = Cli::try_parse_from([
+            "workshop",
+            "agent",
+            "list",
+            "--group",
+            g,
+            "--include-retired",
+            "--status",
+            "all",
+            "--query",
+            "alpha",
+            "--limit",
+            "50",
+        ])
+        .unwrap();
+        assert!(matches!(parsed.cmd, Action::Agent(Agent::List { .. })));
     }
 }

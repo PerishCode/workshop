@@ -10,7 +10,9 @@ public struct ChannelsThreadsFeatureView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.sm) {
             channelPicker
+            searchField
             filterStrip
+            activeTagChip
             SplitDivider()
             threadList
         }
@@ -51,6 +53,62 @@ public struct ChannelsThreadsFeatureView: View {
         )
     }
 
+    private var searchField: some View {
+        HStack(spacing: WorkshopTokens.Spacing.xs) {
+            Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+            TextField("Search chats or #tags...", text: searchBinding).textFieldStyle(.plain).font(.caption)
+            if !container.channels.searchQuery.isEmpty { clearSearchButton }
+        }
+        .padding(.horizontal, WorkshopTokens.Spacing.sm)
+        .padding(.vertical, WorkshopTokens.Spacing.xs)
+        .background(WorkshopTokens.Surface.card, in: RoundedRectangle(cornerRadius: WorkshopTokens.Radius.sm))
+        .padding(.horizontal, WorkshopTokens.Spacing.md)
+        .uiAnchor(id: "channels.search", role: "input", label: "Search threads")
+    }
+
+    private var clearSearchButton: some View {
+        Button {
+            container.channels.setSearchQuery("")
+        } label: {
+            Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { container.channels.searchQuery },
+            set: { container.channels.setSearchQuery($0) }
+        )
+    }
+
+    @ViewBuilder
+    private var activeTagChip: some View {
+        if let active = container.channels.activeTagFilter, !active.isEmpty {
+            HStack(spacing: WorkshopTokens.Spacing.xs) {
+                activeTagButton(active)
+                Spacer()
+            }
+            .padding(.horizontal, WorkshopTokens.Spacing.md)
+        }
+    }
+
+    private func activeTagButton(_ active: String) -> some View {
+        Button {
+            Task { await container.channels.clearTagFilter() }
+        } label: {
+            HStack(spacing: WorkshopTokens.Spacing.xxs) {
+                Text("#\(active)").font(.caption2.weight(.medium))
+                Image(systemName: "xmark").font(.caption2)
+            }
+            .padding(.horizontal, WorkshopTokens.Spacing.sm)
+            .padding(.vertical, WorkshopTokens.Spacing.xxs)
+            .foregroundStyle(Color.accentColor)
+            .background(WorkshopTokens.Surface.accentBackground, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var filterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) { filterRow }
             .uiAnchor(id: "channels.filters", role: "filters", label: "Thread filters")
@@ -81,7 +139,13 @@ public struct ChannelsThreadsFeatureView: View {
     }
 
     private var filteredThreads: [ChannelThreadSummary] {
-        ChannelsPresentation.filteredThreads(container.channels.threads, filter: container.channels.filter)
+        ChannelsPresentation.filteredThreads(
+            container.channels.threads,
+            filter: container.channels.filter,
+            query: container.channels.searchQuery,
+            tag: container.channels.activeTagFilter,
+            mutedChatIds: container.channels.mutedChatIds
+        )
     }
 
     private var threadList: some View {
@@ -116,23 +180,23 @@ public struct ChannelsThreadsFeatureView: View {
     private func threadRowBody(_ thread: ChannelThreadSummary) -> some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
             threadHeader(thread)
-            Text(thread.secondaryId)
-                .font(WorkshopTokens.Typography.monoSmall)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
             if let last = thread.lastText, !last.isEmpty {
                 Text(last).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
+            threadTagsRow(thread)
             threadBadges(thread)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, WorkshopTokens.Spacing.xs)
         .contentShape(Rectangle())
-        .help(thread.peerProfile?.tooltipSummary ?? "")
+        .help(ChannelsPresentation.threadTooltip(thread))
     }
 
     private func threadHeader(_ thread: ChannelThreadSummary) -> some View {
         HStack(spacing: WorkshopTokens.Spacing.xs) {
+            Image(systemName: ChannelsPresentation.threadSymbol(thread))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             if thread.liveStatus?.isActive == true {
                 StatusDot(.active)
             }
@@ -147,6 +211,36 @@ public struct ChannelsThreadsFeatureView: View {
                 CompactBadge("\(count)", tone: .neutral)
             }
         }
+    }
+
+    @ViewBuilder
+    private func threadTagsRow(_ thread: ChannelThreadSummary) -> some View {
+        if !thread.tags.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) { tagPills(thread.tags) }
+        }
+    }
+
+    private func tagPills(_ tags: [String]) -> some View {
+        HStack(spacing: WorkshopTokens.Spacing.xxs) {
+            ForEach(tags, id: \.self) { tagPill($0) }
+        }
+    }
+
+    private func tagPill(_ tag: String) -> some View {
+        let active = container.channels.activeTagFilter?.lowercased() == tag.lowercased()
+        let fill = active ? WorkshopTokens.Surface.accentBackground : WorkshopTokens.Surface.card
+        return Button {
+            Task { await container.channels.toggleTagFilter(tag) }
+        } label: {
+            Text("#\(tag)")
+                .font(.caption2)
+                .lineLimit(1)
+                .padding(.horizontal, WorkshopTokens.Spacing.xs)
+                .padding(.vertical, WorkshopTokens.Spacing.xxs)
+                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .background(fill, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func threadBadges(_ thread: ChannelThreadSummary) -> some View {

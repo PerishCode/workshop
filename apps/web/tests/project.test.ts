@@ -373,14 +373,14 @@ it("iconizes builtin group labels and agent tags with text fallback and renders 
   expect(labelshtml).toContain('aria-label="Remove label resident"');
   expect(labelshtml).toContain(">custom-cohort<");
 
-  const taggedagent = { ...detail.agents[1], tags: ["system:worker", "domain:infra", "cli-audit", "verifier"] };
+  const work = { ...detail.agents[1], turn_state: "streaming" as const };
+  const taggedagent = { ...work, tags: ["system:worker", "domain:infra", "cli-audit", "verifier"] };
   const tagshtml = render(Tags, { props: { store, agent: taggedagent, open: true } }).body;
   expect(tagshtml).toContain('aria-label="system:worker (read-only)"');
   expect(tagshtml).not.toContain(">system:worker (read-only)<");
   expect(tagshtml).toContain('aria-label="domain:infra"');
   expect(tagshtml).toContain('aria-label="cli-audit"');
   expect(tagshtml).toContain(">verifier<");
-
   const crewdetail = { ...detail, group, agents: [detail.agents[0], taggedagent] };
   const crewhtml = render(Crew, {
     props: { store, detail: crewdetail, snap: data, openagent: vi.fn(), add: vi.fn() },
@@ -455,19 +455,17 @@ it("iconizes builtin group labels and agent tags with text fallback and renders 
   expect(tagsign("domain:efficiency")).toBe("timer");
   expect(tagsign("inspector")).toBe("radar");
 
-  const raildata = {
-    ...data,
-    secretary: { group_id: group.id, alert_on_decide: true },
-    agents: [detail.agents[0], renamed, { ...detail.agents[1], id: "plain", name: "plain", tags: ["system:worker"] }],
-  };
+  const plain = { ...work, id: "plain", name: "plain", tags: ["system:worker"] };
+  const raildata = { ...data, secretary: { group_id: group.id, alert_on_decide: true } };
+  const agents = [detail.agents[0], renamed, plain];
   const railhtml = render(Rail, {
-    props: { data: raildata, active: group.id, create: vi.fn(), select: vi.fn(), inspect: vi.fn() },
+    props: { data: { ...raildata, agents }, active: group.id, create: vi.fn(), select: vi.fn(), inspect: vi.fn() },
   }).body;
   for (const ok of [">atlas<", ">plain<"]) expect(railhtml).toContain(ok);
   for (const no of [">secretary:deputy<", ">secretary<", ">leader<"]) expect(railhtml).not.toContain(no);
   const oppost = { ...detail.posts[0], author_agent_id: null, author_label: "Operator", origin: "human" as const };
   const expected = { author: "hanyuanxi", icon: "operator" };
-  expect(unpackpost(oppost, data.groups, raildata.agents, group)).toMatchObject(expected);
+  expect(unpackpost(oppost, data.groups, agents, group)).toMatchObject(expected);
   expect(unwrap("hi", { origin: "human", author: "hanyuanxi#human" })).toMatchObject(expected);
   expect([tagsign("secretary:deputy"), tagsign("secretary:patrol"), tagsign("scout")]).toEqual([
     "deputy",

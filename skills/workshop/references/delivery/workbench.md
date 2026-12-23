@@ -86,6 +86,7 @@ workshop item integrate --item P-1 --target-branch main --merge-sha <sha> [--pus
 
 - Upgrades: frontend/skills-only `node tools/install/bin/install.mjs --web-only`; native GUI only `node tools/install/bin/install.mjs --macos-only` updates `~/Applications/Workshop.app` without disrupting the daemon app; set `WORKSHOP_SKIP_MACOS_APP=1` to skip the native app in a full install; binary/API `pnpm -C tools/install start` then `workshop daemon upgrade --when-idle` (`--upgrade`). For blocked upgrades, `--force` feasibility, stale host locks, and session recovery, follow [daemon upgrades and recovery](../maintenance/upgrades.md).
 - Browser (`workshop browser setup` to install extension): `status | tabs | navigate --url <u> | dom --selector main | console | network | screenshot --out <path> | reload` (`--tab <id>`).
+- Agents must verify Web UI behavior with an isolated Playwright browser or a managed `workshop browser profile` using `--profile <name>`. Agent leases cannot mutate the operator's shared Chrome bridge with `navigate`, `reload`, or `act` unless `--hijack-operator-browser` is explicitly provided.
 
 ## Valid enums and hard redlines
 

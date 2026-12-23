@@ -98,7 +98,7 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             .flatten();
         let priority = req.priority.unwrap_or_default();
         let origin = Start {
-            target: req.target,
+            target: req.target.clone(),
             route: req.route,
             priority,
         };
@@ -195,7 +195,12 @@ pub async fn list(State(app): State<App>, mode: Mode, Query(q): Query<Filter>) -
         Some(l) if mode.secretary_member(&db).is_err() => Some(l.group_id),
         _ => q.group_id,
     };
-    let items = db.list_interactions(q.status, q.target, scope, q.limit.unwrap_or(200))?;
+    let target = q.target.clone();
+    let items = db
+        .list_interactions(q.status, target.clone(), scope, q.limit.unwrap_or(200))?
+        .into_iter()
+        .filter(|item| target.is_some() || !matches!(item.target, InteractionTarget::External(_)))
+        .collect::<Vec<_>>();
     Ok(Json(json!({"interactions": items})))
 }
 
@@ -368,6 +373,7 @@ pub async fn cancel(State(app): State<App>, mode: Mode, Path(id): Path<Interacti
         )?;
         item
     };
+    crate::routes::channel::callback::intake::cancel_linked_intake(&app, item.id).await?;
     Ok(Json(json!({"interaction": item})))
 }
 

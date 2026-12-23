@@ -31,6 +31,24 @@ export interface Detail {
   "posts_has_older"?: boolean;
   "posts_oldest_cursor"?: number | null;
   "posts_newest_cursor"?: number | null;
+  "retired_agent_count"?: number;
+}
+
+export interface Agentquery {
+  status?: "active" | "retired" | "all";
+  q?: string;
+  limit?: number;
+  before?: string;
+  signal?: AbortSignal;
+}
+
+export interface Agentpage {
+  agents: Agent[];
+  "retired_count"?: number;
+  total?: number;
+  "has_more"?: boolean;
+  "next_cursor"?: string | null;
+  "prev_cursor"?: string | null;
 }
 
 export interface Groupquery {

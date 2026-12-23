@@ -27,6 +27,11 @@ pub enum Intake {
     Show {
         id: String,
     },
+    Cancel {
+        id: String,
+        #[arg(long)]
+        channel: Option<String>,
+    },
 }
 
 fn build_create_body(
@@ -62,6 +67,13 @@ fn build_create_body(
     Value::Object(body)
 }
 
+async fn cancel_path(c: &Client, channel: &str, id: &str) -> Result<String> {
+    Ok(format!(
+        "channels/{}/intakes/{id}/cancel",
+        super::super::resolve(c, channel).await?
+    ))
+}
+
 pub async fn execute(c: &Client, cmd: &Intake) -> Result {
     match cmd {
         Intake::Create {
@@ -91,6 +103,13 @@ pub async fn execute(c: &Client, cmd: &Intake) -> Result {
             c.post(&format!("channels/{id}/intakes"), body).await
         }
         Intake::Show { id } => c.get(&format!("channels/intakes/{id}")).await,
+        Intake::Cancel { id, channel } => {
+            let path = match channel {
+                Some(channel) => cancel_path(c, channel, id).await?,
+                None => format!("channels/intakes/{id}/cancel"),
+            };
+            c.post(&path, Value::Null).await
+        }
     }
 }
 

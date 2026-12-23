@@ -1,6 +1,10 @@
 use super::*;
 use crate::bridge::browser::{CommandRequest, Incoming, decode_incoming};
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::{
+    Json,
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    http::StatusCode,
+};
 use tokio::sync::{mpsc, oneshot};
 
 async fn authorize_reader(app: &App, mode: &Mode) -> Api<()> {
@@ -131,5 +135,19 @@ pub async fn status(State(app): State<App>, mode: Mode) -> Api {
 
 pub async fn command(State(app): State<App>, mode: Mode, Json(input): Json<CommandRequest>) -> Api {
     authorize_reader(&app, &mode).await?;
+    let mutating = matches!(input.command.as_str(), "navigate" | "reload" | "act");
+    let shared = input
+        .profile
+        .as_deref()
+        .is_none_or(|profile| profile.trim().is_empty());
+    if !matches!(mode, Mode::Operator) && mutating && shared && !input.hijack_operator_browser {
+        return Err(Failure(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "operator_browser_hijack_blocked",
+                "message": "Refused: agent processes cannot mutate the operator's shared browser (navigate/reload/act). Use an isolated Playwright instance or a managed profile via 'workshop browser profile' / '--profile <name>'. Pass --hijack-operator-browser only for explicit operator-approved debugging."
+            }).to_string(),
+        ));
+    }
     app.browser.execute(input).await.map(Json)
 }

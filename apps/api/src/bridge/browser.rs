@@ -46,6 +46,10 @@ pub struct CommandRequest {
     pub selector: Option<String>,
     pub max_chars: Option<usize>,
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub hijack_operator_browser: bool,
 }
 
 #[derive(Debug, Serialize)]

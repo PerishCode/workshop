@@ -13,6 +13,10 @@ public final class ChannelsStore {
     public var rules: [ChannelRuleRecord] = []
     public var mutedChatIds: Set<String> = []
     public var filter: ChannelThreadFilter = .all
+    public var searchQuery = ""
+    public var activeTagFilter: String?
+    public var tagError: String?
+    public var isSavingTags = false
     public var isRawMode = false
     public var showEphemeralStatus = false
     public var selectedItemId: String?
@@ -47,7 +51,14 @@ public final class ChannelsStore {
     }
 
     public var filteredThreads: [ChannelThreadSummary] {
-        ChannelTimelineHelper.filterThreads(threads, by: filter, mutedChatIds: mutedChatIds, timeline: timeline)
+        ChannelTimelineHelper.filterThreads(
+            threads,
+            by: filter,
+            query: searchQuery,
+            tag: activeTagFilter,
+            mutedChatIds: mutedChatIds,
+            timeline: timeline
+        )
     }
 
     public var foldedTimeline: [FoldedTimelineEntry] {
@@ -61,6 +72,7 @@ public final class ChannelsStore {
     }
 
     private let client: DaemonClient
+    private var searchTask: Task<Void, Never>?
 
     public init(client: DaemonClient) {
         self.client = client
@@ -76,6 +88,72 @@ public final class ChannelsStore {
 
     public func toggleRawMode() {
         isRawMode.toggle()
+    }
+
+    public func setSearchQuery(_ query: String) {
+        searchQuery = query
+        searchTask?.cancel()
+        guard let channelId = selectedChannelId else { return }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let self else { return }
+            await self.fetchThreadsPage(channelId: channelId, cursor: nil, append: false)
+        }
+    }
+
+    public func toggleTagFilter(_ rawTag: String) async {
+        let clean = ChannelTimelineHelper.normalizeTag(rawTag)
+        guard !clean.isEmpty else { return }
+        if activeTagFilter?.lowercased() == clean.lowercased() {
+            activeTagFilter = nil
+        } else {
+            activeTagFilter = clean
+        }
+        searchTask?.cancel()
+        guard let channelId = selectedChannelId else { return }
+        await fetchThreadsPage(channelId: channelId, cursor: nil, append: false)
+    }
+
+    public func clearTagFilter() async {
+        activeTagFilter = nil
+        searchTask?.cancel()
+        guard let channelId = selectedChannelId else { return }
+        await fetchThreadsPage(channelId: channelId, cursor: nil, append: false)
+    }
+
+    public func addTag(_ rawTag: String, to chatId: String) async {
+        let clean = ChannelTimelineHelper.normalizeTag(rawTag)
+        guard !clean.isEmpty else { return }
+        let current = threads.first { $0.chatId == chatId }?.tags ?? []
+        await setThreadTags(chatId: chatId, tags: current + [clean])
+    }
+
+    public func removeTag(_ rawTag: String, from chatId: String) async {
+        let target = ChannelTimelineHelper.normalizeTag(rawTag).lowercased()
+        let current = threads.first { $0.chatId == chatId }?.tags ?? []
+        let next = current.filter { ChannelTimelineHelper.normalizeTag($0).lowercased() != target }
+        await setThreadTags(chatId: chatId, tags: next)
+    }
+
+    public func setThreadTags(chatId: String, tags: [String]) async {
+        guard let channelId = selectedChannelId else { return }
+        let normalized = ChannelTimelineHelper.normalizeTags(tags)
+        let previous = threads.first { $0.chatId == chatId }?.tags ?? []
+        setLocalThreadTags(chatId: chatId, tags: normalized)
+        isSavingTags = true
+        defer { isSavingTags = false }
+        do {
+            let response = try await client.setThreadTags(
+                channelId: channelId, chatId: chatId, tags: normalized
+            )
+            setLocalThreadTags(chatId: chatId, tags: ChannelTimelineHelper.normalizeTags(response.tags))
+            tagError = nil
+            lastError = nil
+        } catch {
+            setLocalThreadTags(chatId: chatId, tags: previous)
+            tagError = "Tags unavailable: \(error.localizedDescription)"
+            lastError = tagError
+        }
     }
 
     public func toggleItemRawMode(_ itemId: String) {
@@ -198,10 +276,12 @@ public final class ChannelsStore {
     }
 
     private func resetChannelState() {
+        searchTask?.cancel()
         threads = []
         threadsNextCursor = nil
         hasMoreThreads = false
         selectedChatId = nil
+        tagError = nil
         resetTimelineState()
     }
 
@@ -248,7 +328,12 @@ public final class ChannelsStore {
         isLoadingThreads = true
         defer { isLoadingThreads = false }
         do {
-            let page = try await client.listChannelThreads(channelId: channelId, cursor: cursor)
+            let page = try await client.listChannelThreads(
+                channelId: channelId,
+                q: searchQuery,
+                tag: activeTagFilter,
+                cursor: cursor
+            )
             if append {
                 let seen = Set(threads.map(\.id))
                 threads.append(contentsOf: page.threads.filter { !seen.contains($0.id) })
@@ -304,6 +389,12 @@ public final class ChannelsStore {
     private func setLocalThreadMuted(chatId: String, muted: Bool) {
         for index in threads.indices where threads[index].chatId == chatId {
             threads[index].muted = muted
+        }
+    }
+
+    private func setLocalThreadTags(chatId: String, tags: [String]) {
+        for index in threads.indices where threads[index].chatId == chatId {
+            threads[index].tags = tags
         }
     }
 }

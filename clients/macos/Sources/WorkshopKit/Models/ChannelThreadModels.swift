@@ -147,40 +147,15 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var quarantined: Bool?
     public var hasUserActor: Bool?
     public var userActorCount: Int?
+    public var tags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case chatId
-        case threadId
-        case chatType
-        case displayName
-        case chatName
-        case peerName
-        case peerOpenId
-        case peerProfile
-        case activeLiveStage
-        case liveStatus
-        case senderName
-        case senderId
-        case lastMessageAt
-        case lastAt
-        case updatedAt
-        case lastText
-        case lastPreview
-        case preview
-        case messageCount
-        case count
-        case riskCount
-        case blockedCount
-        case securityEventCount
-        case quarantinedCount
-        case openLiveCount
-        case highestSeverity
-        case maxRiskSeverity
-        case severity
-        case muted
-        case quarantined
-        case hasUserActor
-        case userActorCount
+        case chatId, threadId, chatType, displayName, chatName, peerName, peerOpenId, peerProfile
+        case activeLiveStage, liveStatus, senderName, senderId
+        case lastMessageAt, lastAt, updatedAt, lastText, lastPreview, preview
+        case messageCount, count, riskCount, blockedCount, securityEventCount
+        case quarantinedCount, openLiveCount, highestSeverity, maxRiskSeverity, severity
+        case muted, quarantined, hasUserActor, userActorCount, tags
     }
 
     public init(
@@ -207,7 +182,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         muted: Bool? = nil,
         quarantined: Bool? = nil,
         hasUserActor: Bool? = nil,
-        userActorCount: Int? = nil
+        userActorCount: Int? = nil,
+        tags: [String] = []
     ) {
         self.chatId = chatId
         self.threadId = threadId
@@ -233,6 +209,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         self.quarantined = quarantined
         self.hasUserActor = hasUserActor
         self.userActorCount = userActorCount
+        self.tags = tags
     }
 
     public init(from decoder: Decoder) throws {
@@ -274,6 +251,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         quarantined = try c.decodeIfPresent(Bool.self, forKey: .quarantined)
         hasUserActor = try c.decodeIfPresent(Bool.self, forKey: .hasUserActor)
         userActorCount = try c.decodeIfPresent(Int.self, forKey: .userActorCount)
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -302,6 +280,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(quarantined, forKey: .quarantined)
         try c.encodeIfPresent(hasUserActor, forKey: .hasUserActor)
         try c.encodeIfPresent(userActorCount, forKey: .userActorCount)
+        try c.encode(tags, forKey: .tags)
     }
 
     public var displayTitle: String {
@@ -323,6 +302,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         return chatId
     }
 
+    public var isGroup: Bool { ChannelTimelineHelper.isGroupThread(self) }
     public var hasUserActorValue: Bool { hasUserActor == true || (userActorCount ?? 0) > 0 }
 
     public var hasRisk: Bool {

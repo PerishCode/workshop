@@ -311,12 +311,15 @@ export interface Channelthread {
   "last_preview"?: string | null;
   "last_msg_type"?: string | null;
   "last_direction"?: string | null;
+  tags?: string[];
 }
 
 export interface Channelthreadsquery {
   "chat_id"?: string;
   limit?: number;
   cursor?: string;
+  q?: string;
+  tag?: string;
 }
 
 export interface Channelthreadspage {

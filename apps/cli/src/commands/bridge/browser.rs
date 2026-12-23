@@ -10,6 +10,8 @@ use std::{
 };
 use std::{io::Write, process::Stdio};
 
+const HIJACK_MESSAGE: &str = "Refused: agent processes cannot mutate the operator's shared browser (navigate/reload/act). Use an isolated Playwright instance or a managed profile via 'workshop browser profile' / '--profile <name>'. Pass --hijack-operator-browser only for explicit operator-approved debugging.";
+
 #[derive(Subcommand)]
 pub enum Browser {
     #[command(subcommand)]
@@ -73,6 +75,8 @@ pub enum Browser {
 pub struct BrowserArgs {
     #[arg(long, global = true)]
     pub profile: Option<String>,
+    #[arg(long, global = true)]
+    pub hijack_operator_browser: bool,
     #[command(subcommand)]
     pub command: Browser,
 }
@@ -83,6 +87,8 @@ fn payload(
     selector: Option<&str>,
     max_chars: Option<usize>,
     timeout_ms: Option<u64>,
+    profile: Option<&str>,
+    hijack_operator_browser: bool,
 ) -> Value {
     let mut body = serde_json::Map::new();
     body.insert("command".into(), json!(command));
@@ -100,6 +106,12 @@ fn payload(
     }
     if let Some(ms) = timeout_ms {
         body.insert("timeout_ms".into(), json!(ms));
+    }
+    if let Some(name) = profile.filter(|name| !name.trim().is_empty()) {
+        body.insert("profile".into(), json!(name));
+    }
+    if hijack_operator_browser {
+        body.insert("hijack_operator_browser".into(), json!(true));
     }
     Value::Object(body)
 }
@@ -193,12 +205,48 @@ pub fn setup(dir: &Path, api_url: &str, no_open: bool) -> Result {
 }
 
 pub async fn execute(c: &Client, b: &Browser) -> Result {
+    execute_guarded(c, b, None, false, false).await
+}
+
+fn guard(
+    b: &Browser,
+    profile: Option<&str>,
+    hijack_operator_browser: bool,
+    agent: bool,
+) -> Result<()> {
+    if agent
+        && profile.is_none()
+        && !hijack_operator_browser
+        && matches!(b, Browser::Navigate { .. } | Browser::Reload { .. })
+    {
+        return Err(HIJACK_MESSAGE.into());
+    }
+    Ok(())
+}
+
+pub async fn execute_guarded(
+    c: &Client,
+    b: &Browser,
+    profile: Option<&str>,
+    hijack_operator_browser: bool,
+    agent: bool,
+) -> Result {
+    guard(b, profile, hijack_operator_browser, agent)?;
     match b {
         Browser::Profile(_) => Err("browser profile commands must run locally".into()),
         Browser::Setup { .. } => Err("browser setup must run locally".into()),
         Browser::Status => c.get("browser/status").await,
         Browser::Tabs { timeout_ms } => {
-            let body = payload("tabs", None, None, None, None, *timeout_ms);
+            let body = payload(
+                "tabs",
+                None,
+                None,
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             c.post("browser/command", body).await
         }
         Browser::Dom {
@@ -214,15 +262,35 @@ pub async fn execute(c: &Client, b: &Browser) -> Result {
                 selector.as_deref(),
                 *max_chars,
                 *timeout_ms,
+                profile,
+                hijack_operator_browser,
             );
             c.post("browser/command", body).await
         }
         Browser::Console { tab, timeout_ms } => {
-            let body = payload("console", *tab, None, None, None, *timeout_ms);
+            let body = payload(
+                "console",
+                *tab,
+                None,
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             c.post("browser/command", body).await
         }
         Browser::Network { tab, timeout_ms } => {
-            let body = payload("network", *tab, None, None, None, *timeout_ms);
+            let body = payload(
+                "network",
+                *tab,
+                None,
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             c.post("browser/command", body).await
         }
         Browser::Screenshot {
@@ -230,7 +298,16 @@ pub async fn execute(c: &Client, b: &Browser) -> Result {
             out,
             timeout_ms,
         } => {
-            let body = payload("screenshot", *tab, None, None, None, *timeout_ms);
+            let body = payload(
+                "screenshot",
+                *tab,
+                None,
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             let reply = c.post("browser/command", body).await?;
             match out {
                 Some(path) => save_screenshot(reply, path),
@@ -238,7 +315,16 @@ pub async fn execute(c: &Client, b: &Browser) -> Result {
             }
         }
         Browser::Reload { tab, timeout_ms } => {
-            let body = payload("reload", *tab, None, None, None, *timeout_ms);
+            let body = payload(
+                "reload",
+                *tab,
+                None,
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             c.post("browser/command", body).await
         }
         Browser::Navigate {
@@ -246,8 +332,83 @@ pub async fn execute(c: &Client, b: &Browser) -> Result {
             tab,
             timeout_ms,
         } => {
-            let body = payload("navigate", *tab, Some(url), None, None, *timeout_ms);
+            let body = payload(
+                "navigate",
+                *tab,
+                Some(url),
+                None,
+                None,
+                *timeout_ms,
+                profile,
+                hijack_operator_browser,
+            );
             c.post("browser/command", body).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn navigate() -> Browser {
+        Browser::Navigate {
+            url: "https://example.test".into(),
+            tab: None,
+            timeout_ms: None,
+        }
+    }
+
+    fn reload() -> Browser {
+        Browser::Reload {
+            tab: None,
+            timeout_ms: None,
+        }
+    }
+
+    #[test]
+    fn agent_mutations_on_shared_bridge_are_refused() {
+        for command in [navigate(), reload()] {
+            assert_eq!(
+                guard(&command, None, false, true).unwrap_err().to_string(),
+                HIJACK_MESSAGE
+            );
+        }
+    }
+
+    #[test]
+    fn operator_profile_and_hijack_bypass_guard() {
+        assert!(guard(&navigate(), None, false, false).is_ok());
+        assert!(guard(&navigate(), Some("demo"), false, true).is_ok());
+        assert!(guard(&navigate(), None, true, true).is_ok());
+    }
+
+    #[test]
+    fn agent_read_only_commands_remain_allowed() {
+        for command in [
+            Browser::Status,
+            Browser::Tabs { timeout_ms: None },
+            Browser::Dom {
+                tab: None,
+                selector: None,
+                max_chars: None,
+                timeout_ms: None,
+            },
+            Browser::Console {
+                tab: None,
+                timeout_ms: None,
+            },
+            Browser::Network {
+                tab: None,
+                timeout_ms: None,
+            },
+            Browser::Screenshot {
+                tab: None,
+                out: None,
+                timeout_ms: None,
+            },
+        ] {
+            assert!(guard(&command, None, false, true).is_ok());
         }
     }
 }

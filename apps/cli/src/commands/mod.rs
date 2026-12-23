@@ -134,7 +134,9 @@ pub async fn resolve_agent(c: &Client, group: Uuid, value: &str) -> Result<Uuid>
         return Ok(id);
     }
     let detail = c
-        .get(&format!("groups/{group}?turns_limit=0&posts_limit=0"))
+        .get(&format!(
+            "groups/{group}?turns_limit=0&posts_limit=0&include_retired=true"
+        ))
         .await?;
     let agents = detail["agents"]
         .as_array()

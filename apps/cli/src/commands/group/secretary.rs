@@ -285,8 +285,14 @@ pub(super) async fn execute_hint(c: &Client, cmd: &super::Hint) -> Result {
     }
 }
 
+const WAKE_WATCHER_HINT: &str = "For short-interval polling alarms targeting non-leaf seats (system:leader / secretary:deputy / secretary:envoy), prefer delegating to a 1x pi-light watcher (workshop scout / --template pi-light) that wakes the non-leaf only on state transitions.";
+
 #[derive(Subcommand)]
 pub enum Wake {
+    #[command(
+        about = "Schedule a wake alarm for a seat",
+        after_help = WAKE_WATCHER_HINT
+    )]
     Set {
         #[arg(long, env = "WORKSHOP_GROUP_ID")]
         group: String,
@@ -440,5 +446,15 @@ mod tests {
         assert_eq!(parse_duration("2h").unwrap(), 7200);
         assert_eq!(parse_duration("1d").unwrap(), 86400);
         assert!(parse_duration("10w").is_err());
+    }
+
+    #[test]
+    fn wake_set_help_mentions_pi_light_watcher() {
+        assert!(super::WAKE_WATCHER_HINT.contains("1x pi-light"));
+        assert!(super::WAKE_WATCHER_HINT.contains("workshop scout"));
+        assert!(super::WAKE_WATCHER_HINT.contains("--template pi-light"));
+        assert!(super::WAKE_WATCHER_HINT.contains("system:leader"));
+        assert!(super::WAKE_WATCHER_HINT.contains("secretary:deputy"));
+        assert!(super::WAKE_WATCHER_HINT.contains("secretary:envoy"));
     }
 }

@@ -60,6 +60,7 @@ fn make_turn(group_id: GroupId, agent_id: AgentId, lease_id: LeaseId, idx: usize
         origin: TurnOrigin::Human,
         source_label: None,
         source_ref: None,
+        trigger_task_id: None,
         prompt: format!("prompt-{idx}"),
         steers: vec![],
         output: format!("output-{idx}"),

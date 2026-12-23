@@ -113,6 +113,7 @@ pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
                 origin: TurnOrigin::Task,
                 source_label: Some(format!("Task · {}", t.title)),
                 source_ref: Some(format!("task:{}", t.id)),
+                trigger_task_id: Some(t.id),
                 steer: false,
             };
         }
@@ -122,6 +123,7 @@ pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
             origin: TurnOrigin::Board,
             source_label: Some(format!("Board #{} · {}", only.item.seq, only.item.author)),
             source_ref: Some(format!("board:{}", only.item.seq)),
+            trigger_task_id: None,
             steer: false,
         };
     }
@@ -148,6 +150,9 @@ pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
         origin: TurnOrigin::Board,
         source_label: Some(format!("Board Inbox · {} messages", items.len())),
         source_ref: items.first().map(|e| format!("board:{}", e.item.seq)),
+        trigger_task_id: items
+            .iter()
+            .find_map(|e| e.item.task.as_ref().map(|t| t.id)),
         steer: false,
     }
 }
