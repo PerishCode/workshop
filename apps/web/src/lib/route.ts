@@ -5,6 +5,7 @@ export interface Route {
   group: string;
   agent: string;
   tab?: Dashtab;
+  material?: string;
 }
 
 export type Desk = "group" | "project" | "board" | "agent";
@@ -57,6 +58,9 @@ export function parsehash(raw = ""): Route {
     if (parts[2] === "agents" && parts[3]) {
       return { surface: "agent", group, agent: decode(parts[3]) };
     }
+    if (parts[2] === "materials" && parts[3]) {
+      return { surface: "group", group, agent: "", material: decode(parts[3]) };
+    }
     return { surface: "group", group, agent: "" };
   }
   return { surface: "group", group: "", agent: "" };
@@ -78,6 +82,9 @@ export function formathash(route: Route) {
   }
   if (route.surface === "board" && route.group) {
     return "#/groups/" + encodeURIComponent(route.group) + "/board";
+  }
+  if (route.group && route.material) {
+    return "#/groups/" + encodeURIComponent(route.group) + "/materials/" + encodeURIComponent(route.material);
   }
   if (route.group) return "#/groups/" + encodeURIComponent(route.group);
   return "";

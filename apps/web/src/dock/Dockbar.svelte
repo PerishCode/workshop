@@ -37,6 +37,8 @@ let {
   data,
   openagent,
   opengroup,
+  oncontinue,
+  onmaterial,
   interactions,
   groups,
   tasks: tasklist,
@@ -49,6 +51,8 @@ let {
   data?: Statesnap;
   openagent?: (groupid: string, agentid: string) => void;
   opengroup?: (groupid: string) => void;
+  oncontinue?: (groupid: string, agentid: string) => void;
+  onmaterial?: (materialid: string, interactionid: string) => void;
   interactions?: Interaction[];
   groups?: Group[];
   tasks?: Task[];
@@ -102,6 +106,12 @@ function closepane() {
 
 function jumpgroup(groupid: string) {
   opengroup?.(groupid);
+  closepane();
+}
+
+function jumpcontinue(groupid: string, agentid: string) {
+  if (oncontinue) oncontinue(groupid, agentid);
+  else openagent?.(groupid, agentid);
   closepane();
 }
 
@@ -214,6 +224,8 @@ $effect(() => {
       tasks={alltasks}
       {now}
       opengroup={opengroup ? jumpgroup : undefined}
+      oncontinue={oncontinue || openagent ? jumpcontinue : undefined}
+      {onmaterial}
     />
   {:else if shown === "status"}
     <Grid columns={2}>

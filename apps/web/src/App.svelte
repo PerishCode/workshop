@@ -27,31 +27,10 @@ import Groupchat from "./views/Groupchat.svelte";
 import Projectview from "./views/Project.svelte";
 import Agentchat from "./views/Agentchat.svelte";
 import Channels from "./channels/Channels.svelte";
-import {
-  WorkshopClient,
-  empty,
-  type Dashboard,
-  type Dashboardwindow,
-  type Dashtab,
-  type Harnessinfo,
-  type Theme,
-} from "@workshop/client";
-import {
-  Shell,
-  Frame,
-  Line,
-  Empty,
-  Button,
-  Note,
-  Toast,
-  Band,
-  Splash,
-  setopener,
-  settelemetry,
-  telemetryscope,
-  type Sign,
-  type Tone,
-} from "@workshop/components";
+import { WorkshopClient, empty } from "@workshop/client";
+import type { Dashboard, Dashboardwindow, Dashtab, Harnessinfo, Theme } from "@workshop/client";
+import { Shell, Frame, Line, Empty, Button, Note, Toast, Band, Splash } from "@workshop/components";
+import { setopener, settelemetry, telemetryscope, type Sign, type Tone } from "@workshop/components";
 import { daemonnote, safereload, singleflight, syncconnect } from "./lib/daemon";
 import { formathash, jumptelemetry, navnext, parsehash, type Desk } from "./lib/route";
 import { load, Store, view, type Drill, type Upgrademode } from "./lib/store";
@@ -60,16 +39,8 @@ import { getrecorder } from "./recorder";
 import { groupretired, isleader, tagsign, usertags } from "./lib/format";
 import { demodashboard, demoharnesses } from "./lib/fixture";
 import { remember } from "./window/swr";
-import {
-  applytheme,
-  detectlight,
-  parsedashtab,
-  parsetheme,
-  readdashtab,
-  readtheme,
-  resolvetone,
-  watchlight,
-} from "./window/theme";
+import { applytheme, detectlight, parsedashtab, parsetheme } from "./window/theme";
+import { readdashtab, readtheme, resolvetone, watchlight } from "./window/theme";
 
 type Groupdetail = ReturnType<typeof view>;
 
@@ -92,7 +63,9 @@ let channelspan = $state<Dashboardwindow>("24h");
 let modal = $state("");
 let parentid = $state("");
 let hintopen = $state(false);
-let materialid = $state("");
+let materialid = $state(initial.material ?? "");
+let matint = $state("");
+let focuskey = $state(0);
 let lastdesk = $state<Desk>(desks.has(initial.surface) ? (initial.surface as Desk) : "group");
 let status = $state("Connecting");
 let warning = $state("");
@@ -270,23 +243,24 @@ function selectdesk(next: Desk, groupid = selected, agentid = focus) {
   surface = next;
   lastdesk = next;
   materialid = "";
+  matint = "";
 }
 
-const choose = (id: string) =>
-  selectdesk(surface === "project" ? "project" : surface === "board" ? "board" : "group", id);
+const choose = (id: string) => selectdesk(surface === "project" || surface === "board" ? surface : "group", id);
 const switchmode = (next: "group" | "project" | "board") => selectdesk(next);
 const openagent = (groupid: string, agentid: string) => selectdesk("agent", groupid, agentid);
+const continueagent = (groupid: string, agentid: string) => ((focuskey += 1), selectdesk("agent", groupid, agentid));
+const openmaterial = (id: string, interaction: string) => ((materialid = id), (matint = interaction));
 const addagent = () => (modal = "agent");
 const dismiss = (id: string) => (notes = notes.filter((note) => note.id !== id));
 const selectdashtab = (next: Dashtab) => (dashtab = next);
 const trigger = (mode: Upgrademode = false) => runupgrade(() => store.upgrade(mode));
 const cancelupgrade = () => runupgrade(() => store.cancelupgrade());
 const reloadpage = () => void safereload(data.daemon?.web_version ?? undefined);
-
 const pick = (id: string) => selectdesk("group", id);
 const newgroup = (parent = "") => ((parentid = parent), (modal = "group"));
 const drillinto = (target: Drill) => {
-  if (target.kind === "material") materialid = target.id;
+  if (target.kind === "material") (materialid = target.id), (matint = "");
   else if (target.kind === "post") switchmode("board");
 };
 const ontheme = (next: Theme) => {
@@ -315,6 +289,7 @@ $effect(() => {
     group: group?.id ?? selected,
     agent: activeagent?.id ?? focus,
     tab: surface === "dashboard" ? activedashtab : undefined,
+    material: materialid || undefined,
   });
   if (next && globalThis.location.hash !== next) globalThis.history.replaceState(null, "", next);
   getrecorder()?.context({
@@ -332,6 +307,8 @@ $effect(() => {
     if (route.surface === "dashboard" && route.tab) dashtab = route.tab;
     if (route.group) selected = route.group;
     if (route.agent) focus = route.agent;
+    materialid = route.material ?? "";
+    matint = "";
   };
   globalThis.addEventListener?.("hashchange", onhash);
   const stoptheme = watchlight((light) => (preferslight = light));
@@ -395,6 +372,7 @@ $effect(() => {
       {data}
       {drafts}
       agent={activeagent}
+      {focuskey}
       inspect={drillinto}
       back={() => choose(detail.group.id)}
     />
@@ -493,8 +471,16 @@ $effect(() => {
     </Frame>
     <Create {store} {harnesses} bind:modal id={group?.id} {parentid} select={pick} />
     <Hintmodal {store} hint={data.hint} bind:open={hintopen} />
-    <Materialmodal {detail} bind:id={materialid} />
-    <Dockbar {store} {detail} {data} {openagent} opengroup={choose} />
+    <Materialmodal {store} {detail} bind:id={materialid} bind:interactionid={matint} />
+    <Dockbar
+      {store}
+      {detail}
+      {data}
+      {openagent}
+      opengroup={choose}
+      oncontinue={continueagent}
+      onmaterial={openmaterial}
+    />
     <Toast {notes} ondismiss={dismiss} />
   {/snippet}
 </Shell>

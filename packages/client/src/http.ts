@@ -15,10 +15,9 @@ class Failure extends Error {
   }
 }
 const encode = encodeURIComponent;
-function params(entries: [string, string | number | undefined][]) {
-  const list = entries.filter((entry): entry is [string, string | number] => entry[1] !== undefined);
-  if (!list.length) return "";
-  return "?" + list.map(([key, value]) => `${key}=${encode(String(value))}`).join("&");
+function params(entries: object) {
+  const list = Object.entries(entries).filter(([, value]) => value !== undefined);
+  return list.length ? "?" + list.map(([key, value]) => `${key}=${encode(String(value))}`).join("&") : "";
 }
 class Client {
   constructor(
@@ -58,13 +57,7 @@ class Client {
     return this.request<{ accepted: number }>("telemetry", "POST", { events });
   }
   "getTelemetrySummary"(query: { window?: string; surface?: string; "group_id"?: string } = {}) {
-    return this.request<mod.Telemetrysummary>(
-      `telemetry/summary${params([
-        ["window", query.window],
-        ["surface", query.surface],
-        ["group_id", query["group_id"]],
-      ])}`,
-    );
+    return this.request<mod.Telemetrysummary>(`telemetry/summary${params(query)}`);
   }
   health() {
     return this.request<mod.Daemonstatus>(`health`);
@@ -91,12 +84,9 @@ class Client {
     return this.request<{ channels: prov.Channelrecord[] }>(`channels`);
   }
   "listChannelDrafts"(id: string, filter: { status?: mod.Draftstatus; limit?: number } = {}) {
-    return this.request<{ drafts: mod.Channeldraft[] }>(
-      `channels/${encode(id)}/drafts${params([
-        ["status", filter.status],
-        ["limit", filter.limit],
-      ])}`,
-    ).then((body) => body.drafts);
+    return this.request<{ drafts: mod.Channeldraft[] }>(`channels/${encode(id)}/drafts${params(filter)}`).then(
+      (body) => body.drafts,
+    );
   }
   "createChannelDraft"(
     id: string,
@@ -117,7 +107,7 @@ class Client {
     }).then((body) => body.draft);
   }
   "channelOverview"(window?: mod.Dashboardwindow) {
-    return this.request<prov.Channeloverview>(`channels/overview${params([["window", window]])}`);
+    return this.request<prov.Channeloverview>(`channels/overview${params({ window })}`);
   }
   "channelCircuit"(id: string) {
     return this.request<prov.Channelcircuit>(`channels/${encode(id)}/circuit`);
@@ -144,14 +134,9 @@ class Client {
     return this.request<{ task: mod.Task }>(`groups/${encode(id)}/tasks/${encode(task)}/progress`, "POST", body);
   }
   "listInteractions"(filter: { status?: string; target?: string; "group_id"?: string; limit?: number } = {}) {
-    return this.request<{ interactions: mod.Interaction[] }>(
-      `interactions${params([
-        ["status", filter.status],
-        ["target", filter.target],
-        ["group_id", filter["group_id"]],
-        ["limit", filter.limit],
-      ])}`,
-    ).then((body) => body.interactions);
+    return this.request<{ interactions: mod.Interaction[] }>(`interactions${params(filter)}`).then(
+      (body) => body.interactions,
+    );
   }
   "getInteraction"(id: string) {
     return this.request<{ interaction: mod.Interaction }>(`interactions/${encode(id)}`).then(
@@ -173,6 +158,13 @@ class Client {
   "cancelInteraction"(id: string) {
     return this.request<{ interaction: mod.Interaction }>(`interactions/${encode(id)}/cancel`, "POST", {}).then(
       (body) => body.interaction,
+    );
+  }
+  "deferInteraction"(id: string, note?: string) {
+    return this.request<mod.Deferresult>(
+      `interactions/${encode(id)}/defer`,
+      "POST",
+      note !== undefined ? { note } : {},
     );
   }
   "listTemplates"() {
@@ -203,13 +195,7 @@ class Client {
     return this.request<prov.Providerprobe>(`providers/${encode(id)}/test`, "POST", body);
   }
   "listGroups"(status?: "active" | "retired" | "all", parentid?: string, label?: string) {
-    return this.request<{ groups: mod.Group[] }>(
-      `groups${params([
-        ["status", status],
-        ["parent_id", parentid],
-        ["label", label],
-      ])}`,
-    );
+    return this.request<{ groups: mod.Group[] }>(`groups${params({ status, parent_id: parentid, label })}`);
   }
   "reorderGroups"(ids: string[]) {
     return this.request<{ groups: mod.Group[] }>(`groups/reorder`, "POST", { group_ids: ids });
@@ -244,12 +230,7 @@ class Client {
     return this.request<req.Secretaryradar>(`secretary/radar`);
   }
   "listInspections"(query: req.Inspectquery = {}) {
-    return this.request<{ inspections: req.Groupinspection[] }>(
-      `secretary/inspections${params([
-        ["group_id", query.group_id],
-        ["limit", query.limit],
-      ])}`,
-    );
+    return this.request<{ inspections: req.Groupinspection[] }>(`secretary/inspections${params(query)}`);
   }
   "triggerInspect"(body: req.Inspectinput) {
     return this.request<{ inspection: req.Groupinspection }>(`secretary/inspect`, "POST", body);
@@ -258,13 +239,9 @@ class Client {
     return this.request<req.Feedbackresult>(`secretary/feedback`, "POST", input);
   }
   "listDispatches"(query: { status?: req.Dispatchstatus; "target_group_id"?: string; limit?: number } = {}) {
-    return this.request<{ dispatches: req.Dispatch[] }>(
-      `secretary/dispatches${params([
-        ["status", query.status],
-        ["target_group_id", query.target_group_id],
-        ["limit", query.limit],
-      ])}`,
-    ).then((result) => result.dispatches);
+    return this.request<{ dispatches: req.Dispatch[] }>(`secretary/dispatches${params(query)}`).then(
+      (result) => result.dispatches,
+    );
   }
   "createDispatch"(body: {
     "target_group_id": string;
@@ -298,9 +275,9 @@ class Client {
     );
   }
   "listWakes"(groupid: string, status?: req.Wakestatus) {
-    return this.request<{ alarms: req.Wakealarm[] }>(
-      `groups/${encode(groupid)}/wakes${params([["status", status]])}`,
-    ).then((result) => result.alarms);
+    return this.request<{ alarms: req.Wakealarm[] }>(`groups/${encode(groupid)}/wakes${params({ status })}`).then(
+      (result) => result.alarms,
+    );
   }
   "createWake"(groupid: string, body: { "wake_at"?: string; "delay_secs"?: number; note: string }) {
     return this.request<{ alarm: req.Wakealarm }>(`groups/${encode(groupid)}/wakes`, "POST", body).then(
@@ -316,30 +293,26 @@ class Client {
     return this.request<{ group: mod.Group; leader: mod.Agent; lease: mod.Lease }>(`groups`, "POST", body);
   }
   "getGroup"(id: string, opts?: req.Groupquery) {
-    const query = params([
-      ["turns_limit", opts?.turns_limit ?? opts?.turnsLimit],
-      ["posts_limit", opts?.posts_limit ?? opts?.postsLimit],
-    ]);
+    const query = params({
+      turns_limit: opts?.turns_limit ?? opts?.turnsLimit,
+      posts_limit: opts?.posts_limit ?? opts?.postsLimit,
+    });
     return this.request<req.Detail>(`groups/${encode(id)}${query}`);
   }
   "getTurns"(id: string, opts?: req.Turnquery) {
-    const query = params([
-      ["agent_id", opts?.agent_id ?? opts?.agentId],
-      ["before", opts?.before],
-      ["after", opts?.after],
-      ["limit", opts?.limit],
-    ]);
+    const query = params({
+      agent_id: opts?.agent_id ?? opts?.agentId,
+      before: opts?.before,
+      after: opts?.after,
+      limit: opts?.limit,
+    });
     return this.request<mod.Turnpage>(`groups/${encode(id)}/turns${query}`, "GET", undefined, opts?.signal);
   }
   "getTurn"(id: string, turn: string) {
     return this.request<{ turn: mod.Turn }>(`groups/${encode(id)}/turns/${encode(turn)}`);
   }
   "getPosts"(id: string, opts?: req.Postquery) {
-    const query = params([
-      ["before", opts?.before],
-      ["after", opts?.after],
-      ["limit", opts?.limit],
-    ]);
+    const query = params({ before: opts?.before, after: opts?.after, limit: opts?.limit });
     return this.request<mod.Postpage>(`groups/${encode(id)}/posts${query}`, "GET", undefined, opts?.signal);
   }
   "getCharter"() {
@@ -349,7 +322,7 @@ class Client {
     return this.request<{ charter: req.Charter }>("charter", "PATCH", { body });
   }
   "getGroupPrompt"(id: string, role?: "leader" | "worker") {
-    return this.request<req.Groupprompt>(`groups/${encode(id)}/prompt${params([["role", role]])}`);
+    return this.request<req.Groupprompt>(`groups/${encode(id)}/prompt${params({ role })}`);
   }
   "patchGroup"(id: string, body: req.Grouppatch) {
     return this.updateGroup(id, body);
@@ -365,8 +338,7 @@ class Client {
     );
   }
   "listAgents"(id: string, status?: "active" | "retired" | "all") {
-    const query = params([["status", status]]);
-    return this.request<{ agents: mod.Agent[] }>(`groups/${encode(id)}/agents${query}`);
+    return this.request<{ agents: mod.Agent[] }>(`groups/${encode(id)}/agents${params({ status })}`);
   }
   "pruneagents"(group: string, body: Record<string, unknown> = {}) {
     return this.request<Record<string, unknown>>(`groups/${encode(group)}/agents/prune`, "POST", body);
@@ -422,6 +394,11 @@ class Client {
   }
   "listMaterials"(id: string) {
     return this.request<{ materials: mod.Material[] }>(`groups/${encode(id)}/materials`);
+  }
+  "getMaterial"(id: string, interactionid?: string) {
+    return this.request<{ material: mod.Material }>(
+      `materials/${encode(id)}${params({ interaction_id: interactionid })}`,
+    ).then((body) => body.material);
   }
   "createMaterial"(id: string, body: Pick<mod.Material, "name" | "kind" | "content"> & req.Author) {
     return this.request<{ material: mod.Material }>(`groups/${encode(id)}/materials`, "POST", body);

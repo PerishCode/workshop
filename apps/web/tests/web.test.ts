@@ -33,6 +33,7 @@ import Harnesses from "@/views/Harnesses.svelte";
 import Templates from "@/views/Templates.svelte";
 import Groupchat from "@/views/Groupchat.svelte";
 import Agentchat from "@/views/Agentchat.svelte";
+import { basename, placeholder, scope } from "@/chat/context";
 import { Store, filter, load, options, view } from "@/lib/store";
 import { formathash, parsehash } from "@/lib/route";
 import { actions, demodashboard, demoharnesses, fixture, transition } from "@/lib/fixture";
@@ -104,17 +105,9 @@ it("renders the dark folio workbench, ChatGPT threads and centered material moda
       add: vi.fn(),
     },
   }).body;
-  for (const label of [
-    "Release readiness",
-    "Verify cache isolation and ship release",
-    "Status",
-    "Cache changes are ready for review.",
-    "@Lin",
-    "Woke Lin",
-    "Release checklist v2",
-    "Wake on @",
-    "Post",
-  ])
+  for (const label of "Release readiness|Verify cache isolation and ship release|Status|Cache changes are ready for review.|@Lin|Woke Lin|Release checklist v2|Wake on @|Post".split(
+    "|",
+  ))
     expect(groupchat).toContain(label);
   expect(groupchat).not.toContain("Post &amp; Wake");
   expect(groupchat).not.toContain(">Inspect<");
@@ -129,17 +122,23 @@ it("renders the dark folio workbench, ChatGPT threads and centered material moda
       back: vi.fn(),
     },
   }).body;
-  for (const label of [
-    "Release readiness",
-    "Ada",
-    "Update the cache key to include the target platform",
-    "The cache key now includes the target platform.",
-    "2 tools · read, shell",
-    "agy-heavy · gemini-4-neon-high",
-    "Interrupt",
-    "Steer",
-  ])
+  for (const label of "Release readiness|Ada|Update the cache key to include the target platform|The cache key now includes the target platform.|2 tools · read, shell|agy-heavy · gemini-4-neon-high|Interrupt|Steer|atlas|Steer Release readiness · Ada…".split(
+    "|",
+  ))
     expect(agentchat).toContain(label);
+  expect(basename("/Users/dev/work/atlas///")).toBe("atlas");
+  expect(basename("C:\\work\\workshop\\")).toBe("workshop");
+  expect(basename("/")).toBe("");
+  expect(scope({ repo_root: "/projects/atlas/", worktree_path: "/wt/a" })).toBe("atlas");
+  expect(scope({ repo_root: null, worktree_path: "/wt/cache/" })).toBe("cache");
+  expect(scope({ repo_root: null, worktree_path: null, cwd: null })).toBe("Global Secretary");
+  expect(scope({ repo_root: "/projects/atlas" }, true)).toBe("Global Secretary");
+  expect(placeholder("Release", "Ada")).toBe("Message Release · Ada");
+  expect(placeholder("Release", "Ada", true)).toBe("Steer Release · Ada…");
+  expect(placeholder("  ", "Ada")).toBe("Message Ada");
+  expect(placeholder("Release", null)).toBe("Message Release");
+  expect(placeholder(null, null)).toBe("Message…");
+  expect(placeholder(null, null, true)).toBe("Steer or clarify the live turn…");
   expect(agentchat).not.toContain(">Rebind<");
   expect(agentchat).not.toContain(">Hide<");
   expect(agentchat).not.toContain(">Inspect<");

@@ -11,6 +11,8 @@ let {
   placeholder,
   disabled = false,
   rows = 1,
+  scope,
+  focuskey = 0,
   top,
   left,
   right,
@@ -24,6 +26,8 @@ let {
   placeholder?: string;
   disabled?: boolean;
   rows?: number;
+  scope?: string;
+  focuskey?: number;
   top?: Snippet;
   left?: Snippet;
   right?: Snippet;
@@ -31,7 +35,13 @@ let {
 } = $props();
 let area = $state<HTMLTextAreaElement>();
 let composing = false;
+let lastfocus = 0;
 const emit = bindtelemetry();
+$effect(() => {
+  if (!area || !focuskey || focuskey === lastfocus) return;
+  lastfocus = focuskey;
+  void tick().then(() => area?.focus());
+});
 function send() {
   emit({ component: "Composer", action: "submit", label, track });
   onsubmit?.();
@@ -98,8 +108,13 @@ function keydown(event: KeyboardEvent) {
 }
 </script>
 <div class="box" class:disabled data-mode={mode} data-preview={preview}>
-  {#if top}
-    <div class="top">{@render top()}</div>
+  {#if top || scope}
+    <div class="top">
+      {#if scope}
+        <span class="scope">{scope}</span>
+      {/if}
+      {@render top?.()}
+    </div>
   {/if}
   <div class="editor">
     <pre class="mirror" aria-hidden="true">{mirror(value)} </pre>
@@ -153,6 +168,22 @@ function keydown(event: KeyboardEvent) {
     align-items: center;
     gap: 0.35rem;
     flex-wrap: wrap;
+  }
+  .scope {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--pill);
+    border: var(--stroke) solid var(--edge);
+    background: var(--panel);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: var(--small);
+    line-height: 1.35;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .bar {
     justify-content: space-between;

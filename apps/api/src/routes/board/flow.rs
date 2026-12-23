@@ -17,7 +17,7 @@ fn bad(message: impl Into<String>) -> Failure {
     Failure(StatusCode::BAD_REQUEST, message.into())
 }
 
-fn actor(mode: &Mode, db: &Store, item: &Interaction) -> Api<String> {
+pub(super) fn actor(mode: &Mode, db: &Store, item: &Interaction) -> Api<String> {
     let Some(lease) = mode.lease(db)? else {
         return Ok("operator".into());
     };

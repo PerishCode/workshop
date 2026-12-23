@@ -52,6 +52,10 @@ pub enum Interact {
         action: Option<String>,
         #[arg(long)]
         group: Option<Uuid>,
+        #[arg(long)]
+        material: Option<Uuid>,
+        #[arg(long)]
+        discuss: bool,
     },
     List {
         #[arg(long)]
@@ -100,6 +104,11 @@ pub enum Interact {
     },
     Cancel {
         id: Uuid,
+    },
+    Defer {
+        id: Uuid,
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
     },
 }
 
@@ -233,25 +242,11 @@ fn normalize(route: &str) -> &str {
 }
 
 fn compact_title(raw: &str) -> String {
-    let chars: Vec<char> = raw.chars().collect();
-    if chars.len() <= 60 {
-        return raw.to_string();
-    }
-    let mut end = 59;
-    while end > 0 && !chars[end - 1].is_whitespace() {
-        end -= 1;
-    }
-    let end = if end < 20 { 59 } else { end - 1 };
-    chars[..end].iter().collect::<String>() + "…"
+    raw.to_string()
 }
 
 fn compact_facts(facts: &[String]) -> Vec<String> {
-    if facts.len() <= 3 {
-        return facts.to_vec();
-    }
-    let mut out = facts[..2].to_vec();
-    out.push(facts[2..].join(" "));
-    out
+    facts.to_vec()
 }
 
 fn decision_schema(options: Vec<String>) -> Value {
@@ -280,8 +275,11 @@ fn parse_options(raw: &str) -> std::result::Result<Vec<String>, String> {
     if items.is_empty() {
         return Err("--options requires at least one non-empty option".into());
     }
-    if items.len() > 6 {
-        return Err("--options supports at most 6 choices".into());
+    if items.len() > 4 {
+        return Err("--options supports at most 4 choices".into());
+    }
+    if items.iter().any(|item| item.chars().count() > 40) {
+        return Err("--options labels must be at most 40 characters".into());
     }
     Ok(items)
 }
@@ -290,6 +288,7 @@ fn resolve_schema(
     schema: Option<&String>,
     schema_file: Option<&PathBuf>,
     options: Option<&String>,
+    discuss: bool,
 ) -> Result {
     match (schema, schema_file, options) {
         (Some(_), _, Some(_)) | (_, Some(_), Some(_)) | (Some(_), Some(_), _) => {
@@ -297,6 +296,9 @@ fn resolve_schema(
         }
         (Some(_), None, None) | (None, Some(_), None) => parse(schema, schema_file),
         (None, None, Some(raw)) => Ok(decision_schema(parse_options(raw)?)),
+        (None, None, None) if discuss => {
+            Ok(json!({"type":"object","properties":{"note":{"type":"string"}}}))
+        }
         (None, None, None) => Ok(decision_schema(vec!["approve".into(), "reject".into()])),
     }
 }
@@ -317,12 +319,21 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
             task_id,
             action,
             group,
+            material,
+            discuss,
         } => {
-            let resolved = resolve_schema(schema.as_ref(), schema_file.as_ref(), options.as_ref())?;
+            let resolved = resolve_schema(
+                schema.as_ref(),
+                schema_file.as_ref(),
+                options.as_ref(),
+                *discuss,
+            )?;
             let mut body = json!({
                 "title": compact_title(title),
                 "schema": resolved,
                 "facts": compact_facts(facts),
+                "material_id": material,
+                "discuss": discuss,
             });
             let parsed: Option<Value> = action
                 .as_ref()
@@ -407,6 +418,10 @@ pub async fn execute(c: &Client, cmd: &Interact) -> Result {
             c.post(&format!("interactions/{id}/cancel"), json!({}))
                 .await
         }
+        Interact::Defer { id, note } => {
+            c.post(&format!("interactions/{id}/defer"), json!({"note": note}))
+                .await
+        }
     }
 }
 
@@ -434,17 +449,20 @@ mod tests {
             }
         });
         assert_eq!(
-            resolve_schema(None, None, Some(&custom)).unwrap(),
+            resolve_schema(None, None, Some(&custom), false).unwrap(),
             want_custom
         );
-        assert_eq!(resolve_schema(None, None, None).unwrap(), want_default);
+        assert_eq!(
+            resolve_schema(None, None, None, false).unwrap(),
+            want_default
+        );
         let raw = r#"{"type":"object","properties":{"ok":{"type":"boolean"}}}"#.to_string();
-        assert!(resolve_schema(Some(&raw), None, Some(&custom)).is_err());
+        assert!(resolve_schema(Some(&raw), None, Some(&custom), false).is_err());
         let empty = " , , ".to_string();
-        assert!(resolve_schema(None, None, Some(&empty)).is_err());
+        assert!(resolve_schema(None, None, Some(&empty), false).is_err());
         let many = "a,b,c,d,e,f,g".to_string();
-        assert!(resolve_schema(None, None, Some(&many)).is_err());
+        assert!(resolve_schema(None, None, Some(&many), false).is_err());
         let path = PathBuf::from("schema.json");
-        assert!(resolve_schema(None, Some(&path), Some(&custom)).is_err());
+        assert!(resolve_schema(None, Some(&path), Some(&custom), false).is_err());
     }
 }

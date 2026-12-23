@@ -17,7 +17,9 @@ public struct AgentRecord: Codable, Sendable, Identifiable {
     public var tier: String?
     public var model: String?
     public var branch: String?
+    public var repoRoot: String?
     public var worktreePath: String?
+    public var cwd: String?
     public var turnState: String?
     public let retiredAt: String?
     public var isRetired: Bool { retiredAt != nil }
@@ -67,13 +69,160 @@ public struct InteractionSchema: Codable, Sendable {
     public var required: [String]?
 }
 
+public struct MaterialSummary: Codable, Sendable, Equatable {
+    public let id: String
+    public var name: String?
+    public var title: String?
+    public var kind: String?
+    public var bytes: Int?
+    public var groupId: String?
+    public var preview: String?
+
+    public init(
+        id: String,
+        name: String? = nil,
+        title: String? = nil,
+        kind: String? = nil,
+        bytes: Int? = nil,
+        groupId: String? = nil,
+        preview: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.title = title
+        self.kind = kind
+        self.bytes = bytes
+        self.groupId = groupId
+        self.preview = preview
+    }
+
+    public var displayName: String {
+        if let name, !name.isEmpty { return name }
+        if let title, !title.isEmpty { return title }
+        return id
+    }
+
+    public var formattedSize: String? {
+        guard let bytes else { return nil }
+        if bytes < 1024 { return "\(max(0, bytes)) B" }
+        if bytes < 1024 * 1024 {
+            let value = Double(bytes) / 1024.0
+            return bytes < 10240 ? String(format: "%.1f KB", value) : String(format: "%.0f KB", value)
+        }
+        return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
+    }
+
+    public var metadataText: String? {
+        let parts = [kind, formattedSize].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+public struct MaterialRecord: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public var groupId: String?
+    public var name: String
+    public var version: Int?
+    public var kind: String
+    public var content: String
+    public var authorAgentId: String?
+    public var createdAt: String?
+
+    public init(
+        id: String,
+        groupId: String? = nil,
+        name: String,
+        version: Int? = nil,
+        kind: String,
+        content: String,
+        authorAgentId: String? = nil,
+        createdAt: String? = nil
+    ) {
+        self.id = id
+        self.groupId = groupId
+        self.name = name
+        self.version = version
+        self.kind = kind
+        self.content = content
+        self.authorAgentId = authorAgentId
+        self.createdAt = createdAt
+    }
+}
+
+public struct JumpTarget: Codable, Sendable, Equatable {
+    public let groupId: String
+    public let agentId: String
+
+    public init(groupId: String, agentId: String) {
+        self.groupId = groupId
+        self.agentId = agentId
+    }
+}
+
+public struct DeferResponse: Codable, Sendable {
+    public let interaction: InteractionRecord
+    public let jumpTarget: JumpTarget
+
+    public init(interaction: InteractionRecord, jumpTarget: JumpTarget) {
+        self.interaction = interaction
+        self.jumpTarget = jumpTarget
+    }
+}
+
 public struct InteractionRecord: Codable, Sendable, Identifiable {
     public let id: String
     public var groupId: String?
+    public var sourceGroupId: String?
     public var title: String?
     public var status: String?
+    public var facts: [String]?
+    public var discuss: Bool?
+    public var materialId: String?
+    public var materialSummary: MaterialSummary?
+    public var note: String?
     public var schema: InteractionSchema?
     public var payload: [String: JSONValue]?
+
+    public init(
+        id: String,
+        groupId: String? = nil,
+        sourceGroupId: String? = nil,
+        title: String? = nil,
+        status: String? = nil,
+        facts: [String]? = nil,
+        discuss: Bool? = nil,
+        materialId: String? = nil,
+        materialSummary: MaterialSummary? = nil,
+        note: String? = nil,
+        schema: InteractionSchema? = nil,
+        payload: [String: JSONValue]? = nil
+    ) {
+        self.id = id
+        self.groupId = groupId
+        self.sourceGroupId = sourceGroupId
+        self.title = title
+        self.status = status
+        self.facts = facts
+        self.discuss = discuss
+        self.materialId = materialId
+        self.materialSummary = materialSummary
+        self.note = note
+        self.schema = schema
+        self.payload = payload
+    }
+
+    public var isPending: Bool {
+        status != "resolved" && status != "cancelled" && status != "deferred_to_session"
+    }
+
+    public var resolvedMaterialId: String? {
+        materialId ?? materialSummary?.id
+    }
+
+    public var hasLongFacts: Bool {
+        guard let facts else { return false }
+        return facts.count > 3 || facts.contains { $0.count > 140 || $0.contains("\n") }
+    }
 }
 
 public struct GroupDetail: Codable, Sendable {
@@ -167,4 +316,64 @@ public struct FeedbackResponse: Codable, Sendable {
 public struct DaemonHealth: Codable, Sendable {
     public var status: String?
     public var version: String?
+}
+
+public enum ComposerContext {
+    public static func repoBasename(from raw: String?) -> String? {
+        guard let raw else { return nil }
+        let parts =
+            raw
+            .split(whereSeparator: { $0 == "/" || $0 == "\\" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.last
+    }
+
+    public static func scopeLabel(
+        repoRoot: String? = nil,
+        worktreePath: String? = nil,
+        cwd: String? = nil,
+        isSecretary: Bool = false
+    ) -> String {
+        if isSecretary {
+            return "Global Secretary"
+        }
+        for candidate in [repoRoot, worktreePath, cwd] {
+            if let name = repoBasename(from: candidate) {
+                return name
+            }
+        }
+        return "Global Secretary"
+    }
+
+    public static func placeholder(
+        groupTitle: String?,
+        agentName: String?,
+        mode: String = "agent",
+        isSteer: Bool = false
+    ) -> String {
+        let group = trimmed(groupTitle)
+        let agent = trimmed(agentName)
+        if mode == "board" {
+            if let group { return "Message \(group)" }
+            return "Post to board"
+        }
+        let target: String? =
+            switch (group, agent) {
+            case (let g?, let a?): "\(g) · \(a)"
+            case (nil, let a?): a
+            case (let g?, nil): g
+            case (nil, nil): nil
+            }
+        if let target {
+            return isSteer ? "Steer \(target)" : "Message \(target)"
+        }
+        return isSteer ? "Steer active turn" : "Prompt agent"
+    }
+
+    private static func trimmed(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
+    }
 }

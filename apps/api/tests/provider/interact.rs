@@ -150,7 +150,7 @@ async fn schema_and_input_rejections() {
         json!({"schema": {"type":"object","properties":{"a":{"type":"string","enum":["1","2","3","4","5","6","7"]}}}}),
         json!({"schema": {"type":"object","properties":{"a":{"type":"string","x-when":"data.b === 1"}}}}),
         json!({"schema": {"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}, "on_timeout": "adopt_default"}),
-        json!({"title": "x".repeat(61)}),
+        json!({"title": "x".repeat(81)}),
         json!({"facts": ["a", "b", "c", "d"]}),
     ];
     for extra in bad {

@@ -179,6 +179,10 @@ it("keeps composer auto-height, IME composition safety and sticky thread scroll"
   expect(composer).toContain('aria-label="Message"');
   expect(composer).toContain('placeholder="Write…"');
   expect(composer).toContain('rows="1"');
+  expect(composer).not.toContain('class="scope');
+  const scoped = render(library.Composer, { props: { label: "Message", scope: "atlas" } }).body;
+  expect(scoped).toContain('class="scope');
+  expect(scoped).toContain("atlas");
   const composersrc = readFileSync("src/ui/focus/Composer.svelte", "utf8");
   expect(composersrc).toContain("isComposing");
   expect(composersrc).toContain("oncompositionstart");

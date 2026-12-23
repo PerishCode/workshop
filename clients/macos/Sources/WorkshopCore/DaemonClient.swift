@@ -8,10 +8,12 @@ public actor DaemonClient {
         d.keyDecodingStrategy = .convertFromSnakeCase
         return d
     }()
-    public init(endpoint: DaemonEndpoint = DaemonEndpoint()) {
+    public init(endpoint: DaemonEndpoint = DaemonEndpoint(), session: URLSession? = nil) {
         self.endpoint = endpoint
-        session = URLSession(
-            configuration: .ephemeral, delegate: DaemonTrustDelegate(caURL: endpoint.caURL), delegateQueue: nil)
+        self.session =
+            session
+            ?? URLSession(
+                configuration: .ephemeral, delegate: DaemonTrustDelegate(caURL: endpoint.caURL), delegateQueue: nil)
     }
     private func request<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil) async throws -> T {
         var r = URLRequest(url: endpoint.apiURL(path: path))
@@ -50,6 +52,23 @@ public actor DaemonClient {
         let v: InteractionEnvelopeSingle = try await request("/interactions/\(id)/resolve", method: "POST", body: b)
         return v.interaction
     }
+    public func deferInteraction(id: String, note: String? = nil) async throws -> DeferResponse {
+        let b = try JSONEncoder().encode(DeferRequest(note: note))
+        return try await request("/interactions/\(id)/defer", method: "POST", body: b)
+    }
+    public func fetchMaterial(id: String, interactionId: String? = nil) async throws -> MaterialRecord {
+        let safeId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let path: String
+        if let interactionId,
+            let encoded = interactionId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        {
+            path = "/materials/\(safeId)?interaction_id=\(encoded)"
+        } else {
+            path = "/materials/\(safeId)"
+        }
+        let v: MaterialEnvelope = try await request(path)
+        return v.material
+    }
     public func sendFeedback(anchor: FeedbackAnchor, comment: String, targetAgentId: String? = nil) async throws
         -> FeedbackResponse
     {
@@ -75,4 +94,6 @@ private struct ResolveRequest: Codable {
     let payload: [String: JSONValue]
     let note: String?
 }
+private struct DeferRequest: Codable { let note: String? }
+private struct MaterialEnvelope: Codable { let material: MaterialRecord }
 private struct Accepted: Codable { let accepted: Bool }

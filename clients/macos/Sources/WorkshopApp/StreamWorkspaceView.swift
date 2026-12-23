@@ -6,6 +6,7 @@ import WorkshopCore
 struct StreamWorkspaceView: View {
     @EnvironmentObject private var store: WorkbenchStore
     @StateObject private var draft = ComposerDraft()
+    @FocusState private var composerFocused: Bool
 
     var body: some View {
         VStack {
@@ -14,12 +15,66 @@ struct StreamWorkspaceView: View {
                 Text("Agent").tag("agent")
             }.pickerStyle(.segmented)
             streamScroll
+            composerBar
+        }
+        .padding()
+        .onAppear { draft.mode = store.composerMode }
+        .onChange(of: store.composerMode) { _, mode in draft.mode = mode }
+        .onChange(of: draft.mode) { _, mode in store.composerMode = mode }
+        .onChange(of: store.composerFocusToken) { _, _ in
+            draft.mode = store.composerMode
+            composerFocused = true
+        }
+        .workshopAnchor(component: "board.root", scope: "board", role: "board")
+    }
+
+    private var composerBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(scopeBadge)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Color.secondary.opacity(0.24), lineWidth: 1))
+                .workshopAnchor(component: "composer.scope", scope: "composer", role: "badge", label: scopeBadge)
             HStack {
-                TextField(draft.mode == "board" ? "Post to board" : "Prompt agent", text: $draft.text)
+                composerInput
                 Toggle(draft.mode == "board" ? "Wake" : "Steer", isOn: $draft.option).labelsHidden()
                 Button("Send") { send() }.disabled(draft.text.isEmpty)
-            }.padding(.top)
-        }.padding().workshopAnchor(component: "board.root", scope: "board", role: "board")
+            }
+        }.padding(.top)
+    }
+
+    private var composerInput: some View {
+        TextField(inputPlaceholder, text: $draft.text)
+            .focused($composerFocused)
+            .workshopAnchor(component: "composer.input", scope: "composer", role: "input", label: inputPlaceholder)
+    }
+
+    private var activeAgent: AgentRecord? {
+        if let id = store.selectedAgentId {
+            return store.detail?.agents.first(where: { $0.id == id })
+        }
+        return store.detail?.agents.first(where: { !$0.isRetired && $0.repoRoot != nil })
+            ?? store.detail?.agents.first(where: { !$0.isRetired })
+    }
+
+    private var scopeBadge: String {
+        ComposerContext.scopeLabel(
+            repoRoot: activeAgent?.repoRoot,
+            worktreePath: activeAgent?.worktreePath,
+            cwd: activeAgent?.cwd
+        )
+    }
+
+    private var inputPlaceholder: String {
+        ComposerContext.placeholder(
+            groupTitle: store.detail?.group.title,
+            agentName: activeAgent?.name,
+            mode: draft.mode,
+            isSteer: draft.option
+        )
     }
 
     private var streamScroll: some View {

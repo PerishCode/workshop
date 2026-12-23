@@ -3,6 +3,73 @@ import Testing
 
 @testable import WorkshopCore
 
+private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private func makeStubSession() -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StubURLProtocol.self]
+    return URLSession(configuration: config)
+}
+
+private func okResponse(_ url: URL) -> HTTPURLResponse {
+    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+}
+
+private func readBody(_ request: URLRequest) -> Data {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open()
+    defer { stream.close() }
+    var out = Data()
+    var buffer = [UInt8](repeating: 0, count: 1024)
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: buffer.count)
+        if count <= 0 { break }
+        out.append(buffer, count: count)
+    }
+    return out
+}
+
+private func stubReply(for url: URL) -> (HTTPURLResponse, Data) {
+    if url.path.hasSuffix("/defer") {
+        let json =
+            #"{"interaction":{"id":"i1","status":"deferred_to_session"},"jump_target":{"group_id":"g2","agent_id":"lead2"}}"#
+        return (okResponse(url), Data(json.utf8))
+    }
+    if url.path.hasSuffix("/groups/g2") {
+        let json = #"{"group":{"id":"g2","title":"Target"},"agents":[],"posts":[],"turns":[]}"#
+        return (okResponse(url), Data(json.utf8))
+    }
+    if url.path.hasSuffix("/materials/m1") {
+        let json =
+            #"{"material":{"id":"m1","group_id":"g2","name":"brief.md","version":1,"kind":"brief","content":"body"}}"#
+        return (okResponse(url), Data(json.utf8))
+    }
+    return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+}
+
 struct ModelsAndReducerTests {
     @Test func modelDecoding() throws {
         let data = Data(#"{"group":{"id":"g","title":"Group"},"agents":[],"posts":[],"turns":[]}"#.utf8)
@@ -22,6 +89,33 @@ struct ModelsAndReducerTests {
         #expect(item.schema?.properties?["kind"]?.enumValues == ["one", "two"])
         #expect(item.schema?.properties?["secret"]?.isSecret == true)
         #expect(item.schema?.properties?["token"]?.isSecret == true)
+    }
+
+    @Test func interactionDecisionFields() throws {
+        let raw =
+            #"{"id":"i1","source_group_id":"g1","title":"Check","status":"pending","discuss":true,"material_id":"m1","material_summary":{"id":"m1","name":"brief.md","kind":"report","bytes":2048},"facts":["a","b","c","d"]}"#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let item = try decoder.decode(InteractionRecord.self, from: Data(raw.utf8))
+        #expect(item.discuss == true)
+        #expect(item.isPending == true)
+        #expect(item.resolvedMaterialId == "m1")
+        #expect(item.materialSummary?.displayName == "brief.md")
+        #expect(item.materialSummary?.formattedSize == "2.0 KB")
+        #expect(item.materialSummary?.metadataText == "report · 2.0 KB")
+        #expect(item.hasLongFacts == true)
+
+        let minimalRaw =
+            #"{"id":"i2","material_summary":{"id":"m2","title":"Fallback","group_id":"g9","preview":"Short snippet"}}"#
+        let minimal = try decoder.decode(InteractionRecord.self, from: Data(minimalRaw.utf8))
+        #expect(minimal.materialSummary?.displayName == "Fallback")
+        #expect(minimal.materialSummary?.groupId == "g9")
+        #expect(minimal.materialSummary?.preview == "Short snippet")
+        #expect(minimal.materialSummary?.metadataText == nil)
+
+        let bare = try decoder.decode(MaterialSummary.self, from: Data(#"{"id":"m3"}"#.utf8))
+        #expect(bare.displayName == "m3")
+        #expect(bare.formattedSize == nil)
     }
 
     @Test func eventDecoding() throws {
@@ -46,5 +140,44 @@ struct ModelsAndReducerTests {
         store.apply(event: EventEnvelope(seq: 2, groupId: nil, payload: payload))
         store.apply(event: EventEnvelope(seq: 3, groupId: nil, payload: payload))
         #expect(store.liveTurns["l"] == "aa")
+
+        let pending = EventPayload(
+            type: "interaction_changed", data: ["id": .string("i1"), "status": .string("pending")])
+        let deferred = EventPayload(
+            type: "interaction_changed", data: ["id": .string("i1"), "status": .string("deferred_to_session")])
+        store.apply(event: EventEnvelope(seq: 4, groupId: nil, payload: pending))
+        #expect(store.interactions.count == 1)
+        store.apply(event: EventEnvelope(seq: 5, groupId: nil, payload: deferred))
+        #expect(store.interactions.isEmpty)
+    }
+
+    @Test @MainActor func deferAndMaterialFetch() async throws {
+        var seen: [String] = []
+        var deferBody = ""
+        StubURLProtocol.handler = { req in
+            let url = req.url!
+            seen.append("\(req.httpMethod ?? "GET") \(url.path)\(url.query.map { "?\($0)" } ?? "")")
+            if url.path.hasSuffix("/defer") { deferBody = String(decoding: readBody(req), as: UTF8.self) }
+            return stubReply(for: url)
+        }
+        let client = DaemonClient(endpoint: DaemonEndpoint(), session: makeStubSession())
+        let store = WorkbenchStore(client: client)
+        let card = InteractionRecord(id: "i1", status: "pending", discuss: true, materialId: "m1")
+        store.interactions = [card]
+
+        await store.deferInteraction(card, note: "talk")
+        #expect(store.interactions.isEmpty)
+        #expect(store.selectedGroupId == "g2")
+        #expect(store.selectedAgentId == "lead2")
+        #expect(store.composerMode == "agent")
+        #expect(store.composerFocusToken == 1)
+        #expect(deferBody.contains("talk"))
+
+        await store.openMaterial(id: "m1", interactionId: "i1")
+        #expect(store.showingMaterial == true)
+        #expect(store.activeMaterial?.content == "body")
+        #expect(store.materialError == nil)
+        #expect(seen.contains("POST /api/v1/interactions/i1/defer"))
+        #expect(seen.contains("GET /api/v1/materials/m1?interaction_id=i1"))
     }
 }

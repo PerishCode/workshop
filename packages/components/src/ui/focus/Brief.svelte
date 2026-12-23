@@ -10,10 +10,19 @@ export type Provenance = {
   reviewed?: boolean;
   task?: string;
 };
+export type Attachment = {
+  id: string;
+  name?: string;
+  title?: string;
+  kind?: string;
+  bytes?: number;
+  "group_id"?: string;
+  preview?: string;
+};
 </script>
 
 <script lang="ts">
-import { extractentities, parsefact, tokenize } from "@workshop/interact";
+import { extractentities, formatbytes, parsefact, tokenize } from "@workshop/interact";
 import type { Entitykind, Factspan, Parsedfact, Priority } from "@workshop/interact";
 import type { Sign } from "@workshop/icon";
 import Icon from "../mark/Icon.svelte";
@@ -27,7 +36,9 @@ let {
   priority = "normal",
   note,
   facts = [],
+  material,
   onopengroup,
+  onmaterial,
 }: {
   provenance?: Provenance;
   title?: string;
@@ -36,23 +47,51 @@ let {
   priority?: Priority;
   note?: string;
   facts?: string[];
+  material?: Attachment;
   onopengroup?: () => void;
+  onmaterial?: (id: string) => void;
 } = $props();
 
 const emit = bindtelemetry();
 const icons: Record<Entitykind, Sign> = { issue: "board", pr: "branch", material: "file" };
+const clampchars = 140;
 
-let visible = $derived(facts.slice(0, 3));
+let expanded = $state(false);
+let visible = $derived(expanded ? facts : facts.slice(0, 3));
 let parsed = $derived(visible.map(parsefact));
+let hasoverflow = $derived(facts.length > 3 || facts.some((item) => item.length > clampchars || item.includes("\n")));
+let togglelabel = $derived(expanded ? "Show less" : facts.length > 3 ? `Show ${facts.length - 3} more` : "Show more");
 let entities = $derived(extractentities(title, visible, note));
 let trimmednote = $derived(note?.trim() ?? "");
 let notespans = $derived(trimmednote ? tokenize(trimmednote) : []);
 let hasbar = $derived(Boolean(provenance?.group || provenance?.route || provenance?.task || meta));
 let hashead = $derived(Boolean(title || countdown || priority !== "normal"));
+let att = $derived.by(() => {
+  if (!material) return null;
+  const label = material.name || material.title || material.id;
+  const size = typeof material.bytes === "number" ? formatbytes(material.bytes) : "";
+  const info = [material.kind, size].filter(Boolean).join(" · ");
+  const preview = material.preview?.trim() ?? "";
+  return { label, info, preview, tip: [label, info, preview].filter(Boolean).join(" · ") };
+});
+
+function entityhref(kind: Entitykind, value: string, href?: string) {
+  if (href) return href;
+  if (kind === "material" && provenance?.groupid) {
+    return "#/groups/" + encodeURIComponent(provenance.groupid) + "/materials/" + encodeURIComponent(value);
+  }
+  return undefined;
+}
 
 function opengroup() {
   emit({ component: "Interact", action: "opengroup", label: provenance?.group });
   onopengroup?.();
+}
+
+function openmaterial() {
+  if (!material) return;
+  emit({ component: "Interact", action: "material", label: material.name ?? material.title ?? material.id });
+  onmaterial?.(material.id);
 }
 </script>
 
@@ -125,10 +164,19 @@ function opengroup() {
 {#snippet chiprow()}
   <div class="chips" aria-label="Referenced entities">
     {#each entities as entity (entity.kind + ":" + entity.value)}
-      <span class="chip" data-kind={entity.kind} title={entity.value}>
+      {@const href = entityhref(entity.kind, entity.value, entity.href)}
+      <svelte:element
+        this={href ? "a" : "span"}
+        class="chip"
+        data-kind={entity.kind}
+        title={entity.value}
+        {href}
+        target={href ? "_blank" : undefined}
+        rel={href ? "noopener noreferrer" : undefined}
+      >
         <Icon name={icons[entity.kind]} size={11} />
         <span>{entity.label}</span>
-      </span>
+      </svelte:element>
     {/each}
   </div>
 {/snippet}
@@ -143,23 +191,39 @@ function opengroup() {
   </div>
 {/snippet}
 
+{#snippet attachpill()}
+  <Icon name="clip" size={12} />
+  <span class="attachname">{att!.label}</span>
+  {#if att!.info}
+    <span class="attachmeta">{att!.info}</span>
+  {/if}
+  {#if att!.preview}
+    <span class="attachpreview">{att!.preview}</span>
+  {/if}
+{/snippet}
+
 {#snippet factrow(item: Parsedfact)}
   <li class="fact" data-tone={item.tone}>
     {#if item.tag}
       <span class="tag" data-tone={item.tone}>{item.tag}</span>
     {/if}
     {#if item.spans.length}
-      <span class="body">{@render spans(item.spans)}</span>
+      <span class="body" class:clamped={!expanded}>{@render spans(item.spans)}</span>
     {/if}
   </li>
 {/snippet}
 
 {#snippet factlist()}
-  <ul class="facts">
+  <ul class="facts" data-clamped={expanded ? "false" : "true"}>
     {#each parsed as item, index (index)}
       {@render factrow(item)}
     {/each}
   </ul>
+  {#if hasoverflow}
+    <button type="button" class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+      {togglelabel}
+    </button>
+  {/if}
 {/snippet}
 
 <header class="brief">
@@ -167,6 +231,11 @@ function opengroup() {
     {@render provenancebar()}
   {/if}
   {@render headline()}
+  {#if att && onmaterial}
+    <button type="button" class="attach" title={att.tip} onclick={openmaterial}>{@render attachpill()}</button>
+  {:else if att}
+    <span class="attach" title={att.tip}>{@render attachpill()}</span>
+  {/if}
   {#if entities.length}
     {@render chiprow()}
   {/if}
@@ -180,99 +249,111 @@ function opengroup() {
 
 <style>
 @layer component {
-  .brief {
-    display: grid;
-    gap: 0.45rem;
+  :is(.brief, .bar, .head, .head strong, .body) {
     min-width: 0;
   }
-  .bar {
+  :is(.brief, .callout, .facts) {
+    display: grid;
+  }
+  :is(.bar, .chips, .fact) {
     display: flex;
     flex-wrap: wrap;
+  }
+  .head {
+    display: flex;
+    gap: var(--gap);
+  }
+  :is(.bar, .head) {
     align-items: center;
+  }
+  .brief {
+    gap: 0.45rem;
+  }
+  .bar {
     gap: 0.35rem;
     padding-bottom: 0.4rem;
     border-bottom: var(--stroke) solid var(--seam);
-    min-width: 0;
   }
-  .group {
+  :is(.calloutbody, .facts) {
+    margin: 0;
+  }
+  :is(.group, .route, .task, .chip, .tag, .attach, .callouthead) {
     display: inline-flex;
     align-items: center;
-    gap: 0.32rem;
-    padding: 0.16rem 0.52rem;
+    gap: 0.28rem;
+  }
+  :is(.group, .route, .task, .chip, .tag, .attach) {
     border-radius: var(--pill);
-    border: var(--stroke) solid color-mix(in srgb, var(--accent) 44%, var(--edge));
-    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-    color: var(--bright);
-    font-size: var(--small);
-    font-weight: 600;
     line-height: 1.35;
+  }
+  .brief :is(.group, .route, .task, .chip, .tag, .attach, .meta, .path, .callouthead, .badge, .count, .toggle) {
+    font-size: var(--small);
+  }
+  :is(.group, .route, .badge, .chip, .attachname, .toggle) {
+    font-weight: 600;
+  }
+  :is(.group, .route, .task, .attach) {
     max-width: 100%;
   }
-  button.group {
+  :is(button.group, a.chip, button.attach, .toggle) {
     cursor: pointer;
+  }
+  :is(button.group, a.chip) {
     transition:
       background-color var(--motion),
       border-color var(--motion);
   }
-  button.group:hover {
-    background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  :is(.task, .meta, .path, .count, .attachmeta, .attachpreview) {
+    color: var(--muted);
+  }
+  :is(.jump, .route[data-tone="accent"], .toggle) {
+    color: var(--accent);
+  }
+  :is(.group, .head strong, .tag) {
+    color: var(--bright);
+  }
+  :is(button.group:hover, button.attach:hover) {
     border-color: var(--accent);
   }
-  .jump {
-    color: var(--accent);
-    font-weight: 700;
+  .group {
+    gap: 0.32rem;
+    padding: 0.16rem 0.52rem;
+    border: var(--stroke) solid color-mix(in srgb, var(--accent) 44%, var(--edge));
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  }
+  button.group:hover {
+    background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  }
+  .route {
+    color: var(--ink);
   }
   .route,
   .task {
-    display: inline-flex;
-    align-items: center;
     gap: 0.25rem;
     padding: 0.12rem 0.45rem;
-    border-radius: var(--pill);
     border: var(--stroke) solid var(--edge);
     background: var(--panel);
-    color: var(--ink);
-    font-size: var(--small);
-    font-weight: 600;
-    line-height: 1.35;
-    max-width: 100%;
   }
   .route[data-tone="accent"] {
     border-color: color-mix(in srgb, var(--accent) 36%, var(--edge));
     background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-    color: var(--accent);
   }
   .task {
-    color: var(--muted);
     font-weight: 500;
   }
-  .task span,
-  .group span {
+  :is(.task span, .group span, .attachname, .attachpreview) {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  :is(.task span, .group span, .attachname, .attachpreview, .count, .attachmeta, .tag) {
     white-space: nowrap;
-  }
-  .meta,
-  .path {
-    color: var(--muted);
-    font-size: var(--small);
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    gap: var(--gap);
-    min-width: 0;
   }
   .head strong {
     flex: 1;
-    color: var(--bright);
-    min-width: 0;
   }
   .badge {
     padding: 0 0.4rem;
     border-radius: var(--pill);
-    font-size: var(--small);
-    font-weight: 600;
     text-transform: uppercase;
     color: var(--warn);
     border: var(--stroke) solid var(--warn);
@@ -281,134 +362,134 @@ function opengroup() {
     color: var(--danger);
     border-color: var(--danger);
   }
-  .count {
-    font-family: var(--mono);
-    font-size: var(--small);
-    color: var(--muted);
-    white-space: nowrap;
-  }
   .chips {
-    display: flex;
-    flex-wrap: wrap;
     gap: 0.3rem;
   }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.28rem;
-    padding: 0.1rem 0.45rem;
-    border-radius: var(--pill);
+  :is(.chip, .attach, code) {
     border: var(--stroke) solid var(--rim);
     background: var(--code);
     color: var(--bright);
+  }
+  :is(.chip, .count, .attachmeta, code) {
     font-family: var(--mono);
-    font-size: var(--small);
-    font-weight: 600;
-    line-height: 1.35;
+  }
+  .chip {
+    padding: 0.1rem 0.45rem;
   }
   .chip[data-kind="issue"] {
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--edge));
-    background: color-mix(in srgb, var(--accent) 11%, var(--surface));
-    color: var(--accent);
+    --tint: var(--accent);
   }
   .chip[data-kind="pr"] {
-    border-color: color-mix(in srgb, var(--ok) 40%, var(--edge));
-    background: color-mix(in srgb, var(--ok) 11%, var(--surface));
-    color: var(--ok);
+    --tint: var(--ok);
+  }
+  .chip[data-kind="issue"],
+  .chip[data-kind="pr"] {
+    border-color: color-mix(in srgb, var(--tint) 40%, var(--edge));
+    background: color-mix(in srgb, var(--tint) 11%, var(--surface));
+    color: var(--tint);
+  }
+  a.chip {
+    text-decoration: none;
+  }
+  a.chip:hover {
+    border-color: var(--tint, var(--accent));
+    background: color-mix(in srgb, var(--tint, var(--accent)) 18%, var(--surface));
+  }
+  a.chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  :is(.callout, .fact, .toggle) {
+    border-radius: var(--radius);
   }
   .callout {
-    display: grid;
     gap: 0.25rem;
     padding: 0.45rem 0.65rem;
-    border-radius: var(--radius);
     border: var(--stroke) solid color-mix(in srgb, var(--warn) 34%, var(--edge));
     border-inline-start: 3px solid var(--warn);
     background: color-mix(in srgb, var(--warn) 10%, var(--surface));
   }
   .callouthead {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
     color: var(--warn);
-    font-size: var(--small);
-    font-weight: 700;
     letter-spacing: 0.02em;
   }
-  .calloutbody {
-    margin: 0;
+  :is(.callouthead, .jump, .tag) {
+    font-weight: 700;
+  }
+  :is(.calloutbody, .fact) {
     color: var(--ink);
     line-height: var(--lead);
   }
   .facts {
     list-style: none;
-    margin: 0;
     padding: 0;
-    display: grid;
     gap: 0.32rem;
   }
   .fact {
-    display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
     gap: 0.38rem;
     padding: 0.24rem 0.45rem;
-    border-radius: var(--radius);
     border-inline-start: 2px solid var(--edge);
     background: color-mix(in srgb, var(--panel) 55%, transparent);
-    color: var(--ink);
-    line-height: var(--lead);
-  }
-  .fact[data-tone="danger"] {
-    border-inline-start-color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
-  }
-  .fact[data-tone="warn"] {
-    border-inline-start-color: var(--warn);
-    background: color-mix(in srgb, var(--warn) 8%, var(--surface));
-  }
-  .fact[data-tone="ok"] {
-    border-inline-start-color: var(--ok);
-    background: color-mix(in srgb, var(--ok) 8%, var(--surface));
   }
   .tag {
-    display: inline-flex;
-    align-items: center;
     padding: 0.04rem 0.4rem;
-    border-radius: var(--pill);
     border: var(--stroke) solid var(--rim);
     background: var(--panel);
-    color: var(--bright);
-    font-size: var(--small);
-    font-weight: 700;
     line-height: 1.4;
-    white-space: nowrap;
   }
-  .tag[data-tone="danger"] {
-    color: var(--danger);
-    border-color: color-mix(in srgb, var(--danger) 44%, var(--edge));
-    background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  .tag[data-tone] {
+    color: var(--tint, var(--bright));
+    border-color: color-mix(in srgb, var(--tint, var(--rim)) 44%, var(--edge));
+    background: color-mix(in srgb, var(--tint, var(--panel)) 14%, var(--surface));
   }
-  .tag[data-tone="warn"] {
-    color: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 44%, var(--edge));
-    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+  [data-tone="danger"] {
+    --tint: var(--danger);
   }
-  .tag[data-tone="ok"] {
-    color: var(--ok);
-    border-color: color-mix(in srgb, var(--ok) 44%, var(--edge));
-    background: color-mix(in srgb, var(--ok) 14%, var(--surface));
+  [data-tone="warn"] {
+    --tint: var(--warn);
+  }
+  [data-tone="ok"] {
+    --tint: var(--ok);
+  }
+  .fact[data-tone] {
+    border-inline-start-color: var(--tint, var(--edge));
+    background: color-mix(in srgb, var(--tint, transparent) 8%, var(--surface));
   }
   .body {
     flex: 1 1 12rem;
-    min-width: 0;
+  }
+  .clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .attach,
+  .toggle {
+    justify-self: start;
+  }
+  .attach {
+    gap: 0.35rem;
+    padding: 0.2rem 0.55rem;
+  }
+  button.attach:hover,
+  .toggle:hover {
+    background: var(--hover);
+  }
+  .attachpreview {
+    max-width: 14rem;
+  }
+  .toggle {
+    padding: 0.08rem 0.35rem;
+    border: 0;
+    background: transparent;
   }
   code {
     padding: 0.04rem 0.32rem;
     border-radius: 0.25rem;
-    border: var(--stroke) solid var(--edge);
-    background: var(--code);
-    color: var(--bright);
-    font-family: var(--mono);
+    border-color: var(--edge);
     font-size: 0.92em;
   }
 }

@@ -185,6 +185,8 @@ pub fn router(app: App) -> Router {
             get(board::interact::list).post(board::interact::create),
         )
         .route("/interactions/{id}", get(board::interact::show))
+        .route("/interactions/{id}/defer", post(board::interact::defer))
+        .route("/materials/{id}", get(board::interact::material))
         .route("/interactions/{id}/resolve", post(board::flow::resolve))
         .route("/interactions/{id}/escalate", post(board::flow::escalate))
         .route("/interactions/{id}/cancel", post(board::interact::cancel))

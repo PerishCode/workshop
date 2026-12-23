@@ -1,4 +1,4 @@
-import type { Interaction, WorkshopClient } from "@workshop/client";
+import type { Interaction, Jumptarget, WorkshopClient } from "@workshop/client";
 import type { Store } from "../lib/store";
 
 type Live = (api: WorkshopClient) => Promise<Interaction>;
@@ -47,4 +47,37 @@ export function escalation(id: string, note?: string): Plan {
 
 export function cancellation(id: string): Plan {
   return ["Decision cancelled", (api) => api.cancelInteraction(id), (row) => close(row, "cancelled")];
+}
+
+function deferred(item: Interaction, note?: string): Interaction {
+  return {
+    ...item,
+    status: "deferred_to_session",
+    note: note ?? item.note ?? null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export function demotarget(store: Store, item: Interaction): Jumptarget | null {
+  const active = store.data.agents.filter((agent) => !agent.retired_at);
+  const pool = active.filter((agent) => agent.group_id === item.source_group_id);
+  const members = pool.length ? pool : active;
+  const leader = members.find((agent) => agent.tags.includes("system:leader")) ?? members[0];
+  return leader ? { group_id: leader.group_id, agent_id: leader.id } : null;
+}
+
+export async function defer(store: Store, id: string, note?: string): Promise<Jumptarget | null> {
+  const row = store.data.interactions.find((item) => item.id === id);
+  if (!row) return null;
+  try {
+    const result = store.api
+      ? await store.api.deferInteraction(id, note)
+      : { interaction: deferred(row, note), jump_target: demotarget(store, row) };
+    store.change({ type: "interaction_changed", data: result.interaction });
+    store.notify("Moved to session");
+    return result.jump_target;
+  } catch (error) {
+    store.notify(error instanceof Error ? error.message : String(error), true);
+    return null;
+  }
 }

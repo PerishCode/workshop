@@ -1,29 +1,77 @@
 <script lang="ts">
-import { Button, Card, Console, Empty, Line, Modal, Prose, Stack, Tag, Text } from "@workshop/components";
+import { Button, Card, Console, Empty, Line, Modal, Note, Prose, Stack, Tag, Text } from "@workshop/components";
 import type { Material } from "@workshop/client";
 import { rolelabel } from "../format";
-import type { view } from "../store";
+import type { Store, view } from "../store";
 
 let {
+  store,
   detail,
   id = $bindable(""),
+  interactionid = $bindable(""),
 }: {
+  store?: Store;
   detail?: ReturnType<typeof view>;
   id?: string;
+  interactionid?: string;
 } = $props();
 
-let current = $derived(detail?.materials.find((row) => row.id === id));
+let remote = $state<Material | undefined>(undefined);
+let loading = $state(false);
+let failure = $state("");
+
+let local = $derived(
+  detail?.materials.find((row) => row.id === id) ??
+    (!store?.api ? store?.data.materials.find((row) => row.id === id) : undefined),
+);
+let current = $derived(local ?? (remote?.id === id ? remote : undefined));
 let versions = $derived(
   current && detail
     ? detail.materials.filter((row) => row.name === current.name).sort((a, b) => b.version - a.version)
     : [],
 );
+let agents = $derived(detail?.agents ?? store?.data.agents ?? []);
 let author = $derived(
-  current?.author_agent_id && detail ? detail.agents.find((agent) => agent.id === current.author_agent_id) : undefined,
+  current?.author_agent_id ? agents.find((agent) => agent.id === current.author_agent_id) : undefined,
 );
 
+$effect(() => {
+  const matid = id;
+  const intid = interactionid;
+  const api = store?.api;
+  if (!matid || local || !intid || !api) {
+    remote = undefined;
+    loading = false;
+    failure = "";
+    return;
+  }
+  let live = true;
+  loading = true;
+  failure = "";
+  remote = undefined;
+  api
+    .getMaterial(matid, intid)
+    .then((doc) => {
+      if (live) remote = doc;
+    })
+    .catch((error) => {
+      if (live) failure = error instanceof Error ? error.message : String(error);
+    })
+    .finally(() => {
+      if (live) loading = false;
+    });
+  return () => {
+    live = false;
+  };
+});
+
+function close() {
+  id = "";
+  interactionid = "";
+}
+
 function setopen(next: boolean) {
-  if (!next) id = "";
+  if (!next) close();
 }
 </script>
 
@@ -64,7 +112,7 @@ function setopen(next: boolean) {
 
 {#snippet footer()}
   <Line justify="end">
-    <Button size="sm" label="Close" onclick={() => (id = "")} />
+    <Button size="sm" label="Close" onclick={close} />
   </Line>
 {/snippet}
 
@@ -77,6 +125,10 @@ function setopen(next: boolean) {
       {/if}
       {@render docbody(current)}
     </Stack>
+  {:else if loading}
+    <Text kind="muted">Loading material…</Text>
+  {:else if failure}
+    <Note tone="danger">{failure}</Note>
   {:else}
     <Empty icon="file" title="Material not found" hint="This material is not available in the current group." />
   {/if}

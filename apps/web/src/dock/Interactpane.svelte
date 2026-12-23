@@ -2,6 +2,7 @@
 import { Empty, Interact, Stack } from "@workshop/components";
 import type { Group, Interaction, Task } from "@workshop/client";
 import type { Store } from "../lib/store";
+import { defer } from "./decide";
 import { countdown, ishumantarget, provenanceof, schemadefault } from "./helpers";
 
 let {
@@ -11,6 +12,8 @@ let {
   tasks = [],
   now,
   opengroup,
+  oncontinue,
+  onmaterial,
 }: {
   store: Store;
   items: Interaction[];
@@ -18,6 +21,8 @@ let {
   tasks?: Task[];
   now: number;
   opengroup?: (groupid: string) => void;
+  oncontinue?: (groupid: string, agentid: string) => void;
+  onmaterial?: (materialid: string, interactionid: string) => void;
 } = $props();
 
 let busyid = $state("");
@@ -42,6 +47,14 @@ function cancel(id: string) {
 function escalate(id: string) {
   return send(id, store.escalateinteraction(id));
 }
+
+async function proceed(id: string) {
+  busyid = id;
+  const target = await defer(store, id);
+  busyid = "";
+  errors = { ...errors, [id]: target ? "" : "Could not continue in session. Try again." };
+  if (target) oncontinue?.(target.group_id, target.agent_id);
+}
 </script>
 
 {#if items.length}
@@ -56,11 +69,15 @@ function escalate(id: string) {
         interactionid: item.id,
         taskid: item.task_id ?? undefined,
       }}
+      {@const matsummary = item.material_summary ?? undefined}
+      {@const matid = item.material_id ?? matsummary?.id}
       <Interact
         schema={item.schema}
         title={item.title}
         facts={item.facts}
         provenance={info}
+        material={matsummary}
+        discuss={Boolean(item.discuss)}
         note={item.note ?? undefined}
         countdown={countdown(item.expires_at, now, item.on_timeout)}
         priority={item.priority}
@@ -68,6 +85,8 @@ function escalate(id: string) {
         error={errors[item.id] || undefined}
         defaultlabel={item.on_timeout === "adopt_default" ? "Adopt recommended" : "Use default"}
         onopengroup={opengroup && info.groupid ? () => opengroup(info.groupid!) : undefined}
+        onmaterial={onmaterial && matid ? () => onmaterial(matid, item.id) : undefined}
+        oncontinue={() => proceed(item.id)}
         onadopt={Object.keys(fallback).length ? () => resolve(item.id, fallback) : undefined}
         onsubmit={(payload) => resolve(item.id, payload)}
         onescalate={item.route === "escalate" && !ishumantarget(item.target) ? () => escalate(item.id) : undefined}

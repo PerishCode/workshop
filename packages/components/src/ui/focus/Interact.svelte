@@ -1,7 +1,7 @@
 <script lang="ts">
 import { creategraph } from "@workshop/interact";
 import type { Choice, Fieldstate, Priority, Schema } from "@workshop/interact";
-import Brief, { type Provenance } from "./Brief.svelte";
+import Brief, { type Attachment, type Provenance } from "./Brief.svelte";
 import Button from "./Button.svelte";
 import { bindtelemetry } from "../../telemetry";
 
@@ -11,6 +11,8 @@ let {
   facts = [],
   meta,
   provenance,
+  material,
+  discuss = false,
   note,
   countdown,
   priority = "normal",
@@ -20,6 +22,8 @@ let {
   submitlabel = "Confirm",
   defaultlabel,
   onopengroup,
+  onmaterial,
+  oncontinue,
   onadopt,
   onsubmit,
   onescalate,
@@ -30,6 +34,8 @@ let {
   facts?: string[];
   meta?: string;
   provenance?: Provenance;
+  material?: Attachment;
+  discuss?: boolean;
   note?: string;
   countdown?: string;
   priority?: Priority;
@@ -39,6 +45,8 @@ let {
   submitlabel?: string;
   defaultlabel?: string;
   onopengroup?: () => void;
+  onmaterial?: (id: string) => void;
+  oncontinue?: () => void;
   onadopt?: () => void;
   onsubmit?: (payload: Record<string, unknown>) => void;
   onescalate?: () => void;
@@ -122,6 +130,11 @@ function escalate() {
 function cancel() {
   emit({ component: "Interact", action: "cancel", label: title, duration_ms: elapsed() });
   oncancel?.();
+}
+
+function proceed() {
+  emit({ component: "Interact", action: "continue", label: title, duration_ms: elapsed() });
+  oncontinue?.();
 }
 
 function mark(value: unknown) {
@@ -247,8 +260,8 @@ function mark(value: unknown) {
 {/snippet}
 
 <article data-priority={priority} aria-busy={busy}>
-  {#if title || meta || provenance || note || facts.length || countdown || priority !== "normal"}
-    <Brief {provenance} {title} {meta} {countdown} {priority} {note} {facts} {onopengroup} />
+  {#if title || meta || provenance || material || note || facts.length || countdown || priority !== "normal"}
+    <Brief {provenance} {title} {meta} {countdown} {priority} {note} {facts} {material} {onopengroup} {onmaterial} />
   {/if}
   <div class="fields">
     {#each snap.fields as item (item.path)}
@@ -259,11 +272,20 @@ function mark(value: unknown) {
     <p class="issue" role="alert">{error}</p>
   {/if}
   <footer>
+    {#if oncontinue}
+      <Button
+        kind={discuss ? "primary" : "secondary"}
+        label="↗ Continue in Leader Session"
+        track="interact-continue"
+        disabled={busy}
+        onclick={proceed}
+      />
+    {/if}
     {#if onadopt && snap.hasdefault}
       <Button label={defaultlabel ?? "Adopt default"} track="interact-adopt" {busy} onclick={adopt} />
     {/if}
     <Button
-      kind="primary"
+      kind={discuss && oncontinue ? "secondary" : "primary"}
       label={submitlabel}
       track="interact-resolve"
       {busy}

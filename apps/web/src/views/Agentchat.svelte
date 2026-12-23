@@ -39,6 +39,7 @@ import {
   telemetryscope,
 } from "@workshop/components";
 import type { Agent, Snapshot, Turn, Turnorigin, Turnsteer } from "@workshop/client";
+import { placeholder, scope } from "../chat/context";
 import { unwrap, type Envelopematerial } from "../chat/envelope";
 import { queued, segments, splitprompt } from "../chat/steer";
 import type { Drill, Panel } from "../lib/store";
@@ -64,12 +65,14 @@ let {
   data,
   drafts = emptydrafts(),
   agent,
+  focuskey = 0,
   inspect,
   back,
 }: Panel & {
   data: Snapshot;
   drafts?: Drafts;
   agent: Agent;
+  focuskey?: number;
   inspect: (target: Drill) => void;
   back: () => void;
 } = $props();
@@ -87,6 +90,8 @@ let phase = $derived(agent.retired_at ? "retired" : agent.active_lease ? agent.t
 let turns = $derived(detail.turns.filter((row) => row.agent_id === agent.id));
 let win = $derived(data.turnwindows[agent.id]);
 let modelpill = $derived((template ? template.name + " · " : "") + agent.model);
+let badge = $derived(scope(agent, data.secretary?.group_id === detail.group.id));
+let prompt = $derived(placeholder(detail.group.title, agent.name, running));
 let context = $derived.by(() => {
   const live = ctxlabel(data.usage[agent.id]);
   if (live) return live;
@@ -387,7 +392,9 @@ function retirednote(item: Agent) {
     <Composer
       label={running ? "Steer this turn" : "Message " + agent.name}
       track={running ? "agent-steer" : "agent-send"}
-      placeholder={running ? "Steer or clarify the live turn…" : "Message " + agent.name + "…"}
+      scope={badge}
+      placeholder={prompt}
+      {focuskey}
       bind:value={() => drafts.agent[agent.id] ?? "", (value) => (drafts.agent[agent.id] = value)}
       left={leftbar}
       right={rightbar}

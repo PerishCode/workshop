@@ -80,7 +80,27 @@ export type Interactionpriority = "normal" | "high" | "critical";
 export type Timeoutpolicy = "adopt_default" | "escalate" | "hold" | "expire";
 
 export type Interactionstatus =
-  "pending" | "resolved" | "adopted_default" | "escalated" | "held" | "expired" | "cancelled";
+  "pending" | "resolved" | "adopted_default" | "escalated" | "held" | "expired" | "cancelled" | "deferred_to_session";
+
+export interface Materialsummary {
+  id: string;
+  name?: string;
+  title?: string;
+  kind?: string;
+  bytes?: number;
+  "group_id"?: string;
+  preview?: string;
+}
+
+export interface Jumptarget {
+  "group_id": string;
+  "agent_id": string;
+}
+
+export interface Deferresult {
+  interaction: Interaction;
+  "jump_target": Jumptarget;
+}
 
 export type Interactchoice = {
   const: string | number | boolean;
@@ -133,6 +153,9 @@ export interface Interaction {
   priority: Interactionpriority;
   title: string;
   facts: string[];
+  discuss?: boolean;
+  "material_id"?: string | null;
+  "material_summary"?: Materialsummary | null;
   schema: Interactschema;
   "ttl_secs": number;
   "expires_at": string;

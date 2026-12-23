@@ -1,7 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 use time::OffsetDateTime;
 use workshop_core::*;
-
 fn builtin(
     name: &str,
     harness: HarnessKind,
@@ -26,7 +25,6 @@ fn builtin(
         updated_at: now,
     }
 }
-
 pub fn default_templates() -> Vec<Template> {
     vec![
         builtin(
@@ -79,7 +77,6 @@ pub fn default_templates() -> Vec<Template> {
         ),
     ]
 }
-
 fn prune_stale_builtin(db: &Connection, defaults: &[Template]) -> rusqlite::Result<()> {
     let names: Vec<&str> = defaults.iter().map(|t| t.name.as_str()).collect();
     let mut stmt =
@@ -97,7 +94,6 @@ fn prune_stale_builtin(db: &Connection, defaults: &[Template]) -> rusqlite::Resu
     }
     Ok(())
 }
-
 fn refresh_row(db: &Connection, mut item: Template, refresh_builtin: bool) -> rusqlite::Result<()> {
     let row: Option<(String, bool)> = db
         .query_row(
@@ -126,7 +122,6 @@ fn refresh_row(db: &Connection, mut item: Template, refresh_builtin: bool) -> ru
     }
     Ok(())
 }
-
 fn update_template(db: &Connection, item: Template, should_update: bool) -> rusqlite::Result<()> {
     if !should_update {
         return Ok(());
@@ -138,7 +133,6 @@ fn update_template(db: &Connection, item: Template, should_update: bool) -> rusq
     )?;
     Ok(())
 }
-
 fn seed_templates(db: &Connection, refresh_builtin: bool) -> rusqlite::Result<()> {
     let defaults = default_templates();
     if refresh_builtin {
@@ -149,12 +143,9 @@ fn seed_templates(db: &Connection, refresh_builtin: bool) -> rusqlite::Result<()
     }
     Ok(())
 }
-
 fn rebuild_agents(tx: &Connection) -> rusqlite::Result<()> {
     tx.execute_batch(
-        "CREATE TABLE agents_v9(
-            data TEXT NOT NULL,
-            id TEXT AS (json_extract(data,'$.id')) STORED NOT NULL UNIQUE,
+        "CREATE TABLE agents_v9(             data TEXT NOT NULL, id TEXT AS (json_extract(data,'$.id')) STORED NOT NULL UNIQUE,
             group_id TEXT AS (json_extract(data,'$.group_id')) STORED NOT NULL,
             name TEXT AS (json_extract(data,'$.name')) STORED NOT NULL,
             retired_at TEXT AS (json_extract(data,'$.retired_at')) STORED,
@@ -167,12 +158,11 @@ fn rebuild_agents(tx: &Connection) -> rusqlite::Result<()> {
         ALTER TABLE agents_v9 RENAME TO agents;",
     )
 }
-
 pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let needs_rebuild = (5..9).contains(&version);
-    let target_version = 20;
+    let target_version = 21;
     if version > 0 && version < 9 {
         db.execute_batch("PRAGMA foreign_keys=OFF;")?;
     } else {
@@ -382,6 +372,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
             source_group_id TEXT AS (json_extract(data,'$.source_group_id')) STORED NOT NULL,
             status TEXT AS (json_extract(data,'$.status')) STORED NOT NULL,
             target TEXT AS (json_extract(data,'$.target')) STORED NOT NULL,
+            material_id TEXT AS (json_extract(data,'$.material_id')) VIRTUAL,
             FOREIGN KEY(source_group_id) REFERENCES groups(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_interactions_status_target_group ON interactions(status,target,source_group_id);
@@ -413,8 +404,15 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     if needs_rebuild {
         rebuild_agents(&tx)?;
     }
+    if version > 0 && version < 21 {
+        let present: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('interactions') WHERE name='material_id')", [], |row| row.get(0))?;
+        if !present {
+            tx.execute_batch("ALTER TABLE interactions ADD COLUMN material_id TEXT AS (json_extract(data,'$.material_id')) VIRTUAL;")?;
+        }
+    }
     tx.execute_batch(&format!(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_active_name ON agents(group_id,name) WHERE retired_at IS NULL;
+        "CREATE INDEX IF NOT EXISTS idx_interactions_material ON interactions(material_id);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_active_name ON agents(group_id,name) WHERE retired_at IS NULL;
          CREATE INDEX IF NOT EXISTS idx_groups_parent ON groups(json_extract(data,'$.parent_group_id'));
          PRAGMA user_version={target_version};",
     ))?;
@@ -433,12 +431,10 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys=ON;")?;
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Store;
-
     #[test]
     fn v15_builtin_refresh_preserves_identity_and_custom_templates() {
         let dir = tempfile::tempdir().unwrap();

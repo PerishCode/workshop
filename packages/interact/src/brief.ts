@@ -4,6 +4,7 @@ export type Entity = {
   kind: Entitykind;
   label: string;
   value: string;
+  href?: string;
 };
 
 export type Facttone = "danger" | "warn" | "ok" | "info";
@@ -63,6 +64,7 @@ const matmarked =
 const shamarked = /\b(?:commit|sha)(?:\s*[:=#]\s*|\s+)([0-9a-f]{7,40})\b/gi;
 const uuidpattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const hexpattern = /(?<![A-Za-z0-9_-])(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,12}(?![A-Za-z0-9_-])/g;
+const urlpattern = /https:\/\/[^\s<>'"`。，、；：？！）（】【》《」「』『“”‘’]+/gi;
 const pairpattern =
   /(?<![?&=/A-Za-z0-9_.:-])([A-Za-z][A-Za-z0-9_.-]{0,23}=[A-Za-z0-9._:/-]{1,40})(?![A-Za-z0-9_./:-])/g;
 const tickpattern = /`([^`\n]+)`/g;
@@ -76,6 +78,8 @@ function facttone(text: string): Facttone {
 
 function collectentities(text: string): Entitymatch[] {
   const hits: Entitymatch[] = [];
+  const urls = [...text.matchAll(urlpattern)].map((match) => match[0]);
+  const href = urls.length === 1 ? urls[0] : undefined;
   for (const match of text.matchAll(prpattern)) {
     const value = match[0];
     const start = match.index ?? 0;
@@ -83,7 +87,7 @@ function collectentities(text: string): Entitymatch[] {
       start,
       end: start + value.length,
       key: "pr:" + value.toLowerCase(),
-      entity: { kind: "pr", label: value, value },
+      entity: { kind: "pr", label: value, value, href },
     });
   }
   for (const match of text.matchAll(matmarked)) {
@@ -127,7 +131,7 @@ function collectentities(text: string): Entitymatch[] {
       start,
       end: start + value.length,
       key: "issue:" + value,
-      entity: { kind: "issue", label: value, value },
+      entity: { kind: "issue", label: value, value, href },
     });
   }
   return hits.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -224,4 +228,11 @@ export function parsefact(raw: string): Parsedfact {
   const trimmed = raw.trim();
   const { tag, body, tone } = splitprefix(trimmed);
   return { raw, tag, tone, spans: tokenize(body) };
+}
+
+export function formatbytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return Math.round(bytes) + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }

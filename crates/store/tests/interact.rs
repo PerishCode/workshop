@@ -37,6 +37,7 @@ fn item(group_id: GroupId, target: InteractionTarget) -> Interaction {
         source_group_id: group_id,
         source_agent_id: None,
         task_id: None,
+        material_id: None,
         target,
         holder_group_id: None,
         route: InteractionRoute::Escalate,
@@ -49,6 +50,7 @@ fn item(group_id: GroupId, target: InteractionTarget) -> Interaction {
         on_timeout: TimeoutPolicy::Hold,
         action: None,
         status: InteractionStatus::Pending,
+        discuss: false,
         redacted_payload: None,
         secret_digests: BTreeMap::new(),
         secret_burned: false,
@@ -116,4 +118,18 @@ fn interaction_crud_filters_and_secret_lifecycle() {
     );
     assert!(compat.iter().any(|row| row.id == b.id));
     assert!(compat.iter().any(|row| row.id == legacy.id));
+}
+
+#[test]
+fn interaction_material_status_and_discuss_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().join("s.db")).unwrap();
+    let g = group();
+    db.create_group(&g).unwrap();
+    let mut value = item(g.id, InteractionTarget::Leader);
+    value.material_id = Some(MaterialId::new());
+    value.status = InteractionStatus::DeferredToSession;
+    value.discuss = true;
+    db.create_interaction(&value).unwrap();
+    assert_eq!(db.get_interaction(value.id).unwrap(), Some(value));
 }

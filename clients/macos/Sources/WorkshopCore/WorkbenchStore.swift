@@ -15,6 +15,11 @@ public final class WorkbenchStore: ObservableObject {
     @Published public var feedbackStatus: String?
     @Published public var activeFeedbackAnchor: FeedbackAnchor?
     @Published public var composerMode = "board"
+    @Published public var composerFocusToken = 0
+    @Published public var activeMaterial: MaterialRecord?
+    @Published public var materialLoading = false
+    @Published public var materialError: String?
+    @Published public var showingMaterial = false
     private let client: DaemonClient
     private var streamTask: Task<Void, Never>?
     private var lastSeq: Int64 = 0
@@ -52,7 +57,7 @@ public final class WorkbenchStore: ObservableObject {
             if selectedGroupId == nil {
                 selectedGroupId = groups.first?.id
             }
-            interactions = try await client.listInteractions()
+            interactions = try await client.listInteractions().filter(\.isPending)
             if let selectedGroupId {
                 detail = try await client.groupDetail(id: selectedGroupId)
             }
@@ -114,6 +119,40 @@ public final class WorkbenchStore: ObservableObject {
         }
     }
 
+    public func deferInteraction(_ interaction: InteractionRecord, note: String? = nil) async {
+        do {
+            let result = try await client.deferInteraction(id: interaction.id, note: note)
+            interactions.removeAll { $0.id == interaction.id }
+            await selectGroup(result.jumpTarget.groupId)
+            selectedAgentId = result.jumpTarget.agentId
+            composerMode = "agent"
+            composerFocusToken += 1
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func openMaterial(id: String, interactionId: String) async {
+        showingMaterial = true
+        materialLoading = true
+        materialError = nil
+        activeMaterial = nil
+        do {
+            activeMaterial = try await client.fetchMaterial(id: id, interactionId: interactionId)
+        } catch {
+            materialError = error.localizedDescription
+        }
+        materialLoading = false
+    }
+
+    public func closeMaterial() {
+        showingMaterial = false
+        activeMaterial = nil
+        materialError = nil
+        materialLoading = false
+    }
+
     public func sendFeedback(anchor: FeedbackAnchor, comment: String, targetAgentId: String? = nil) async {
         do {
             _ = try await client.sendFeedback(anchor: anchor, comment: comment, targetAgentId: targetAgentId)
@@ -149,7 +188,7 @@ public final class WorkbenchStore: ObservableObject {
         case "interaction_changed":
             guard let interaction = decode(InteractionRecord.self, from: event.payload.data) else { return }
             interactions.removeAll { $0.id == interaction.id }
-            if interaction.status != "resolved" && interaction.status != "cancelled" {
+            if interaction.isPending {
                 interactions.append(interaction)
             }
         case "group_changed":

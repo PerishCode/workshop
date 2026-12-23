@@ -7,11 +7,13 @@ import Interactpane from "@/dock/Interactpane.svelte";
 import Progresspane from "@/dock/Progresspane.svelte";
 import Quotapane from "@/dock/Quotapane.svelte";
 import * as h from "@/dock/helpers";
+import { defer } from "@/dock/decide";
 import { demointeractions } from "@/dock/demo";
 import { billable, uncached, windows } from "@/window/kpi";
 import Taskcard from "@/lib/components/Taskcard.svelte";
 import Dashboard from "@/views/Dashboard.svelte";
 import { Store, view } from "@/lib/store";
+import { formathash, parsehash } from "@/lib/route";
 import { demodashboard, demoquota } from "@/lib/fixture";
 
 function panel() {
@@ -19,6 +21,8 @@ function panel() {
   const data = store.data;
   return { store, data, detail: view(data, data.groups[0]) };
 }
+const has = (text: string, items: string[]) => items.forEach((item) => expect(text).toContain(item));
+const src = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 it("colours quota by remaining percentage thresholds", () => {
   expect([7, 14.9, 15, 29, 30, 98].map(h.quotatone)).toEqual(["danger", "danger", "warn", "warn", "ok", "ok"]);
@@ -65,13 +69,8 @@ it("filters Antigravity Claude/3p quota buckets and shows only active 3-track po
   expect(live.providers.map(h.providericon)).toEqual(["gemini", "codex", "pi"]);
   expect(h.bucketlabel(live.providers[0], agy[1])).toBe("Gemini 5h");
   expect(h.bucketlabel(live.providers[1], codex[0])).toBe("Codex weekly");
-  const failed: Quotasnapshot = {
-    refreshing: false,
-    providers: [
-      { id: "x", label: "X", status: "error", buckets: [], error: "boom", updated_at: "2026-12-17T10:00:00Z" },
-    ],
-  };
-  expect(h.pills(failed)).toEqual([]);
+  const bad = { id: "x", label: "X", status: "error" as const, buckets: [], error: "boom", updated_at: "t" };
+  expect(h.pills({ refreshing: false, providers: [bad] })).toEqual([]);
   expect(h.pills({ providers: [], refreshing: false })).toEqual([]);
 });
 
@@ -80,21 +79,16 @@ it("keeps rendering quota pills and pane meters when a provider is stale with ca
     { id: "gemini-weekly", label: "Gemini · Weekly", window: "weekly", remaining_pct: 64, used_pct: 36 },
     { id: "3p-weekly", label: "Claude/GPT · Weekly", window: "weekly", remaining_pct: 80, used_pct: 20 },
   ];
-  const stale: Quotasnapshot = {
-    refreshing: false,
-    refreshed_at: "2026-12-19T06:00:00Z",
-    providers: [
-      {
-        id: "antigravity",
-        label: "Antigravity",
-        status: "stale",
-        plan: "Pro",
-        error: "probe timeout (15s)",
-        updated_at: "2026-12-19T05:55:00Z",
-        buckets,
-      },
-    ],
+  const provider = {
+    id: "antigravity",
+    label: "Antigravity",
+    status: "stale" as const,
+    plan: "Pro",
+    error: "probe timeout (15s)",
+    updated_at: "2026-12-19T05:55:00Z",
+    buckets,
   };
+  const stale: Quotasnapshot = { refreshing: false, refreshed_at: "2026-12-19T06:00:00Z", providers: [provider] };
   const picked = h.pills(stale);
   expect(picked).toHaveLength(1);
   expect(picked[0]).toMatchObject({
@@ -108,9 +102,7 @@ it("keeps rendering quota pills and pane meters when a provider is stale with ca
     error: "probe timeout (15s)",
   });
   const html = render(Quotapane, { props: { quota: stale, refresh: vi.fn() } }).body;
-  expect(html).toContain("Gemini weekly");
-  expect(html).toContain("stale");
-  expect(html).toContain("probe timeout (15s)");
+  for (const text of ["Gemini weekly", "stale", "probe timeout (15s)"]) expect(html).toContain(text);
   expect(html).not.toMatch(/claude/i);
 });
 
@@ -185,39 +177,24 @@ it("derives phase and progress for legacy and fine-grained tasks", () => {
 it("renders the collapsed dock with group progress and quota pills without warnings", () => {
   const { store, detail } = panel();
   const html = render(Dockbar, { props: { store, detail, openagent: vi.fn() } }).body;
-  expect(html).toContain("Progress and quota");
-  expect(html).toContain(detail.group.title);
-  expect(html).toContain("active");
-  expect(html).toContain('aria-expanded="false"');
-  const idle = render(Dockbar, { props: { store, detail: { ...detail, tasks: [] } } }).body;
-  expect(idle).toContain("Idle");
+  has(html, ["Progress and quota", detail.group.title, "active", 'aria-expanded="false"']);
+  expect(render(Dockbar, { props: { store, detail: { ...detail, tasks: [] } } }).body).toContain("Idle");
 });
 
 it("renders the expanded dock progress hierarchy and quota breakdown without Antigravity Claude buckets", () => {
   const { detail } = panel();
-  const progress = render(Progresspane, { props: { detail, openagent: vi.fn() } }).body;
-  expect(progress).toContain("Progress");
-  expect(progress).toContain("working");
+  has(render(Progresspane, { props: { detail, openagent: vi.fn() } }).body, ["Progress", "working"]);
   const quota = render(Quotapane, { props: { quota: demoquota(), refresh: vi.fn() } }).body;
-  for (const label of ["Antigravity", "Codex", "Gemini weekly", "Codex weekly", "Codex 5h", "Refresh"]) {
-    expect(quota).toContain(label);
-  }
+  has(quota, ["Antigravity", "Codex", "Gemini weekly", "Codex weekly", "Codex 5h", "Refresh"]);
   expect(quota).not.toMatch(/claude/i);
   expect(quota).not.toContain("53.6k credits");
-  const blank = render(Quotapane, { props: { quota: { providers: [], refreshing: false } } }).body;
-  expect(blank).not.toContain("danger");
+  expect(render(Quotapane, { props: { quota: { providers: [], refreshing: false } } }).body).not.toContain("danger");
 });
 
 it("returns demo quota offline and fails silently against old daemons", async () => {
   expect((await new Store().quota()).providers.length).toBeGreaterThan(0);
-  const live = new Store(undefined, {
-    getQuota: async () => {
-      throw new Error("404");
-    },
-    refreshQuota: async () => {
-      throw new Error("network");
-    },
-  } as never);
+  const boom = async () => Promise.reject(new Error("fail"));
+  const live = new Store(undefined, { getQuota: boom, refreshQuota: boom } as never);
   expect(await live.quota()).toEqual({ providers: [], refreshing: false });
   expect(await live.quota(true)).toEqual({ providers: [], refreshing: false });
 });
@@ -240,9 +217,7 @@ it("renders the dashboard window selector, billable kpis and global active tasks
     props: { data, dashboard: demodashboard(data), refresh: vi.fn(), openagent: vi.fn() },
   }).body;
   const wanted = "1h|6h|24h|7d|Time window|Billable Tokens|Uncached Input|Max Context|Telemetry|Channels".split("|");
-  for (const label of wanted) {
-    expect(overview).toContain(label);
-  }
+  has(overview, wanted);
   expect(overview).not.toContain("Global Active Tasks");
   expect(overview).not.toContain("data-chart");
   const ops = render(Dashboard, {
@@ -362,41 +337,29 @@ it("decouples Decision and Status/Quota into 1-click mutually exclusive popovers
   };
   const collapsed = render(Dockbar, { props }).body;
   expect(collapsed).toMatch(/1 decision · \d+m/);
-  expect(collapsed).not.toContain('role="tablist"');
-  expect(collapsed).not.toContain('aria-label="Expand Progress and quota"');
-
+  for (const text of ['role="tablist"', 'aria-label="Expand Progress and quota"'])
+    expect(collapsed).not.toContain(text);
   const nodecisions = render(Dockbar, { props: { ...props, interactions: [] } }).body;
-  expect(nodecisions).not.toContain("decision");
-  expect(nodecisions).not.toContain('role="tablist"');
-
+  for (const text of ["decision", 'role="tablist"']) expect(nodecisions).not.toContain(text);
   const decopen = render(Dockbar, { props: { ...props, open: true, pane: "decisions" } }).body;
   expect(decopen).toContain("Onboard a model provider");
-  expect(decopen).not.toContain('role="tablist"');
-  expect(decopen).not.toContain("Subscription Quota");
-
+  for (const text of ['role="tablist"', "Subscription Quota"]) expect(decopen).not.toContain(text);
   const statusopen = render(Dockbar, { props: { ...props, open: true, pane: "status" } }).body;
-  expect(statusopen).toContain("Subscription Quota");
-  expect(statusopen).toContain("Progress");
-  expect(statusopen).not.toContain("Onboard a model provider");
-  expect(statusopen).not.toContain('role="tablist"');
-
-  expect(nextpane(null, "decisions", 1)).toBe("decisions");
-  expect(nextpane("decisions", "decisions", 1)).toBeNull();
-  expect(nextpane("decisions", "status", 1)).toBe("status");
-  expect(nextpane("status", "decisions", 1)).toBe("decisions");
-  expect(nextpane("status", "status", 1)).toBeNull();
-  expect(nextpane(null, "decisions", 0)).toBeNull();
-
+  for (const text of ["Subscription Quota", "Progress"]) expect(statusopen).toContain(text);
+  for (const text of ["Onboard a model provider", 'role="tablist"']) expect(statusopen).not.toContain(text);
+  expect([
+    nextpane(null, "decisions", 1),
+    nextpane("decisions", "decisions", 1),
+    nextpane("decisions", "status", 1),
+    nextpane("status", "decisions", 1),
+    nextpane("status", "status", 1),
+    nextpane(null, "decisions", 0),
+  ]).toEqual(["decisions", null, "status", "decisions", null, null]);
   const docksrc = readFileSync(new URL("../src/dock/Dockbar.svelte", import.meta.url), "utf8");
   expect(docksrc).not.toContain("<Segment");
-  expect(docksrc).toContain("toggle={false}");
-  expect(docksrc).toContain("decisions.length === 0");
-  expect(docksrc).toContain("telemetryscope(");
-
+  for (const text of ["toggle={false}", "decisions.length === 0", "telemetryscope("]) expect(docksrc).toContain(text);
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  expect(app).toContain("settelemetry(");
-  expect(app).toContain("postTelemetry(");
-  expect(app).toContain("telemetryscope(");
+  for (const text of ["settelemetry(", "postTelemetry(", "telemetryscope("]) expect(app).toContain(text);
 });
 
 it("renders external API providers in Quotapane with host, wire_api, key hint, and blind test action", async () => {
@@ -453,7 +416,6 @@ it("hydrates decision provenance, task title, secretary note, entity chips and g
     note: "秘书处复核：PR core/engine#2397 与 material: " + uuid + " 已核验",
     facts: ["【高危】生产迁移阻塞", "【已验绿】`pnpm guard` 通过"],
   };
-
   expect(h.scopesummary(child.scope)).toBe(scope);
   expect(h.pendingdecisions([card, { ...card, id: "int-h", target: "hanyuanxi#human" }]).length).toBe(2);
   expect([
@@ -472,21 +434,57 @@ it("hydrates decision provenance, task title, secretary note, entity chips and g
     reviewed: true,
     task: task.title,
   });
-
   const html = render(Interactpane, {
     props: { store, items: [card], groups: [root, child], tasks: [task], now: Date.now(), opengroup: vi.fn() },
   }).body;
-  for (const text of ['<button type="button" class="group', child.title, "↗", scope, "逐级上升 · 秘书处已复核"]) {
-    expect(html).toContain(text);
-  }
-  for (const text of [task.title, "PLAT-8148", "core/engine#2397", "mat · 01a297f3", "秘书处复核"]) {
-    expect(html).toContain(text);
-  }
-  expect(html).toContain('data-tone="danger">高危<');
-  expect(html).toContain('data-tone="ok">已验绿<');
+  has(html, [
+    '<button type="button" class="group',
+    child.title,
+    "↗",
+    scope,
+    "逐级上升 · 秘书处已复核",
+    task.title,
+    "PLAT-8148",
+    "core/engine#2397",
+    "mat · 01a297f3",
+    "秘书处复核",
+    'data-tone="danger">高危<',
+    'data-tone="ok">已验绿<',
+  ]);
   expect(html).toMatch(/<code[^>]*>pnpm guard<\/code>/);
-  const docksrc = readFileSync(new URL("../src/dock/Dockbar.svelte", import.meta.url), "utf8");
-  expect(docksrc).toContain("function jumpgroup(");
-  expect(docksrc).toContain("closepane();");
-  expect(readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8")).toContain("opengroup={choose}");
+  has(src("../src/dock/Dockbar.svelte"), ["function jumpgroup(", "closepane();"]);
+  expect(src("../src/App.svelte")).toContain("opengroup={choose}");
+  expect(html).toContain(`href="#/groups/${encodeURIComponent(child.id)}/materials/${uuid}"`);
+  expect(parsehash("#/groups/g1/materials/m1")).toEqual({ surface: "group", group: "g1", agent: "", material: "m1" });
+  expect(formathash({ surface: "group", group: "g1", agent: "", material: "m1" })).toBe("#/groups/g1/materials/m1");
+});
+
+it("defers a decision to the leader session, clears pending queue and wires material preview", async () => {
+  const target = { group_id: "grp-lead", agent_id: "agt-lead" };
+  const reply = { interaction: { ...base, id: base.id, status: "deferred_to_session" }, jump_target: target };
+  const api = { deferInteraction: vi.fn().mockResolvedValue(reply) };
+  const live = new Store(undefined, api as never);
+  expect(await defer(live, base.id, "lets discuss")).toEqual(target);
+  expect(api.deferInteraction).toHaveBeenCalledWith(base.id, "lets discuss");
+  expect(h.pendingdecisions(live.data.interactions)).toEqual([]);
+  expect(live.data.interactions.find((item) => item.id === base.id)?.status).toBe("deferred_to_session");
+  const offline = new Store();
+  expect((await defer(offline, base.id))?.group_id).toBe(offline.data.groups[0].id);
+  expect(h.pendingdecisions(offline.data.interactions)).toEqual([]);
+  const summary = { id: "mat-1", name: "summary.md", kind: "report", bytes: 4096 };
+  const card: Interaction = {
+    ...base,
+    id: "int-discuss",
+    discuss: true,
+    material_id: "mat-1",
+    material_summary: summary,
+    facts: ["Line ".repeat(40), "short fact"],
+  };
+  const props = { store: offline, items: [card], groups: offline.data.groups, now: Date.now() };
+  const html = render(Interactpane, { props: { ...props, oncontinue: vi.fn(), onmaterial: vi.fn() } }).body;
+  has(html, ["summary.md", "report · 4.0 KB", 'data-clamped="true"', "Show more"]);
+  expect(html.replace(/<!--.*?-->/g, "")).toMatch(/class="primary[^"]*"[^>]*>\s*↗ Continue in Leader Session</);
+  expect(src("../src/lib/components/Materialmodal.svelte")).toContain(".getMaterial(matid, intid)");
+  has(src("../src/App.svelte"), ["continueagent", "focuskey", "onmaterial={openmaterial}"]);
+  expect(src("../src/views/Agentchat.svelte")).toContain("{focuskey}");
 });

@@ -27,6 +27,8 @@ When a new action comes up mid-task, read its guide before acting and follow its
 
 For channel message presentation, use [Card v2 templates](references/channel/cards.md).
 
+For decision-card budgets, material attachments, deferral, and scope guards, use [Human decisions](references/delivery/decisions.md).
+
 ## Escalation policy
 
 - When an upstream or human decision or approval is needed, ALWAYS create a structured card with `workshop interact create --route hierarchical` (alias for `escalate`). NEVER use free-text `@operator` board mentions.

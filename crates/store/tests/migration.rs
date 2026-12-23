@@ -170,7 +170,7 @@ fn v8_to_v9_preserves_data_and_allows_retired_name_reuse() {
     assert_eq!(next_lease.generation, 5);
     assert!(db.active_agents().unwrap().is_empty());
     drop(db);
-    assert_eq!(user_version(&path), 20);
+    assert_eq!(user_version(&path), 21);
     let raw = Connection::open(&path).unwrap();
     let mut fk = raw.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!fk.exists([]).unwrap());
@@ -251,7 +251,7 @@ fn v9_to_v10_adds_providers_table_non_destructively() {
     db.delete_provider(prid).unwrap();
     assert!(db.list_providers().unwrap().is_empty());
     drop(db);
-    assert_eq!(user_version(&path), 20);
+    assert_eq!(user_version(&path), 21);
 }
 #[test]
 fn v10_to_v11_adds_settings_table_non_destructively() {
@@ -469,5 +469,32 @@ fn v18_to_v19_adds_group_inspections_non_destructively() {
         vec![draft]
     );
     drop(db);
-    assert_eq!(user_version(&path), 20);
+    assert_eq!(user_version(&path), 21);
+}
+#[test]
+fn v20_to_v21_adds_interaction_material_id_column_and_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state");
+    let db = Store::open(&path).unwrap();
+    drop(db);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX IF EXISTS idx_interactions_material;
+             ALTER TABLE interactions DROP COLUMN material_id;
+             PRAGMA user_version=20;",
+        )
+        .unwrap();
+    let db = Store::open(&path).unwrap();
+    drop(db);
+    assert_eq!(user_version(&path), 21);
+    let cols: Vec<String> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT name FROM pragma_table_xinfo('interactions')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(cols.iter().any(|c| c == "material_id"));
 }

@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { render } from "svelte/server";
 import { expect, it } from "vitest";
 import { Interact } from "@/ui/index";
+import Brief from "@/ui/focus/Brief.svelte";
 import type { Schema } from "@workshop/interact";
 
 const schema: Schema = {
@@ -128,4 +130,103 @@ it("renders provenance top bar, entity chips, secretary review callout and seman
   expect(staticcard).not.toContain("↗");
   expect(staticcard).toContain("直通");
   expect(staticcard).toContain("Review note");
+});
+
+it("links unambiguous internal and external entities in new tabs", () => {
+  const internal = render(Brief, {
+    props: {
+      provenance: { group: "Group", groupid: "group/one" },
+      facts: ["material: 01a297f3-1234-7000-8000-abcdef012345"],
+    },
+  }).body;
+  expect(internal).toContain(
+    'href="#/groups/group%2Fone/materials/01a297f3-1234-7000-8000-abcdef012345" target="_blank" rel="noopener noreferrer"',
+  );
+
+  const external = render(Brief, {
+    props: { facts: ["Review PLAT-8148 at https://example.com/issues/PLAT-8148"] },
+  }).body;
+  expect(external).toContain('href="https://example.com/issues/PLAT-8148" target="_blank" rel="noopener noreferrer"');
+  const briefsrc = readFileSync("src/ui/focus/Brief.svelte", "utf8");
+  expect(briefsrc).toContain("a.chip {");
+  expect(briefsrc).toContain("text-decoration: none;");
+});
+
+it("keeps bare entity ids as non-link chips", () => {
+  const body = render(Brief, {
+    props: { facts: ["material: 01a297f3-1234-7000-8000-abcdef012345"] },
+  }).body;
+  expect(body).toMatch(/<span class="chip[^>]*" data-kind="material"/);
+  expect(body).not.toContain("href=");
+});
+
+it("promotes Continue in Leader Session as primary when discuss is true and renders material pill", () => {
+  const plain = (html: string) => html.replace(/<!--.*?-->/g, "");
+  const regular = render(Interact, {
+    props: {
+      schema,
+      title: "Standard call",
+      oncontinue: () => {},
+    },
+  }).body;
+  expect(plain(regular)).toMatch(/class="secondary[^"]*"[^>]*>\s*↗ Continue in Leader Session</);
+  expect(plain(regular)).toMatch(/class="primary[^"]*"[^>]*>\s*Confirm</);
+
+  const discuss = render(Interact, {
+    props: {
+      schema,
+      title: "Open discussion",
+      discuss: true,
+      material: { id: "mat-1", name: "rollout-plan.md", kind: "report", bytes: 2048 },
+      oncontinue: () => {},
+      onmaterial: () => {},
+    },
+  }).body;
+  expect(plain(discuss)).toMatch(/class="primary[^"]*"[^>]*>\s*↗ Continue in Leader Session</);
+  expect(plain(discuss)).toMatch(/class="secondary[^"]*"[^>]*>\s*Confirm</);
+  expect(discuss).toContain('<button type="button" class="attach');
+  expect(discuss).toContain("rollout-plan.md");
+  expect(discuss).toContain("report · 2.0 KB");
+
+  const minimal = render(Interact, {
+    props: {
+      schema,
+      title: "Fallback summary",
+      material: { id: "mat-min", title: "Draft memo", preview: "Key findings inside" },
+      onmaterial: () => {},
+    },
+  }).body;
+  expect(minimal).toContain("Draft memo");
+  expect(minimal).toContain("Key findings inside");
+  expect(minimal).not.toContain("attachmeta");
+
+  const idonly = render(Interact, {
+    props: { schema, title: "Bare summary", material: { id: "mat-only" }, onmaterial: () => {} },
+  }).body;
+  expect(idonly).toContain("mat-only");
+});
+
+it("clamps oversized facts blocks with a clean expand toggle", () => {
+  const longfact = "Detail ".repeat(30);
+  const { body } = render(Interact, {
+    props: {
+      schema,
+      title: "Long summary",
+      facts: [longfact, "second short fact"],
+    },
+  });
+  expect(body).toContain('data-clamped="true"');
+  expect(body).toContain("clamped");
+  expect(body).toContain('aria-expanded="false"');
+  expect(body).toContain("Show more");
+
+  const many = render(Interact, {
+    props: {
+      schema,
+      title: "Many facts",
+      facts: ["a", "b", "c", "d", "e"],
+    },
+  }).body;
+  expect(many).toContain("Show 2 more");
+  expect(many).not.toContain(">d<");
 });

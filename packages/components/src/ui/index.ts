@@ -34,7 +34,7 @@ export { default as Nav } from "./focus/Nav.svelte";
 export type { Navitem } from "./focus/Nav.svelte";
 export { default as Composer } from "./focus/Composer.svelte";
 export { default as Brief } from "./focus/Brief.svelte";
-export type { Provenance } from "./focus/Brief.svelte";
+export type { Attachment, Provenance } from "./focus/Brief.svelte";
 export { default as Interact } from "./focus/Interact.svelte";
 export { default as Modal } from "./layer/Modal.svelte";
 export { default as Toast } from "./layer/Toast.svelte";

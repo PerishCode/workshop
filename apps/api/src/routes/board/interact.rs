@@ -26,11 +26,22 @@ pub struct Create {
     #[serde(default)]
     task_id: Option<TaskId>,
     #[serde(default)]
+    material_id: Option<MaterialId>,
+    #[serde(default)]
+    discuss: bool,
+    #[serde(default)]
     action: Option<InteractionAction>,
 }
 
 fn bad(message: impl Into<String>) -> Failure {
     Failure(StatusCode::BAD_REQUEST, message.into())
+}
+
+fn active_agent(db: &Store, id: AgentId) -> bool {
+    db.get_agent(id)
+        .ok()
+        .flatten()
+        .is_some_and(|agent| agent.retired_at.is_none())
 }
 
 fn source_group(
@@ -55,12 +66,7 @@ fn check_input(
     policy: TimeoutPolicy,
 ) -> Api<Vec<String>> {
     let title = req.title.trim();
-    if title.is_empty() || title.chars().count() > INTERACT_TITLE_MAX {
-        return Err(bad("title must be 1..=60 characters"));
-    }
-    if req.facts.len() > INTERACT_FACTS_MAX {
-        return Err(bad("at most 3 facts"));
-    }
+    validate_budget(title, &req.facts, &req.schema).map_err(|error| bad(format!("{error}; condense facts or attach full context with --material <UUID>, or use --discuss for a compact session invite")))?;
     validate_schema(&req.schema, policy).map_err(bad)?;
     let owned = |id: TaskId| {
         db.get_task(id)
@@ -90,6 +96,12 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             .flatten();
         let policy = req.on_timeout.unwrap_or_default();
         let facts = check_input(&db, group_id, &req, policy)?;
+        if let Some(material_id) = req.material_id {
+            let material = db.get_material(material_id)?.ok_or(StatusCode::NOT_FOUND)?;
+            if material.group_id != group_id {
+                return Err(StatusCode::FORBIDDEN.into());
+            }
+        }
         let ttl = req.ttl_secs.unwrap_or(INTERACT_TTL_DEFAULT);
         if !(INTERACT_TTL_MIN..=INTERACT_TTL_MAX).contains(&ttl) {
             return Err(bad("ttl_secs must be within 1..=86400"));
@@ -107,6 +119,7 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             source_group_id: group_id,
             source_agent_id: lease.as_ref().map(|l| l.agent_id),
             task_id: req.task_id,
+            material_id: req.material_id,
             target,
             holder_group_id: holder,
             route,
@@ -119,6 +132,7 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
             on_timeout: policy,
             action: req.action,
             status: InteractionStatus::Pending,
+            discuss: req.discuss,
             redacted_payload: None,
             secret_digests: Default::default(),
             secret_burned: false,
@@ -173,8 +187,89 @@ pub async fn show(State(app): State<App>, mode: Mode, Path(id): Path<Interaction
     let db = app.db.lock().await;
     let item = load(&mode, &db, id)?;
     let source_group_context = source_human_hint(&db, item.source_group_id)?;
+    let material_summary = item.material_id.and_then(|id| db.get_material(id).ok().flatten()).map(|material| json!({"id": material.id, "name": material.name, "kind": material.kind, "bytes": material.content.len()}));
     Ok(Json(
-        json!({"interaction": item, "source_group_context": source_group_context}),
+        json!({"interaction": item, "source_group_context": source_group_context, "material_summary": material_summary}),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct MaterialQuery {
+    interaction_id: Option<InteractionId>,
+}
+
+pub async fn material(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<MaterialId>,
+    Query(query): Query<MaterialQuery>,
+) -> Api {
+    let db = app.db.lock().await;
+    let item = db.get_material(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    let allowed = match query.interaction_id {
+        Some(interaction_id) => {
+            let interaction = db
+                .get_interaction(interaction_id)?
+                .ok_or(StatusCode::NOT_FOUND)?;
+            interaction.material_id == Some(id) && hop::visible(&mode, &db, &interaction)?
+        }
+        None => matches!(mode, Mode::Operator) || mode.read_scope(&db, item.group_id).is_ok(),
+    };
+    if !allowed {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    Ok(Json(json!({"material": item})))
+}
+
+#[derive(Default, Deserialize)]
+pub struct Defer {
+    note: Option<String>,
+}
+
+pub async fn defer(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<InteractionId>,
+    req: Option<Json<Defer>>,
+) -> Api {
+    let item = {
+        let db = app.db.lock().await;
+        let mut item = load(&mode, &db, id)?;
+        if !item.is_open() {
+            return Err(bad("interaction is not pending or held"));
+        }
+        let group = db
+            .get_group(item.source_group_id)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let agent_id = item
+            .source_agent_id
+            .filter(|agent| active_agent(&db, *agent))
+            .or(group
+                .leader_agent_id
+                .filter(|agent| active_agent(&db, *agent)))
+            .or(db
+                .list_agents(item.source_group_id)?
+                .into_iter()
+                .find(|agent| agent.is_leader() && !agent.is_retired())
+                .map(|agent| agent.id))
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let now = Clock::now_utc();
+        item.status = InteractionStatus::DeferredToSession;
+        item.resolved_at = Some(now);
+        item.updated_at = now;
+        item.note = req.map(|value| value.0.note).flatten();
+        item.resolved_by = Some(super::flow::actor(&mode, &db, &item)?);
+        db.update_interaction(&item)?;
+        app.emit(
+            &db,
+            Some(item.source_group_id),
+            EventPayload::InteractionChanged(item.clone()),
+        )?;
+        let group_id = item.source_group_id;
+        (item, JumpTarget { group_id, agent_id })
+    };
+    Ok(Json(
+        json!({"interaction": item.0, "woke_agent_ids": [], "jump_target": item.1}),
     ))
 }
 
