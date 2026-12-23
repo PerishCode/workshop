@@ -10,6 +10,7 @@ use workshop_channel::{
     RawIngress, SessionAuth,
 };
 use workshop_core::{ChannelId, HostRole};
+mod clean;
 mod glass;
 mod live;
 async fn write_line<T: serde::Serialize>(writer: &mut OwnedWriteHalf, val: &T) {

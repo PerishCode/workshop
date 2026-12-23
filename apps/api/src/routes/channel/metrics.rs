@@ -20,6 +20,7 @@ pub struct ThreadQuery {
     pub limit: Option<u32>,
     pub cursor: Option<String>,
     pub order: Option<String>,
+    pub include_ephemeral: Option<bool>,
 }
 
 pub async fn overview(
@@ -107,6 +108,7 @@ pub async fn thread(
         query.limit.unwrap_or(100).min(500),
         query.cursor.as_deref(),
         desc,
+        query.include_ephemeral.unwrap_or(false),
     )?;
     Ok(Json(
         serde_json::to_value(timeline).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,

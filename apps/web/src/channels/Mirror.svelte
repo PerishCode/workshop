@@ -60,6 +60,7 @@ let viewmode = $derived<Viewmode>(chosenmode ?? initialmode);
 let draweropen = $derived<boolean>(chosendrawer ?? initialopen);
 let selectedchat = $state("");
 let selecteditem = $state("");
+let showephemeral = $state(false);
 let itemmodes = $state<Record<string, Viewmode>>({});
 let threadsdata = $state.raw<Channelthreadspage | null>(null);
 let pagedata = $state.raw<Channelthreadpage | null>(null);
@@ -94,7 +95,12 @@ let currentpage = $derived(
   pagedata ?? initialpage ?? (!store?.api && activeid && activechat ? mirror.demothread(activeid, activechat) : null),
 );
 let timeline = $derived(
-  mirror.foldtimeline(currentpage?.items ?? [], currentpage?.security_events ?? [], currentpage?.dispatches ?? []),
+  mirror.foldtimeline(
+    currentpage?.items ?? [],
+    currentpage?.security_events ?? [],
+    currentpage?.dispatches ?? [],
+    showephemeral,
+  ),
 );
 let focusedentry = $derived(timeline.find((entry) => entry.item.id === selecteditem) ?? timeline[0] ?? null);
 let focuseditem = $derived(focusedentry?.item ?? null);
@@ -171,7 +177,13 @@ async function fetchthread(
   const ticket = ++pageseq;
   loadingpage = true;
   pagemsg = "";
-  const result = await loadthread(store, id, chat, { thread_id: threadid, limit: 50, cursor, order });
+  const result = await loadthread(store, id, chat, {
+    thread_id: threadid,
+    limit: 50,
+    cursor,
+    order,
+    include_ephemeral: showephemeral,
+  });
   if (ticket !== pageseq) return;
   loadingpage = false;
   if (result.message) pagemsg = result.message;
@@ -192,6 +204,12 @@ async function fetchthread(
     prev_cursor: mode === "more" ? pagedata.prev_cursor : result.page.prev_cursor,
     has_more: mode === "older" ? pagedata.has_more : result.page.has_more,
   };
+}
+
+function toggleephemeral() {
+  showephemeral = !showephemeral;
+  pagedata = null;
+  if (activeid && activechat) void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined);
 }
 
 async function togglemute() {
@@ -270,11 +288,11 @@ $effect(() => {
   >
     <Line flow="fold" justify="space-between" gap="0.3rem">
       <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
-      {#if thread.live_open}
-        <Tag tone="accent" dot pulse>Live</Tag>
+      {#if thread.active_live_stage?.trim()}
+        <Tag tone="accent" dot pulse>In progress</Tag>
       {/if}
     </Line>
-    <Text kind="mono">{mirror.threadsubtitle(thread)}</Text>
+    <Text kind="muted">{mirror.threadsubtitle(thread)}</Text>
     {#if thread.last_preview}
       <Text kind="muted">{thread.last_preview}</Text>
     {/if}
@@ -416,8 +434,10 @@ $effect(() => {
     {mutebusy}
     {envelope}
     {focusedraw}
+    {showephemeral}
     {ontoggle}
     onmute={() => void togglemute()}
+    ontoggleephemeral={toggleephemeral}
   />
 {/snippet}
 

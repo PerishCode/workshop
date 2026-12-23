@@ -27,6 +27,21 @@ pub enum ImReadQuery {
         page_size: Option<u32>,
         page_token: Option<String>,
     },
+    GetChat {
+        chat_id: String,
+    },
+    ListChatMembers {
+        chat_id: String,
+        #[serde(default)]
+        member_id_type: Option<String>,
+        page_size: Option<u32>,
+        page_token: Option<String>,
+    },
+    GetUser {
+        open_id: String,
+        #[serde(default)]
+        user_id_type: Option<String>,
+    },
     DownloadResource {
         message_id: String,
         file_key: String,
@@ -154,6 +169,27 @@ fn validate_resource_type(value: &str) -> Result<()> {
 fn page_size(value: Option<u32>) -> String {
     value.unwrap_or(50).clamp(1, 50).to_string()
 }
+fn validate_id(value: &str, label: &str) -> Result<()> {
+    let bad = value.is_empty()
+        || value.contains("..")
+        || value
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '?' | '#') || c.is_whitespace());
+    if bad {
+        return Err(ChannelError::Protocol(format!("invalid {label}")));
+    }
+    Ok(())
+}
+fn member_page_size(value: Option<u32>) -> String {
+    value.unwrap_or(100).clamp(1, 100).to_string()
+}
+fn id_type(value: Option<&str>) -> Result<String> {
+    let raw = value.unwrap_or("open_id");
+    if matches!(raw, "open_id" | "union_id" | "user_id") {
+        return Ok(raw.to_string());
+    }
+    Err(ChannelError::Protocol(format!("invalid id_type: {raw}")))
+}
 fn query_url(base: &str, query: &ImReadQuery) -> Result<(String, Vec<(&'static str, String)>)> {
     match query {
         ImReadQuery::ListMessages {
@@ -181,10 +217,13 @@ fn query_url(base: &str, query: &ImReadQuery) -> Result<(String, Vec<(&'static s
             }
             Ok((format!("{base}/open-apis/im/v1/messages"), p))
         }
-        ImReadQuery::GetMessage { message_id } => Ok((
-            format!("{base}/open-apis/im/v1/messages/{message_id}"),
-            vec![],
-        )),
+        ImReadQuery::GetMessage { message_id } => {
+            validate_id(message_id, "message_id")?;
+            Ok((
+                format!("{base}/open-apis/im/v1/messages/{message_id}"),
+                vec![],
+            ))
+        }
         ImReadQuery::ListChats {
             page_size: size,
             page_token,
@@ -194,6 +233,34 @@ fn query_url(base: &str, query: &ImReadQuery) -> Result<(String, Vec<(&'static s
                 p.push(("page_token", v.clone()));
             }
             Ok((format!("{base}/open-apis/im/v1/chats"), p))
+        }
+        ImReadQuery::GetChat { chat_id } => {
+            validate_id(chat_id, "chat_id")?;
+            Ok((format!("{base}/open-apis/im/v1/chats/{chat_id}"), vec![]))
+        }
+        ImReadQuery::ListChatMembers {
+            chat_id,
+            member_id_type,
+            page_size: size,
+            page_token,
+        } => {
+            validate_id(chat_id, "chat_id")?;
+            let mut p = vec![
+                ("member_id_type", id_type(member_id_type.as_deref())?),
+                ("page_size", member_page_size(*size)),
+            ];
+            if let Some(v) = page_token {
+                p.push(("page_token", v.clone()));
+            }
+            Ok((format!("{base}/open-apis/im/v1/chats/{chat_id}/members"), p))
+        }
+        ImReadQuery::GetUser {
+            open_id,
+            user_id_type,
+        } => {
+            validate_id(open_id, "open_id")?;
+            let p = vec![("user_id_type", id_type(user_id_type.as_deref())?)];
+            Ok((format!("{base}/open-apis/contact/v3/users/{open_id}"), p))
         }
         ImReadQuery::DownloadResource { .. } => {
             Err(ChannelError::Protocol("invalid read query".into()))

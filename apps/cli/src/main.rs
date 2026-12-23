@@ -113,6 +113,7 @@ enum Action {
     Checkout(Checkout),
     Dispatch(project::Dispatch),
     Settle(project::Settle),
+    Integrate(project::Integrate),
     Dashboard {
         #[arg(long, env = "WORKSHOP_GROUP_ID")]
         group: Option<Uuid>,
@@ -247,6 +248,7 @@ async fn run(cli: &Cli) -> Result {
         }
         Dispatch(args) => project::execute_dispatch(&client::Client::new(cli, &dir)?, args).await,
         Settle(args) => project::execute_settle(&client::Client::new(cli, &dir)?, args).await,
+        Integrate(args) => project::execute_integrate(&client::Client::new(cli, &dir)?, args).await,
         Org => commands::group::org::execute_org(&client::Client::new(cli, &dir)?, cli.json).await,
         Identity => {
             commands::group::org::execute_identity(&client::Client::new(cli, &dir)?, cli.json).await

@@ -252,7 +252,9 @@ fn metrics() {
             tool: "shell".into(),
             detail: "cargo test".into(),
         }],
+        tool_outputs: vec![],
         tool_count: 0,
+        stdout_bytes: 0,
         usage: TokenUsage::default(),
         started_at: start,
         ended_at: None,
@@ -381,7 +383,7 @@ fn migration() {
     let ver: i64 = sql
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(ver, 22);
+    assert_eq!(ver, 23);
 }
 
 #[test]

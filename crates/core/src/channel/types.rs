@@ -185,17 +185,59 @@ pub enum DeliveryStatus {
     Unknown,
     Cancelled,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryKind {
+    #[default]
+    Message,
+    EphemeralStatus,
+}
+impl DeliveryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::EphemeralStatus => "ephemeral_status",
+        }
+    }
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "ephemeral_status" => Self::EphemeralStatus,
+            _ => Self::Message,
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelDelivery {
     pub id: DeliveryId,
     pub channel_id: ChannelId,
     pub idempotency_key: String,
     pub status: DeliveryStatus,
+    #[serde(default)]
+    pub delivery_kind: DeliveryKind,
     pub data: serde_json::Value,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelIdentity {
+    pub channel_id: ChannelId,
+    pub open_id: String,
+    pub display_name: Option<String>,
+    pub fetched_at: Option<String>,
+    pub negative_until: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelChat {
+    pub channel_id: ChannelId,
+    pub chat_id: String,
+    pub chat_name: Option<String>,
+    pub chat_type: Option<String>,
+    pub peer_open_id: Option<String>,
+    pub peer_name: Option<String>,
+    pub fetched_at: Option<String>,
+    pub negative_until: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelProjection {

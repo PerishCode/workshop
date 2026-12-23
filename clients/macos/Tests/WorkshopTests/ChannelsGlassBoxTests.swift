@@ -328,4 +328,62 @@ struct ChannelsGlassBoxTests {
         let merged = ChannelTimelineHelper.mergeTimeline(items: detail.items, securityEvents: detail.securityEvents)
         #expect(merged.map(\.id) == ["in1", "sec1"])
     }
+
+    @Test func displayNamesLiveStatusAndEphemeralFiltering() throws {
+        let threadsJSON = """
+            {"channel_id":"ch1","threads":[{"chat_id":"chat-alpha","chat_type":"p2p","display_name":"  ","chat_name":"Room Alpha","peer_name":"Peer Alice","peer_open_id":"user-alice","active_live_stage":" running "},{"chat_id":"chat-beta","chat_type":"group","display_name":"Team Sync","chat_name":"Old Name","peer_name":"Peer Bob"},{"chat_id":"chat-gamma","chat_type":"group","chat_name":"Ops Room"}],"next_cursor":null,"has_more":false}
+            """
+        let threads = try makeDecoder().decode(ChannelThreadsResponse.self, from: Data(threadsJSON.utf8)).threads
+        #expect(threads[0].displayTitle == "Peer Alice")
+        #expect(threads[0].secondaryId == "user-alice")
+        #expect(threads[0].idTooltip == "Peer: user-alice · Chat: chat-alpha")
+        #expect(threads[0].trimmedActiveLiveStage == "running")
+        #expect(threads[0].hasOpenLive == true)
+        #expect(threads[1].displayTitle == "Team Sync")
+        #expect(threads[1].secondaryId == "chat-beta")
+        #expect(threads[2].displayTitle == "Ops Room")
+
+        let detailJSON = """
+            {"channel_id":"ch1","chat_id":"chat-alpha","items":[{"id":"in1","kind":"inbound","sender_name":"Alice","sender":"Fallback","sender_id":"user-alice","rendered_text":"hi","active_live_status":{"stage":"thinking","updated_at":"2026-12-23T06:00:00Z"}},{"id":"in2","kind":"inbound","sender":"Legacy Bob","sender_id":"user-bob"},{"id":"in3","kind":"inbound","sender_id":"user-carol"},{"id":"out1","kind":"outbound","delivery_kind":"ephemeral_status","rendered_text":"Working..."},{"id":"out2","kind":"outbound","delivery_kind":"message","live_stages_count":3,"live_stages":["queued","running","done"],"rendered_text":"Final"}],"security_events":[],"next_cursor":null,"has_more":false}
+            """
+        let items = try makeDecoder().decode(ChannelThreadDetailResponse.self, from: Data(detailJSON.utf8)).items
+        #expect(items[0].authorLabel == "Alice")
+        #expect(items[0].senderSecondaryId == "user-alice")
+        #expect(items[0].activeLiveStatus?.trimmedStage == "thinking")
+        #expect(items[1].authorLabel == "Legacy Bob")
+        #expect(items[2].authorLabel == "user-carol")
+        #expect(items[2].senderSecondaryId == nil)
+        #expect(items[3].isEphemeralStatus == true)
+        #expect(items[4].isEphemeralStatus == false)
+        #expect(items[4].resolvedLiveStagesCount == 3)
+        #expect(items[4].liveStages == ["queued", "running", "done"])
+        #expect(
+            ChannelTimelineHelper.filterTimeline(items, showEphemeral: false).map(\.id) == [
+                "in1", "in2", "in3", "out2",
+            ])
+        #expect(ChannelTimelineHelper.filterTimeline(items, showEphemeral: true).count == 5)
+    }
+
+    @Test @MainActor func showEphemeralTogglePassesQueryAndFilters() async throws {
+        let recorder = RequestRecorder()
+        let ephemeralJSON =
+            #"{"channel_id":"ch1","chat_id":"chat_a","items":[{"id":"e1","kind":"outbound","delivery_kind":"ephemeral_status","rendered_text":"progress"},{"id":"m1","kind":"outbound","delivery_kind":"message","rendered_text":"done"}],"security_events":[],"next_cursor":null,"has_more":false}"#
+        ChannelStubProtocol.handler = { req in
+            recorder.record(req)
+            if req.url?.path == "/api/v1/channels/ch1/threads/chat_a" {
+                return stubJSON(req.url!, ephemeralJSON)
+            }
+            return handleChannelRequest(req)
+        }
+        let store = WorkbenchStore(client: DaemonClient(endpoint: DaemonEndpoint(), session: makeSession()))
+        await store.setWorkspaceMode(.channels)
+        #expect(store.showEphemeralStatus == false)
+        #expect(recorder.seen.contains { $0.contains("include_ephemeral=false") })
+        #expect(store.foldedChannelTimeline.map(\.id) == ["m1"])
+
+        await store.setShowEphemeralStatus(true)
+        #expect(store.showEphemeralStatus == true)
+        #expect(recorder.seen.contains { $0.contains("include_ephemeral=true") })
+        #expect(store.foldedChannelTimeline.map(\.id) == ["e1", "m1"])
+    }
 }

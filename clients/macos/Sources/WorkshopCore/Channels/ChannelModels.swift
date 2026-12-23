@@ -153,7 +153,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var id: String { threadId.map { "\(chatId)::\($0)" } ?? chatId }
     public let chatId: String
     public var threadId: String?
+    public var chatType: String?
+    public var displayName: String?
     public var chatName: String?
+    public var peerName: String?
+    public var peerOpenId: String?
+    public var activeLiveStage: String?
     public var senderName: String?
     public var senderId: String?
     public var lastMessageAt: String?
@@ -170,7 +175,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case chatId
         case threadId
+        case chatType
+        case displayName
         case chatName
+        case peerName
+        case peerOpenId
+        case activeLiveStage
         case senderName
         case senderId
         case lastMessageAt
@@ -196,7 +206,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public init(
         chatId: String,
         threadId: String? = nil,
+        chatType: String? = nil,
+        displayName: String? = nil,
         chatName: String? = nil,
+        peerName: String? = nil,
+        peerOpenId: String? = nil,
+        activeLiveStage: String? = nil,
         senderName: String? = nil,
         senderId: String? = nil,
         lastMessageAt: String? = nil,
@@ -212,7 +227,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     ) {
         self.chatId = chatId
         self.threadId = threadId
+        self.chatType = chatType
+        self.displayName = displayName
         self.chatName = chatName
+        self.peerName = peerName
+        self.peerOpenId = peerOpenId
+        self.activeLiveStage = activeLiveStage
         self.senderName = senderName
         self.senderId = senderId
         self.lastMessageAt = lastMessageAt
@@ -231,7 +251,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         chatId = try c.decode(String.self, forKey: .chatId)
         threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        chatType = try c.decodeIfPresent(String.self, forKey: .chatType)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         chatName = try c.decodeIfPresent(String.self, forKey: .chatName)
+        peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
+        peerOpenId = try c.decodeIfPresent(String.self, forKey: .peerOpenId)
+        activeLiveStage = try c.decodeIfPresent(String.self, forKey: .activeLiveStage)
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
         senderId = try c.decodeIfPresent(String.self, forKey: .senderId)
         let lastMsgAt = try c.decodeIfPresent(String.self, forKey: .lastMessageAt)
@@ -263,7 +288,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(chatId, forKey: .chatId)
         try c.encodeIfPresent(threadId, forKey: .threadId)
+        try c.encodeIfPresent(chatType, forKey: .chatType)
+        try c.encodeIfPresent(displayName, forKey: .displayName)
         try c.encodeIfPresent(chatName, forKey: .chatName)
+        try c.encodeIfPresent(peerName, forKey: .peerName)
+        try c.encodeIfPresent(peerOpenId, forKey: .peerOpenId)
+        try c.encodeIfPresent(activeLiveStage, forKey: .activeLiveStage)
         try c.encodeIfPresent(senderName, forKey: .senderName)
         try c.encodeIfPresent(senderId, forKey: .senderId)
         try c.encodeIfPresent(lastMessageAt, forKey: .lastMessageAt)
@@ -279,11 +309,20 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     }
 
     public var displayTitle: String {
-        if let name = chatName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return name
-        }
-        if let sender = senderName?.trimmingCharacters(in: .whitespacesAndNewlines), !sender.isEmpty {
-            return sender
+        ChannelTimelineHelper.threadDisplayTitle(for: self)
+    }
+
+    public var secondaryId: String {
+        ChannelTimelineHelper.threadSecondaryId(for: self)
+    }
+
+    public var trimmedActiveLiveStage: String? {
+        ChannelTimelineHelper.trimmed(activeLiveStage)
+    }
+
+    public var idTooltip: String {
+        if let peer = ChannelTimelineHelper.trimmed(peerOpenId), peer != chatId {
+            return "Peer: \(peer) · Chat: \(chatId)"
         }
         return chatId
     }
@@ -297,7 +336,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var isBlocked: Bool { (blockedCount ?? 0) > 0 }
     public var isQuarantined: Bool { quarantined == true || (quarantinedCount ?? 0) > 0 }
     public var isMuted: Bool { muted == true }
-    public var hasOpenLive: Bool { (openLiveCount ?? 0) > 0 }
+    public var hasOpenLive: Bool { (openLiveCount ?? 0) > 0 || trimmedActiveLiveStage != nil }
 }
 
 public struct ChannelThreadsResponse: Codable, Sendable {

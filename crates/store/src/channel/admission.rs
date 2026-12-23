@@ -112,7 +112,7 @@ impl Store {
         status: Option<DeliveryStatus>,
         limit: u32,
     ) -> Result<Vec<ChannelDelivery>> {
-        let mut sql = "SELECT data FROM channel_deliveries WHERE 1=1".to_string();
+        let mut sql = "SELECT data,delivery_kind FROM channel_deliveries WHERE 1=1".to_string();
         let mut args: Vec<Value> = Vec::new();
         if let Some(v) = channel {
             sql.push_str(" AND channel_id=?");
@@ -128,6 +128,8 @@ impl Store {
         }
         sql.push_str(" ORDER BY rowid DESC LIMIT ?");
         args.push(Value::from(i64::from(limit)));
-        many(&self.0, &sql, params_from_iter(args))
+        let mut stmt = self.0.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args), super::decode_delivery)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 }

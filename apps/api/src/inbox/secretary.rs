@@ -126,11 +126,62 @@ async fn notify_ready(app: &App, group_id: GroupId, ids: &[DispatchId]) {
     });
 }
 
+pub(crate) fn link_wake_alarm(app: &App, db: &Store, group_id: GroupId, turn: &Turn) -> Api<()> {
+    if turn.source_label.as_deref() != Some("scheduled_wake") {
+        return Ok(());
+    }
+    let Some(wid) = turn
+        .source_ref
+        .as_deref()
+        .and_then(|raw| raw.parse::<WakeId>().ok())
+    else {
+        return Ok(());
+    };
+    let Some(mut alarm) = db.get_wake_alarm(wid)? else {
+        return Ok(());
+    };
+    if alarm.triggered_turn_id == Some(turn.id)
+        && alarm.agent_id == Some(turn.agent_id)
+        && alarm.status == WakeStatus::Fired
+    {
+        return Ok(());
+    }
+    alarm.agent_id = Some(turn.agent_id);
+    alarm.triggered_turn_id = Some(turn.id);
+    if alarm.status == WakeStatus::Pending {
+        alarm.status = WakeStatus::Fired;
+        alarm.fired_at.get_or_insert_with(Clock::now_utc);
+    }
+    db.update_wake_alarm(&alarm)?;
+    app.emit(db, Some(group_id), EventPayload::WakeChanged(alarm))?;
+    Ok(())
+}
+
 fn active_alarm_agent(db: &Store, aid: AgentId) -> bool {
     db.get_agent(aid)
         .ok()
         .flatten()
         .is_some_and(|a| !a.is_retired())
+}
+async fn mark_wake_fired(app: &App, gid: GroupId, wid: WakeId, aid: AgentId, now: Clock) {
+    let db = app.db.lock().await;
+    let Some(mut fresh) = db.get_wake_alarm(wid).ok().flatten() else {
+        return;
+    };
+    let mut changed = false;
+    if fresh.status != WakeStatus::Fired {
+        fresh.status = WakeStatus::Fired;
+        fresh.fired_at = Some(now);
+        changed = true;
+    }
+    if fresh.agent_id != Some(aid) {
+        fresh.agent_id = Some(aid);
+        changed = true;
+    }
+    if changed {
+        let _ = db.update_wake_alarm(&fresh);
+        let _ = app.emit(&db, Some(gid), EventPayload::WakeChanged(fresh));
+    }
 }
 pub async fn tick_wakes_and_dispatches(app: &App) {
     let now = Clock::now_utc();
@@ -178,13 +229,7 @@ pub async fn tick_wakes_and_dispatches(app: &App) {
             .await
             .is_ok()
         {
-            let db = app.db.lock().await;
-            if let Some(mut fresh) = db.get_wake_alarm(alarm.id).ok().flatten() {
-                fresh.status = WakeStatus::Fired;
-                fresh.fired_at = Some(now);
-                let _ = db.update_wake_alarm(&fresh);
-                let _ = app.emit(&db, Some(group.id), EventPayload::WakeChanged(fresh));
-            }
+            mark_wake_fired(app, group.id, alarm.id, aid, now).await;
         }
     }
     let due = {
@@ -276,5 +321,58 @@ pub async fn notify_decision(app: &App, kind: &str, source_group: &Group, summar
         tokio::spawn(async move {
             inbox::flush(&owned, aid).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::log::tests::{seed_started_turn, test_app};
+
+    #[tokio::test]
+    async fn link_wake_alarm_persists_triggered_turn_and_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = test_app(dir.path());
+        let (agent_id, lease_id) = seed_started_turn(&app);
+        let started = workshop_runtime::RuntimeEvent::TurnState {
+            agent_id,
+            lease_id,
+            state: TurnState::Started,
+        };
+        crate::pump::process(&app, started).await;
+        let db = app.db.lock().await;
+        let group_id = db.get_agent(agent_id).unwrap().unwrap().group_id;
+        let now = Clock::now_utc();
+        let alarm = WakeAlarm {
+            id: WakeId::new(),
+            group_id,
+            agent_id: None,
+            triggered_turn_id: None,
+            wake_at: now - time::Duration::seconds(5),
+            note: "check build".into(),
+            status: WakeStatus::Pending,
+            created_at: now - time::Duration::seconds(60),
+            fired_at: None,
+        };
+        db.create_wake_alarm(&alarm).unwrap();
+        let mut turn = db.latest_turn(lease_id).unwrap().unwrap();
+        turn.origin = TurnOrigin::System;
+        turn.source_label = Some("scheduled_wake".into());
+        turn.source_ref = Some(alarm.id.to_string());
+        db.update_turn(&turn).unwrap();
+        link_wake_alarm(&app, &db, group_id, &turn).unwrap();
+        let stored = db.get_wake_alarm(alarm.id).unwrap().unwrap();
+        assert_eq!(stored.status, WakeStatus::Fired);
+        assert_eq!(stored.agent_id, Some(agent_id));
+        assert_eq!(stored.triggered_turn_id, Some(turn.id));
+        assert!(stored.fired_at.is_some());
+        let events = db.events_since(0, 50).unwrap();
+        let saw_wake = events.iter().any(|ev| match &ev.payload {
+            EventPayload::WakeChanged(w) => {
+                w.id == alarm.id && w.triggered_turn_id == Some(turn.id)
+            }
+            _ => false,
+        });
+        assert!(saw_wake);
     }
 }

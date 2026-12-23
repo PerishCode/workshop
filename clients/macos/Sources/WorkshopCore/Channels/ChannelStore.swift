@@ -16,7 +16,11 @@ extension WorkbenchStore {
     }
 
     public var foldedChannelTimeline: [FoldedTimelineEntry] {
-        ChannelTimelineHelper.fold(channelTimelineItems)
+        let visible = ChannelTimelineHelper.filterTimeline(
+            channelTimelineItems,
+            showEphemeral: showEphemeralStatus
+        )
+        return ChannelTimelineHelper.fold(visible)
     }
 
     public var selectedChannelItem: ChannelTimelineItem? {
@@ -43,6 +47,16 @@ extension WorkbenchStore {
         } else {
             expandedFoldIds.insert(entryId)
         }
+    }
+
+    public func setShowEphemeralStatus(_ show: Bool) async {
+        showEphemeralStatus = show
+        guard let channelId = selectedChannelId, let thread = selectedThread else { return }
+        await fetchTimelinePage(channelId: channelId, thread: thread, cursor: nil, append: false)
+    }
+
+    public func toggleShowEphemeralStatus() async {
+        await setShowEphemeralStatus(!showEphemeralStatus)
     }
 
     public func setWorkspaceMode(_ mode: WorkspaceMode) async {
@@ -211,7 +225,8 @@ extension WorkbenchStore {
                 channelId: channelId,
                 chatId: thread.chatId,
                 threadId: thread.threadId,
-                cursor: cursor
+                cursor: cursor,
+                includeEphemeral: showEphemeralStatus
             )
             let merged = ChannelTimelineHelper.mergeTimeline(
                 items: page.items,

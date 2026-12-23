@@ -46,7 +46,31 @@ struct ChannelInspectorView: View {
             Text("Safety Controls").font(.headline)
             muteControl
             killSwitchControl
+            ephemeralToggleControl
         }
+    }
+
+    private var ephemeralToggleControl: some View {
+        Toggle(isOn: ephemeralBinding) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Show ephemeral status").font(.callout)
+                Text("Include live progress cards in timeline").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.switch)
+        .workshopAnchor(
+            component: "channels.ephemeralToggle",
+            scope: "channels",
+            role: "toggle",
+            label: "Show ephemeral status"
+        )
+    }
+
+    private var ephemeralBinding: Binding<Bool> {
+        Binding(
+            get: { store.showEphemeralStatus },
+            set: { next in Task { await store.setShowEphemeralStatus(next) } }
+        )
     }
 
     @ViewBuilder
@@ -66,7 +90,11 @@ struct ChannelInspectorView: View {
     private func muteLabel(_ thread: ChannelThreadSummary) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("Mute / Quarantine Thread").font(.callout)
-            Text(thread.chatId).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            Text(thread.displayTitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(thread.idTooltip)
         }
     }
 

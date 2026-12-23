@@ -237,11 +237,12 @@ pub async fn deliver(
         };
         if let Some(status) = live.filter(|status| !status.closed && status.channel_id == c.id) {
             let card = workshop_channel::render_card_template("status", &json!({"title":"Live status","stage":"✓ Replied","stages":[{"label":"✓ Replied","state":"done"}]})).map_err(|error| Failure(StatusCode::BAD_REQUEST, error.to_string()))?;
-            let patch_intent = bridge::deliver(
+            let patch_intent = bridge::deliver_kind(
                 &app,
                 &c,
                 format!("live:{ingress_id}:done"),
                 patch_action(status.message_id, card),
+                workshop_core::DeliveryKind::EphemeralStatus,
             )
             .await;
             if let Ok(patch_intent) = patch_intent {

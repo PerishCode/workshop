@@ -86,3 +86,75 @@ fn rolling_handoff_round_trips_and_consumes_once() {
     assert_eq!(host::take_rolling(dir.path()), Some(handoff));
     assert_eq!(host::take_rolling(dir.path()), None);
 }
+
+#[tokio::test]
+async fn pump_persists_ops_summary_and_stdout_bytes_when_turn_finishes() {
+    use crate::bridge::log::tests::{seed_started_turn, test_app};
+    use workshop_runtime::RuntimeEvent as Event;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_app(dir.path());
+    let (agent_id, lease_id) = seed_started_turn(&app);
+    let ts = |state| Event::TurnState {
+        agent_id,
+        lease_id,
+        state,
+    };
+    let tl = |name, path| Event::Tool {
+        lease_id,
+        item: json!({"name": name, "path": path}),
+    };
+    let out = |tool: &str, stdout_bytes| Event::ToolOutput {
+        lease_id,
+        tool: tool.into(),
+        stdout_bytes,
+    };
+    for ev in [
+        ts(TurnState::Started),
+        tl("read_file", "a.rs"),
+        out("read_file", 120),
+        tl("read_file", "b.rs"),
+        out("read_file", 380),
+        tl("edit_file", "c.rs"),
+        Event::DelegationBlocked {
+            lease_id,
+            tool: "invoke_subagent".into(),
+        },
+        ts(TurnState::Completed),
+    ] {
+        crate::pump::process(&app, ev).await;
+    }
+    let db = app.db.lock().await;
+    let turn = db.latest_turn(lease_id).unwrap().unwrap();
+    assert_eq!(turn.state, TurnState::Completed);
+    assert!(turn.ended_at.is_some());
+    assert_eq!(turn.stdout_bytes, 500);
+    assert_eq!(turn.tool_outputs.len(), 2);
+    assert_eq!(turn.tool_outputs[0].tool, "read_file");
+    assert_eq!(turn.tool_outputs[1].stdout_bytes, 380);
+    let summary = turn.ops_summary.unwrap();
+    assert_eq!((summary.total_ops, summary.edit_ops), (3, 1));
+    assert_eq!((summary.streaks[0].ops, summary.streaks[1].ops), (2, 1));
+    drop(db);
+    for ev in [
+        ts(TurnState::Started),
+        Event::Tool {
+            lease_id,
+            item: json!({"name": "run_command", "command": "cargo test"}),
+        },
+        out("run_command", 2048),
+        Event::Exited {
+            lease_id,
+            agent_id,
+            stderr: "boom".into(),
+        },
+    ] {
+        crate::pump::process(&app, ev).await;
+    }
+    let db = app.db.lock().await;
+    let retired = db.latest_turn(lease_id).unwrap().unwrap();
+    assert_eq!(retired.state, TurnState::Failed);
+    assert_eq!(retired.error.as_deref(), Some("boom"));
+    assert_eq!(retired.stdout_bytes, 2048);
+    assert_eq!(retired.ops_summary.unwrap().total_ops, 1);
+}

@@ -145,6 +145,7 @@ mod tests {
             when_idle: false,
             timeout: 1,
             restart_host: false,
+            notify: None,
         };
         app.upgrade.request(app.clone(), req).await.unwrap();
         assert!(app.upgrade.draining().await);

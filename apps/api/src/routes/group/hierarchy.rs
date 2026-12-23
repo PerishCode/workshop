@@ -44,11 +44,39 @@ pub async fn report(
     {
         return Err(StatusCode::BAD_REQUEST.into());
     }
+    let parent_id = {
+        let db = app.db.lock().await;
+        mode.operator_or_leader(&db, id)?;
+        ensure_active(&db, id)?.parent_group_id
+    };
+    let Some(parent_id) = parent_id else {
+        let notify = wake || input.kind == "done";
+        let woke_issuers = if notify {
+            routes::group::secretary::notify_completed(
+                &app,
+                id,
+                &input.kind,
+                &input.summary,
+                input.detail.as_deref(),
+                input.kind == "done",
+                None,
+            )
+            .await?
+        } else {
+            false
+        };
+        if !woke_issuers {
+            return Err(StatusCode::BAD_REQUEST.into());
+        }
+        return Ok(Json(json!({
+            "woke_dispatch_issuers": true,
+            "woke_parent_leader": false
+        })));
+    };
     let (parent_id, parent_leader, parent_post, child_post) = {
         let mut db = app.db.lock().await;
         mode.operator_or_leader(&db, id)?;
         let child = ensure_active(&db, id)?;
-        let parent_id = child.parent_group_id.ok_or(StatusCode::BAD_REQUEST)?;
         let parent = ensure_active(&db, parent_id)?;
         let author = format!("Child · {}", child.title);
         let body = match input.detail.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -114,7 +142,22 @@ pub async fn report(
             inbox::flush(&app, leader.id).await;
         }
     }
+    let woke_issuers = if wake || input.kind == "done" {
+        let skip = parent_leader.as_ref().map(|l| (parent_id, l.id));
+        routes::group::secretary::notify_completed(
+            &app,
+            id,
+            &input.kind,
+            &input.summary,
+            input.detail.as_deref(),
+            input.kind == "done",
+            skip,
+        )
+        .await?
+    } else {
+        false
+    };
     Ok(Json(
-        json!({"post": parent_post, "parent_group_id": parent_id, "woke_parent_leader": wake && parent_leader.is_some(), "child_post": child_post}),
+        json!({"post": parent_post, "parent_group_id": parent_id, "woke_parent_leader": wake && parent_leader.is_some(), "woke_dispatch_issuers": woke_issuers, "child_post": child_post}),
     ))
 }

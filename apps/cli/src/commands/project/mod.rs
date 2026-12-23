@@ -2,11 +2,13 @@ use super::*;
 
 mod checkout;
 mod flow;
+mod integrate;
 mod item;
 pub(crate) mod scout;
 
 pub use checkout::{Checkout, execute_checkout};
 pub use flow::{Dispatch, Settle, execute_dispatch, execute_settle};
+pub use integrate::{Integrate, execute_integrate};
 pub use item::{Item, execute_item, resolve_item};
 pub use scout::Scout;
 

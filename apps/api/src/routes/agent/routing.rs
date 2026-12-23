@@ -140,6 +140,7 @@ pub(super) fn resolve_cwd(app: &App, agent: &Agent) -> Api<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(test)]
 pub(super) fn resolve_template(
     db: &Store,
     _group: &Group,
@@ -159,7 +160,7 @@ pub(super) fn resolve_template(
     } else if input.tier == Some(Tier::Light) {
         guidance::light_pool(quota)
     } else {
-        let remaining = |id: &str| guidance::quota_remaining(quota, id);
+        let remaining = |id: &str| guidance::weekly_remaining(quota, id);
         if remaining("antigravity") >= remaining("codex") {
             ["agy-standard", "codex-standard", "agy-standard"]
         } else {
@@ -174,27 +175,17 @@ pub(super) fn resolve_template(
 
 pub(crate) fn spawn_contract(quota: &QuotaSnapshot) -> String {
     let weekly = |id: &str| {
-        quota_weekly(quota, id)
+        guidance::weekly_remaining_opt(quota, id)
             .map(|value| format!("{value:.0}"))
             .unwrap_or_else(|| "?".into())
     };
+    let next = guidance::light_pool(quota)[0];
+    let hint = guidance::routing_hint(quota, 0, 0);
     format!(
-        "micro: pi-light (1x, single-hop grep/watch) | light: codex-light (gpt-6.2-sol, ~3x) ⇄ agy-light (gemini-helium-medium, ~3x) [bounded edits/verify/reasoning investigate; live 7d remaining: Codex {}% vs AGY {}%] | standard: agy-standard (gemini-helium-high, ~8x, multi-module) | heavy: codex-standard (gpt-6.3-astra, ~25x, heavy surgery — requires --tier-reason)",
+        "micro: pi-light (1x, single-hop grep/watch) | light: codex-light (gpt-6.2-sol, ~3x) ⇄ agy-light (gemini-helium-medium, ~3x) [bounded edits/verify/reasoning investigate; live 7d remaining: Codex {}% vs AGY {}%; next light: {next}] | standard: agy-standard (gemini-helium-high, ~8x, multi-module) | heavy: codex-standard (gpt-6.3-astra, ~25x, heavy surgery — requires --tier-reason) | {hint}",
         weekly("codex"),
         weekly("antigravity")
     )
-}
-
-fn quota_weekly(quota: &QuotaSnapshot, id: &str) -> Option<f64> {
-    let provider = quota.providers.iter().find(|provider| provider.id == id)?;
-    let values = provider
-        .buckets
-        .iter()
-        .filter(|bucket| {
-            bucket.window.eq_ignore_ascii_case("7d") || bucket.window.eq_ignore_ascii_case("weekly")
-        })
-        .map(|bucket| bucket.remaining_pct);
-    values.reduce(f64::min)
 }
 
 pub(crate) fn validate_spawn_contract(db: &Store, input: &Spawn, quota: &QuotaSnapshot) -> Api<()> {

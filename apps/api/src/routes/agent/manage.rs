@@ -159,9 +159,7 @@ pub async fn rebind(
     a.turn_state = TurnState::Queued;
     let bound = bind_resume(&app, a, thread_ref).await?;
     Ok(Json(json!({
-        "agent": bound.agent,
-        "lease": bound.lease,
-        "lease_token": bound.token,
+        "agent": bound.agent, "lease": bound.lease, "lease_token": bound.token,
     })))
 }
 #[derive(Default, Deserialize)]
@@ -207,9 +205,7 @@ pub async fn stop(
         agent(&db, id, aid)?
     };
     Ok(Json(json!({
-        "stopped": true,
-        "retired": updated.is_retired(),
-        "agent": updated,
+        "stopped": true, "retired": updated.is_retired(), "agent": updated,
     })))
 }
 #[derive(Default, Deserialize)]
@@ -316,7 +312,9 @@ fn record_prompt(
         steers: Vec::new(),
         output: String::new(),
         tools: Vec::new(),
+        tool_outputs: Vec::new(),
         tool_count: 0,
+        stdout_bytes: 0,
         usage: TokenUsage::default(),
         started_at: Clock::now_utc(),
         ended_at: None,
@@ -382,6 +380,7 @@ pub async fn deliver_prompt(
     db.update_agent(&a)?;
     if let Some(lease) = db.get_lease(lid)? {
         let turn = record_prompt(&db, &a, &lease, &delivery, effective_steer)?;
+        crate::inbox::secretary::link_wake_alarm(&app, &db, id, &turn)?;
         app.emit(&db, Some(id), EventPayload::TurnChanged(turn))?;
     }
     if delivery.origin == TurnOrigin::Human {

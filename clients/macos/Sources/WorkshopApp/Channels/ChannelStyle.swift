@@ -46,7 +46,7 @@ enum ChannelStyle {
 
     static func kindLabel(_ item: ChannelTimelineItem) -> String {
         if item.isSecurity { return "Security" }
-        if item.isOutbound { return item.isPatchLike ? "Live Status" : "Outbound" }
+        if item.isOutbound { return item.isEphemeralStatus ? "Live Status" : "Outbound" }
         return "Inbound"
     }
 

@@ -276,8 +276,9 @@ async fn inspect_on_agent_idle_records_material_and_retires_inspector() {
         steers: vec![],
         output: "## Findings\n- Missing error code on timeout path".into(),
         tools: vec![],
-
+        tool_outputs: vec![],
         tool_count: 0,
+        stdout_bytes: 0,
         usage: TokenUsage::default(),
         started_at: now,
         ended_at: Some(now),
@@ -462,39 +463,22 @@ async fn non_leaf_debounces_agent_wakes_and_flushes_human_or_leaf_immediately() 
         (leader, deputy, worker, ap, hp)
     };
     let win = Duration::from_millis(90);
-    app.inbox.enqueue(
-        leader.id,
-        sample_item(group.id, agent_post.seq, Instant::now()),
-        vec![],
-    );
+    let enq = |aid, seq| {
+        app.inbox
+            .enqueue(aid, sample_item(group.id, seq, Instant::now()), vec![])
+    };
+    enq(leader.id, agent_post.seq);
     flush_window(&app, leader.id, win).await;
-    assert!(app.inbox.has_items(leader.id));
-    assert!(app.inbox.arm_timer(leader.id).is_none());
-
-    app.inbox.enqueue(
-        deputy.id,
-        sample_item(group.id, agent_post.seq, Instant::now()),
-        vec![],
-    );
+    assert!(app.inbox.has_items(leader.id) && app.inbox.arm_timer(leader.id).is_none());
+    enq(deputy.id, agent_post.seq);
     flush_window(&app, deputy.id, win).await;
     assert!(app.inbox.has_items(deputy.id));
-
-    app.inbox.enqueue(
-        leader.id,
-        sample_item(group.id, human_post.seq, Instant::now()),
-        vec![],
-    );
+    enq(leader.id, human_post.seq);
     flush_window(&app, leader.id, win).await;
     assert!(!app.inbox.has_items(leader.id));
-
-    app.inbox.enqueue(
-        worker.id,
-        sample_item(group.id, agent_post.seq, Instant::now()),
-        vec![],
-    );
+    enq(worker.id, agent_post.seq);
     flush_window(&app, worker.id, win).await;
     assert!(!app.inbox.has_items(worker.id));
-
     tokio::time::sleep(Duration::from_millis(140)).await;
     assert!(!app.inbox.has_items(deputy.id));
 }

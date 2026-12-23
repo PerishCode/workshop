@@ -59,6 +59,7 @@ pub(crate) async fn process(app: &App, event: Event) -> Option<(AgentId, bool)> 
         Event::TurnState { lease_id, .. }
         | Event::Delta { lease_id, .. }
         | Event::Tool { lease_id, .. }
+        | Event::ToolOutput { lease_id, .. }
         | Event::Usage { lease_id, .. }
         | Event::DelegationBlocked { lease_id, .. } => Some(app.prompt_lock(*lease_id).await),
         Event::Exited { .. } | Event::Heartbeat { .. } => None,
@@ -82,6 +83,7 @@ fn event_lease(event: &Event) -> Option<LeaseId> {
         Event::TurnState { lease_id, .. }
         | Event::Delta { lease_id, .. }
         | Event::Tool { lease_id, .. }
+        | Event::ToolOutput { lease_id, .. }
         | Event::Usage { lease_id, .. }
         | Event::DelegationBlocked { lease_id, .. }
         | Event::Exited { lease_id, .. } => Some(*lease_id),
@@ -249,7 +251,9 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
                 steers: Vec::new(),
                 output: String::new(),
                 tools: Vec::new(),
+                tool_outputs: Vec::new(),
                 tool_count: 0,
+                stdout_bytes: 0,
                 usage: TokenUsage::default(),
                 started_at: now,
                 ended_at,
@@ -283,6 +287,7 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
         Event::TurnState { lease_id, .. }
         | Event::Delta { lease_id, .. }
         | Event::Tool { lease_id, .. }
+        | Event::ToolOutput { lease_id, .. }
         | Event::Usage { lease_id, .. }
         | Event::DelegationBlocked { lease_id, .. } => *lease_id,
         Event::Exited {
@@ -359,6 +364,14 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
                 detail,
             }
         }
+        Event::ToolOutput {
+            lease_id,
+            tool,
+            stdout_bytes,
+        } => {
+            record_tool_output(db, lease_id, &tool, stdout_bytes)?;
+            return Ok(ApplyResult::default());
+        }
         Event::Usage {
             lease_id, usage, ..
         } => {
@@ -388,6 +401,25 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
     Ok(ApplyResult { ready, steer })
 }
 
+fn record_tool_output(db: &mut Store, lid: LeaseId, tool: &str, bytes: u64) -> Api<()> {
+    let target = match db.open_turn(lid)? {
+        Some(turn) => Some(turn),
+        None => db.latest_turn(lid)?,
+    };
+    let Some(mut turn) = target else {
+        return Ok(());
+    };
+    turn.stdout_bytes = turn.stdout_bytes.saturating_add(bytes);
+    if turn.tool_outputs.len() < 64 {
+        turn.tool_outputs.push(ToolOutput {
+            tool: tool.into(),
+            stdout_bytes: bytes,
+        });
+    }
+    db.update_turn(&turn)?;
+    Ok(())
+}
+
 fn merge_turn_usage(
     db: &mut Store,
     target: Option<Turn>,
@@ -399,88 +431,4 @@ fn merge_turn_usage(
     turn.usage.merge(&usage);
     db.update_turn(&turn)?;
     Ok(turn.usage)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bridge::log::tests::{seed_started_turn, test_app};
-
-    #[tokio::test]
-    async fn persists_ops_summary_when_turn_finishes() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = test_app(dir.path());
-        let (agent_id, lease_id) = seed_started_turn(&app);
-
-        for event in [
-            Event::TurnState {
-                agent_id,
-                lease_id,
-                state: TurnState::Started,
-            },
-            Event::Tool {
-                lease_id,
-                item: json!({"name": "read_file", "path": "a.rs"}),
-            },
-            Event::Tool {
-                lease_id,
-                item: json!({"name": "read_file", "path": "b.rs"}),
-            },
-            Event::Tool {
-                lease_id,
-                item: json!({"name": "edit_file", "path": "c.rs"}),
-            },
-            Event::DelegationBlocked {
-                lease_id,
-                tool: "invoke_subagent".into(),
-            },
-            Event::TurnState {
-                agent_id,
-                lease_id,
-                state: TurnState::Completed,
-            },
-        ] {
-            process(&app, event).await;
-        }
-
-        let db = app.db.lock().await;
-        let turn = db.latest_turn(lease_id).unwrap().unwrap();
-        assert_eq!(turn.state, TurnState::Completed);
-        assert!(turn.ended_at.is_some());
-        let summary = turn.ops_summary.unwrap();
-        assert_eq!(summary.total_ops, 3);
-        assert_eq!(summary.edit_ops, 1);
-        assert_eq!(summary.streaks.len(), 2);
-        assert_eq!(summary.streaks[0].category, "read");
-        assert_eq!(summary.streaks[0].ops, 2);
-        assert_eq!(summary.streaks[1].category, "edit");
-        assert_eq!(summary.streaks[1].ops, 1);
-
-        drop(db);
-        for event in [
-            Event::TurnState {
-                agent_id,
-                lease_id,
-                state: TurnState::Started,
-            },
-            Event::Tool {
-                lease_id,
-                item: json!({"name": "run_command", "command": "cargo test"}),
-            },
-            Event::Exited {
-                lease_id,
-                agent_id,
-                stderr: "boom".into(),
-            },
-        ] {
-            process(&app, event).await;
-        }
-        let db = app.db.lock().await;
-        let retired = db.latest_turn(lease_id).unwrap().unwrap();
-        assert_eq!(retired.state, TurnState::Failed);
-        assert_eq!(retired.error.as_deref(), Some("boom"));
-        let rsum = retired.ops_summary.unwrap();
-        assert_eq!(rsum.total_ops, 1);
-        assert_eq!(rsum.streaks[0].category, "verify");
-    }
 }

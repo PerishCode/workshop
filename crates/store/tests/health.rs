@@ -102,7 +102,9 @@ fn seed_turn(
         steers: Vec::new(),
         output: String::new(),
         tools: Vec::new(),
+        tool_outputs: Vec::new(),
         tool_count: 0,
+        stdout_bytes: 0,
         usage: TokenUsage {
             input: 100,
             output: 10,

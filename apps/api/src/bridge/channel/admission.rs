@@ -108,6 +108,7 @@ pub(crate) async fn dispatch_static_reply(
         channel_id: channel.id,
         idempotency_key: idempotency_key.clone(),
         status: DeliveryStatus::Pending,
+        delivery_kind: workshop_core::DeliveryKind::Message,
         data: serde_json::json!({
             "kind": "admission_static_reply",
             "decision": decision_label,

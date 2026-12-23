@@ -129,7 +129,11 @@ struct ChannelThreadsView: View {
     private func threadRowBody(_ thread: ChannelThreadSummary) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             threadHeader(thread)
-            Text(thread.chatId).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1)
+            Text(thread.secondaryId)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .help(thread.idTooltip)
             previewText(thread.lastText)
             threadBadges(thread)
         }
@@ -168,6 +172,9 @@ struct ChannelThreadsView: View {
 
     private func threadBadges(_ thread: ChannelThreadSummary) -> some View {
         HStack(spacing: 4) {
+            if let stage = thread.trimmedActiveLiveStage {
+                badge(stage, color: .accentColor)
+            }
             if let sevText = ChannelStyle.severityBadgeText(thread) {
                 let key = thread.isBlocked ? "blocked" : thread.highestSeverity
                 badge(sevText, color: ChannelStyle.severityColor(key))

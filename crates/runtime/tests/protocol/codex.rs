@@ -303,3 +303,38 @@ input()
     assert_eq!(s2.spawn_agent(spec2).await.unwrap().thread_ref, "fresh-thr");
     s2.stop_agent(id2).await.unwrap();
 }
+
+#[tokio::test]
+async fn emits_tool_output_bytes_from_completed_item() {
+    let program = format!(
+        "{BASE}{}",
+        r#"
+start()
+notify("item/started",threadId="thread",turnId="t",item=dict(type="commandExecution",id="c1",command="ls"))
+notify("item/completed",threadId="thread",turnId="t",item=dict(type="commandExecution",id="c1",command="ls",aggregatedOutput="hello world!"))
+notify("turn/completed",turn=dict(id="t",status="completed"))
+input()
+"#
+    );
+    let (_dir, spec, s, mut events) = setup(&program, false);
+    let id = spec.agent_id;
+    s.spawn_agent(spec).await.unwrap();
+    s.prompt(id, "go", false).await.unwrap();
+    expect!(events, Event::Tool { item, .. } if item["type"] == "commandExecution");
+    expect!(
+        events,
+        Event::ToolOutput {
+            tool,
+            stdout_bytes,
+            ..
+        } if tool == "commandExecution" && stdout_bytes == 12
+    );
+    expect!(
+        events,
+        Event::TurnState {
+            state: TurnState::Completed,
+            ..
+        }
+    );
+    s.stop_agent(id).await.unwrap();
+}

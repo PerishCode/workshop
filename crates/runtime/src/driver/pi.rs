@@ -219,10 +219,7 @@ impl Worker {
             Some("message_update") => update(self, frame),
             Some("turn_end") => message_end(self, frame),
             Some("tool_execution_start") => self.tool_once(frame["toolCallId"].as_str(), &json!({"id":frame["toolCallId"],"type":"tool","name":frame["toolName"],"arguments":frame["args"]})),
-            Some("tool_execution_end") if frame["isError"].as_bool() == Some(true) => {
-                let title = tool_error(frame);
-                self.tool(&json!({"type":"error","name":"tool","title":title}));
-            }
+            Some("tool_execution_end") => tool_end(self, frame),
             Some("auto_retry_start") => {
                 self.retries += 1;
                 let title = retry_title(self.retries, frame["errorMessage"].as_str());
@@ -234,6 +231,18 @@ impl Worker {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn tool_end(worker: &mut Worker, frame: &Value) {
+    let bytes = crate::stream::value_bytes(&frame["result"]);
+    if bytes > 0 {
+        let name = frame["toolName"].as_str().unwrap_or("tool");
+        worker.tool_output(frame["toolCallId"].as_str(), name, bytes);
+    }
+    if frame["isError"].as_bool() == Some(true) {
+        let title = tool_error(frame);
+        worker.tool(&json!({"type":"error","name":"tool","title":title}));
     }
 }
 

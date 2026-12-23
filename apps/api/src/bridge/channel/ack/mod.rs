@@ -1,6 +1,8 @@
+pub(crate) mod resolve;
+
 use crate::{App, bridge::channel::im};
 use workshop_channel::DeliveryAction;
-use workshop_core::{Channel, IngressEvent, LiveStageEntry};
+use workshop_core::{Channel, DeliveryKind, IngressEvent, LiveStageEntry};
 
 pub async fn trigger(app: &App, channel: &Channel, event: &IngressEvent) {
     let action = DeliveryAction::AddReaction {
@@ -116,7 +118,14 @@ pub async fn open_live(
             reply_in_thread: false,
         }
     };
-    let Ok(intent) = im::deliver(app, channel, format!("live:{}:open", event.id), action).await
+    let Ok(intent) = im::deliver_kind(
+        app,
+        channel,
+        format!("live:{}:open", event.id),
+        action,
+        DeliveryKind::EphemeralStatus,
+    )
+    .await
     else {
         return;
     };
@@ -179,11 +188,12 @@ pub async fn advance_live(
         message_id: next.message_id.clone(),
         card: status_card(label, &next.stages),
     };
-    im::deliver(
+    im::deliver_kind(
         app,
         &channel,
         format!("live:{}:{}", ingress_id, next.stages.len()),
         action,
+        DeliveryKind::EphemeralStatus,
     )
     .await
     .ok()

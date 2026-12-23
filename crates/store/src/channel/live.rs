@@ -141,6 +141,35 @@ pub fn close_live_status(store: &Store, ingress_id: IngressId) -> Result<Option<
     get_live_status(store, current.ingress_id)
 }
 
+pub fn list_live_statuses_for_channel(
+    store: &Store,
+    channel_id: ChannelId,
+) -> Result<Vec<LiveStatus>> {
+    ensure(store)?;
+    let mut stmt = store.0.prepare(
+        "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE channel_id=? ORDER BY updated_at DESC",
+    )?;
+    let rows = stmt.query_map([channel_id.to_string()], decode)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+pub fn find_live_status_by_message_id(
+    store: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Result<Option<LiveStatus>> {
+    ensure(store)?;
+    store
+        .0
+        .query_row(
+            "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE channel_id=? AND message_id=? LIMIT 1",
+            params![channel_id.to_string(), message_id],
+            decode,
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
 pub fn close_live_status_by_message_id(
     store: &Store,
     channel_id: ChannelId,

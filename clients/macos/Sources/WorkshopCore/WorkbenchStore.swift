@@ -36,6 +36,7 @@ public final class WorkbenchStore: ObservableObject {
     @Published public var timelineHasMore = false
     @Published public var loadingTimeline = false
     @Published public var channelViewMode: ChannelViewMode = .rendered
+    @Published public var showEphemeralStatus = false
     @Published public var itemViewOverrides: [String: ChannelViewMode] = [:]
     @Published public var expandedFoldIds: Set<String> = []
     @Published public var selectedChannelItemId: String?

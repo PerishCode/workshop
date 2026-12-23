@@ -252,6 +252,7 @@ pub async fn recover(app: App, handoff: Option<Handoff>) {
     futures_util::future::join_all(tasks).await;
     migrate::finish_draining(&app).await;
     settle_empty_agents(&app).await;
+    notice::notify_completed(&app).await;
     if let Ok(status) = app.upgrade.status(&app).await {
         let _ = emit_status(&app, status).await;
     }

@@ -27,10 +27,16 @@ struct ChannelTimelineView: View {
     private var headerIdentity: some View {
         VStack(alignment: .leading, spacing: 2) {
             headerTitleRow
-            if let thread = store.selectedThread {
-                Text(thread.chatId).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-            }
+            if let thread = store.selectedThread { headerSubtitle(thread) }
         }
+    }
+
+    private func headerSubtitle(_ thread: ChannelThreadSummary) -> some View {
+        Text(thread.secondaryId)
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(thread.idTooltip)
     }
 
     private var headerTitleRow: some View {

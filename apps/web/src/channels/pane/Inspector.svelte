@@ -12,8 +12,10 @@ let {
   mutebusy = false,
   envelope = [],
   focusedraw = null,
+  showephemeral = false,
   ontoggle,
   onmute,
+  ontoggleephemeral,
 }: {
   channel?: Channelmetric;
   activechat?: string;
@@ -23,8 +25,10 @@ let {
   mutebusy?: boolean;
   envelope?: Envelopeentry[];
   focusedraw?: Rawview | null;
+  showephemeral?: boolean;
   ontoggle?: (channel: Channelmetric) => void;
   onmute?: () => void;
+  ontoggleephemeral?: () => void;
 } = $props();
 </script>
 
@@ -101,6 +105,20 @@ let {
   {#if activechat}
     {@render mutecard()}
   {/if}
+  <Card compact mark={showephemeral ? "accent" : "neutral"}>
+    <Stack gap="0.35rem">
+      <Text kind="label">Ephemeral status</Text>
+      <Text kind="muted"
+        >{showephemeral ? "Ephemeral status items are visible." : "Ephemeral status items are hidden."}</Text
+      >
+      <Button
+        size="sm"
+        kind={showephemeral ? "primary" : "secondary"}
+        label={showephemeral ? "Hide ephemeral status" : "Show ephemeral status"}
+        onclick={() => ontoggleephemeral?.()}
+      />
+    </Stack>
+  </Card>
   <Rule label="Envelope" />
   {#if envelope.length}
     {@render envelopelist()}

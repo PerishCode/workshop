@@ -1,5 +1,5 @@
 use rusqlite::Connection;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use workshop_core::*;
 use workshop_store::*;
 const V8_DDL: &str = "
@@ -170,7 +170,7 @@ fn v8_to_v9_preserves_data_and_allows_retired_name_reuse() {
     assert_eq!(next_lease.generation, 5);
     assert!(db.active_agents().unwrap().is_empty());
     drop(db);
-    assert_eq!(user_version(&path), 22);
+    assert_eq!(user_version(&path), 23);
     let raw = Connection::open(&path).unwrap();
     let mut fk = raw.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!fk.exists([]).unwrap());
@@ -251,7 +251,7 @@ fn v9_to_v10_adds_providers_table_non_destructively() {
     db.delete_provider(prid).unwrap();
     assert!(db.list_providers().unwrap().is_empty());
     drop(db);
-    assert_eq!(user_version(&path), 22);
+    assert_eq!(user_version(&path), 23);
 }
 #[test]
 fn v10_to_v11_adds_settings_table_non_destructively() {
@@ -417,6 +417,7 @@ fn v17_to_v18_adds_channel_admission_tables_non_destructively() {
         channel_id: cid,
         idempotency_key: "adm:1".into(),
         status: DeliveryStatus::Applied,
+        delivery_kind: DeliveryKind::Message,
         data: serde_json::json!({"kind": "admission_reply"}),
         created_at: now,
         updated_at: now,
@@ -439,10 +440,7 @@ fn v17_to_v18_adds_channel_admission_tables_non_destructively() {
 fn v18_to_v19_adds_group_inspections_non_destructively() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state");
-    let now = OffsetDateTime::now_utc();
-    let s = now
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap();
+    let s = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     let gid = GroupId::new();
     let db = Store::open(&path).unwrap();
     let g: Group = serde_json::from_value(serde_json::json!({"id": gid, "title": "Resident", "status": "active", "created_at": s, "updated_at": s})).unwrap();
@@ -469,7 +467,7 @@ fn v18_to_v19_adds_group_inspections_non_destructively() {
         vec![draft]
     );
     drop(db);
-    assert_eq!(user_version(&path), 22);
+    assert_eq!(user_version(&path), 23);
     let raw = Connection::open(&path).unwrap();
     raw.execute_batch(
         "DROP INDEX IF EXISTS idx_interactions_material;
@@ -487,7 +485,7 @@ fn v18_to_v19_adds_group_inspections_non_destructively() {
         vec![sec]
     );
     drop(db);
-    assert_eq!(user_version(&path), 22);
+    assert_eq!(user_version(&path), 23);
     let cols: Vec<String> = Connection::open(&path)
         .unwrap()
         .prepare("SELECT name FROM pragma_table_xinfo('interactions')")

@@ -68,11 +68,21 @@ export function flagtone(flag: string): Channeltone {
 }
 
 export function threadtitle(thread: Channelthread): string {
-  return thread.chat_name?.trim() || thread.sender_name?.trim() || thread.chat_id;
+  return (
+    thread.display_name?.trim() ||
+    (thread.chat_type === "p2p" ? thread.peer_name?.trim() : thread.chat_name?.trim()) ||
+    thread.chat_name?.trim() ||
+    thread.peer_name?.trim() ||
+    thread.chat_id
+  );
 }
 
 export function threadsubtitle(thread: Channelthread): string {
-  return thread.anchor_key?.trim() || thread.chat_id;
+  return thread.anchor_key?.trim() || thread.peer_open_id?.trim() || thread.chat_id;
+}
+
+export function senderlabel(item: Channelthreaditem): string {
+  return item.sender_name?.trim() || item.sender?.trim() || item.sender_id?.trim() || "Unknown sender";
 }
 
 export function isriskthread(thread: Channelthread): boolean {
@@ -192,13 +202,15 @@ export function foldtimeline(
   items: Channelthreaditem[],
   events: Channelsecurityevent[] = [],
   dispatches: Channeldispatchref[] = [],
+  showephemeral = false,
 ): Foldedentry[] {
-  const seen = new Set(items.map((item) => item.id));
+  const visible = showephemeral ? items : items.filter((item) => item.delivery_kind !== "ephemeral_status");
+  const seen = new Set(visible.map((item) => item.id));
   const byingress = new Map<string, Channeldispatchref>();
   for (const ref of dispatches) {
     if (ref.source_ingress_id) byingress.set(ref.source_ingress_id, ref);
   }
-  const combined = [...items];
+  const combined = [...visible];
   for (const event of events) {
     if (!seen.has(event.id)) {
       seen.add(event.id);

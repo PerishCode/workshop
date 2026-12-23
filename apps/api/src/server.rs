@@ -89,6 +89,7 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
     {
         bridge::log::log_line("channel", &format!("boot sync failed: {err:?}"));
     }
+    bridge::channel::ack::resolve::spawn_startup_backfill(app.clone());
     let (finish, done) = watch::channel(false);
     let watcher = tokio::spawn(inbox::watch(app.clone(), finish.subscribe()));
     let updater = tokio::spawn(upgrade::watch(app.clone(), finish.subscribe()));

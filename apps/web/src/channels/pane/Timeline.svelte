@@ -144,11 +144,46 @@ function markfor(item: Channelthreaditem) {
   </Line>
 {/snippet}
 
+{#snippet senderhead(item: Channelthreaditem)}
+  {#if item.kind === "inbound"}
+    <Line flow="fold" gap="0.3rem">
+      <Text kind="label">{mirror.senderlabel(item)}</Text>
+      {#if item.sender_id && item.sender_id !== mirror.senderlabel(item)}
+        <Text kind="muted">{item.sender_id}</Text>
+      {/if}
+      {#if item.active_live_status?.stage?.trim()}
+        <Tag tone="accent" dot pulse>{item.active_live_status.stage}</Tag>
+      {/if}
+    </Line>
+  {/if}
+{/snippet}
+
+{#snippet livefold(item: Channelthreaditem)}
+  {@const count = item.live_stages_count ?? item.live_stages?.length ?? 0}
+  {#if item.kind === "outbound" && count > 0}
+    <Fold label={`${count} stages`} badge="Live progress" tone="accent">
+      {@render liveentries(item.live_stages ?? [])}
+    </Fold>
+  {/if}
+{/snippet}
+
+{#snippet liveentries(stages: string[])}
+  <Stack gap="0.25rem">
+    {#each stages as stage (stage)}
+      <Text kind="muted">{stage}</Text>
+    {/each}
+  </Stack>
+{/snippet}
+
 {#snippet messagehead(item: Channelthreaditem)}
   <Line flow="fold" justify="space-between" gap="0.35rem">
-    {@render messagetags(item)}
+    <Stack gap="0.2rem">
+      {@render senderhead(item)}
+      {@render messagetags(item)}
+    </Stack>
     <Line flow="fold" gap="0.3rem">
       <Text kind="muted">{datetime(mirror.itemtime(item))}</Text>
+      {@render livefold(item)}
       <Button
         size="sm"
         kind="secondary"

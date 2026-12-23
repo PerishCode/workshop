@@ -1,6 +1,7 @@
 mod admission;
 pub mod buffer;
 pub mod draft;
+pub mod identity;
 pub mod live;
 mod metrics;
 pub mod security;
@@ -9,6 +10,15 @@ pub mod thread;
 use crate::{Error, Result, Store, changed, json, many, one};
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};
 use workshop_core::*;
+
+fn decode_delivery(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelDelivery> {
+    let raw: String = row.get(0)?;
+    let kind: String = row.get(1)?;
+    let mut item: ChannelDelivery =
+        serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    item.delivery_kind = DeliveryKind::parse(&kind);
+    Ok(item)
+}
 
 impl Store {
     pub fn save_channel(&self, value: &Channel) -> Result<()> {
@@ -158,9 +168,11 @@ impl Store {
         )?)
     }
     pub fn create_channel_delivery(&self, value: &ChannelDelivery) -> Result<bool> {
+        let mut stored = value.clone();
+        stored.delivery_kind = value.delivery_kind;
         match self.0.execute(
-            "INSERT INTO channel_deliveries(data) VALUES (?)",
-            [json(value)?],
+            "INSERT INTO channel_deliveries(data,delivery_kind) VALUES (?,?)",
+            (json(&stored)?, value.delivery_kind.as_str()),
         ) {
             Ok(_) => Ok(true),
             Err(rusqlite::Error::SqliteFailure(e, _))
@@ -172,34 +184,69 @@ impl Store {
         }
     }
     pub fn get_channel_delivery(&self, id: DeliveryId) -> Result<Option<ChannelDelivery>> {
-        one(
-            &self.0,
-            "SELECT data FROM channel_deliveries WHERE id=?",
-            [id.to_string()],
-        )
+        self.0
+            .query_row(
+                "SELECT data,delivery_kind FROM channel_deliveries WHERE id=?",
+                [id.to_string()],
+                decode_delivery,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+    pub fn get_channel_delivery_by_key(
+        &self,
+        channel: ChannelId,
+        key: &str,
+    ) -> Result<Option<ChannelDelivery>> {
+        self.0
+            .query_row(
+                "SELECT data,delivery_kind FROM channel_deliveries WHERE channel_id=? AND idempotency_key=? LIMIT 1",
+                (channel.to_string(), key),
+                decode_delivery,
+            )
+            .optional()
+            .map_err(Into::into)
     }
     pub fn update_channel_delivery(&self, value: &ChannelDelivery) -> Result<()> {
         changed(self.0.execute(
-            "UPDATE channel_deliveries SET data=? WHERE id=?",
-            [json(value)?, value.id.to_string()],
+            "UPDATE channel_deliveries SET data=?,delivery_kind=? WHERE id=?",
+            (
+                json(value)?,
+                value.delivery_kind.as_str(),
+                value.id.to_string(),
+            ),
         )?)
     }
     pub fn list_channel_deliveries(
         &self,
         channel: Option<ChannelId>,
     ) -> Result<Vec<ChannelDelivery>> {
-        match channel {
-            Some(v) => many(
-                &self.0,
-                "SELECT data FROM channel_deliveries WHERE channel_id=? ORDER BY rowid",
-                [v.to_string()],
-            ),
-            None => many(
-                &self.0,
-                "SELECT data FROM channel_deliveries ORDER BY rowid",
-                [],
-            ),
+        self.query_deliveries(channel, false)
+    }
+    pub fn list_channel_deliveries_including_ephemeral(
+        &self,
+        channel: Option<ChannelId>,
+    ) -> Result<Vec<ChannelDelivery>> {
+        self.query_deliveries(channel, true)
+    }
+    fn query_deliveries(
+        &self,
+        channel: Option<ChannelId>,
+        include_ephemeral: bool,
+    ) -> Result<Vec<ChannelDelivery>> {
+        let mut sql = "SELECT data,delivery_kind FROM channel_deliveries WHERE 1=1".to_string();
+        let mut args: Vec<Value> = Vec::new();
+        if !include_ephemeral {
+            sql.push_str(" AND delivery_kind != 'ephemeral_status'");
         }
+        if let Some(v) = channel {
+            sql.push_str(" AND channel_id=?");
+            args.push(Value::from(v.to_string()));
+        }
+        sql.push_str(" ORDER BY rowid");
+        let mut stmt = self.0.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args), decode_delivery)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
     pub fn upsert_channel_projection(&self, value: &ChannelProjection) -> Result<()> {
         let data = json(value)?;

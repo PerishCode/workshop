@@ -58,10 +58,25 @@ pub async fn create_wake(
         (None, Some(v)) if (10..=604800).contains(&v) => now + time::Duration::seconds(v as i64),
         _ => return Err(StatusCode::BAD_REQUEST.into()),
     };
+    let agent_id = input
+        .agent_id
+        .or_else(|| {
+            lease
+                .as_ref()
+                .filter(|l| l.group_id == id)
+                .map(|l| l.agent_id)
+        })
+        .or_else(|| {
+            db.get_group(id)
+                .ok()
+                .flatten()
+                .and_then(|g| g.leader_agent_id)
+        });
     let alarm = WakeAlarm {
         id: WakeId::new(),
         group_id: id,
-        agent_id: input.agent_id,
+        agent_id,
+        triggered_turn_id: None,
         wake_at,
         note: input.note,
         status: WakeStatus::Pending,

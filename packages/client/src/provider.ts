@@ -260,7 +260,12 @@ export interface Channelthread {
   "chat_id": string;
   "thread_id"?: string | null;
   "anchor_key"?: string | null;
+  "chat_type"?: "p2p" | "group" | null;
+  "display_name"?: string | null;
   "chat_name"?: string | null;
+  "peer_name"?: string | null;
+  "peer_open_id"?: string | null;
+  "active_live_stage"?: string | null;
   "sender_name"?: string | null;
   "sender_id"?: string | null;
   "msg_count"?: number;
@@ -305,6 +310,7 @@ export interface Channelthreaditem {
   sender?: string | null;
   "sender_id"?: string | null;
   "sender_name"?: string | null;
+  "active_live_status"?: { stage: string; "updated_at": string } | null;
   "sender_type"?: string | null;
   "chat_name"?: string | null;
   "actor_agent_id"?: string | null;
@@ -324,6 +330,9 @@ export interface Channelthreaditem {
   "risk_flags"?: string[];
   "external_id"?: string | null;
   "external_message_id"?: string | null;
+  "delivery_kind"?: "message" | "ephemeral_status";
+  "live_stages_count"?: number;
+  "live_stages"?: string[];
   "delivery_id"?: string | null;
   "draft_id"?: string | null;
   "dispatch_group_id"?: string | null;
@@ -377,6 +386,7 @@ export interface Channelthreadquery {
   limit?: number;
   cursor?: string;
   order?: Threadorder;
+  "include_ephemeral"?: boolean;
 }
 
 export interface Channelthreadpage {

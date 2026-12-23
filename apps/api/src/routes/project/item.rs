@@ -142,6 +142,7 @@ pub async fn update_item(
     let db = app.db.lock().await;
     mode.scope_or_parent_leader(&db, id)?;
     let mut item = get_item(&db, id, iid)?;
+    let prev_lane = item.lane;
     if let Some(title) = input.title {
         let trimmed = title.trim();
         if trimmed.is_empty() {
@@ -189,6 +190,21 @@ pub async fn update_item(
     item.updated_at = Clock::now_utc();
     db.update_item(&item)?;
     app.emit(&db, Some(id), EventPayload::ItemChanged(item.clone()))?;
+    let transitioned_done = prev_lane != ItemLane::Done && item.lane == ItemLane::Done;
+    drop(db);
+    if transitioned_done {
+        let summary = format!("Item {} done: {}", item.key, item.title);
+        crate::routes::group::secretary::notify_completed(
+            &app,
+            id,
+            "item_done",
+            &summary,
+            None,
+            false,
+            None,
+        )
+        .await?;
+    }
     Ok(Json(json!({"item": item})))
 }
 
@@ -406,6 +422,22 @@ pub async fn integrate_item(
         None
     };
     app.emit(&db, Some(id), EventPayload::ItemChanged(item.clone()))?;
+    drop(db);
+    let summary = format!("Item {} integrated: {}", item.key, item.title);
+    let detail = item
+        .integration
+        .as_ref()
+        .map(|i| format!("branch={} merge_sha={}", i.target_branch, i.merge_sha));
+    crate::routes::group::secretary::notify_completed(
+        &app,
+        id,
+        "item_integrated",
+        &summary,
+        detail.as_deref(),
+        false,
+        None,
+    )
+    .await?;
     if let Some(push) = push_report {
         Ok(Json(
             json!({"item": item, "checkout": checkout, "push": push}),

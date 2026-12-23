@@ -11,7 +11,9 @@ import {
   foldtimeline,
   prettyraw,
   rawenvelope,
+  senderlabel,
   sortthreads,
+  threadtitle,
 } from "@/channels/mirror";
 import { loadthread, loadthreads, togglechannel, togglethreadmute } from "@/channels/service";
 import { Store } from "@/lib/store";
@@ -27,6 +29,9 @@ const samplethreads: Channelthread[] = [
     quarantined: false,
     last_at: "2026-12-23T01:00:00Z",
     chat_name: "Low Traffic",
+    display_name: "Team Sync",
+    chat_type: "group",
+    active_live_stage: "reviewing",
   },
   {
     channel_id: "ch1",
@@ -95,6 +100,9 @@ const samplepage: Channelthreadpage = {
       kind: "inbound",
       created_at: "2026-12-23T03:00:00Z",
       chat_id: "oc_risk",
+      sender_name: "Peer Alice",
+      sender_id: "user-alice",
+      active_live_status: { stage: "checking", updated_at: "2026-12-23T03:00:00Z" },
       rendered_text: "hello operator",
       raw_payload_json: '{"ok":true,"nested":{"n":1}}',
       risk_flags: ["yellow:heuristic"],
@@ -184,6 +192,49 @@ it("sorts, filters, formats raw JSON, folds patch cards and extracts envelope me
   expect(findmuterule(rules, "oc_low")).toBeUndefined();
 });
 
+it("prioritizes human names and keeps ephemeral progress compact", () => {
+  expect(
+    threadtitle({
+      chat_id: "chat-100",
+      chat_type: "p2p",
+      display_name: "Peer Display",
+      peer_name: "Peer Alice",
+      chat_name: "Ignored Group",
+    }),
+  ).toBe("Peer Display");
+  expect(threadtitle({ chat_id: "chat-101", chat_type: "p2p", peer_name: "Peer Alice" })).toBe("Peer Alice");
+  expect(threadtitle({ chat_id: "chat-102", chat_type: "group", chat_name: "Team Sync" })).toBe("Team Sync");
+  expect(threadtitle({ chat_id: "chat-103", chat_type: "group", chat_name: "  " })).toBe("chat-103");
+  expect(senderlabel({ sender_name: "Peer Alice", sender_id: "user-alice" } as never)).toBe("Peer Alice");
+
+  const items = [
+    {
+      id: "message-1",
+      kind: "inbound" as const,
+      active_live_status: { stage: "reviewing", updated_at: "2026-12-23T03:00:00Z" },
+      delivery_kind: "message" as const,
+      created_at: "2026-12-23T03:00:00Z",
+    },
+    {
+      id: "status-1",
+      kind: "outbound" as const,
+      delivery_kind: "ephemeral_status" as const,
+      created_at: "2026-12-23T03:01:00Z",
+    },
+    {
+      id: "message-2",
+      kind: "outbound" as const,
+      delivery_kind: "message" as const,
+      live_stages_count: 2,
+      live_stages: ["queued", "sent"],
+      created_at: "2026-12-23T03:02:00Z",
+    },
+  ];
+  expect(foldtimeline(items).map((entry) => entry.item.id)).toEqual(["message-1", "message-2"]);
+  expect(foldtimeline(items)[1].item.live_stages_count).toBe(2);
+  expect(foldtimeline(items, [], [], true)).toHaveLength(3);
+});
+
 it("loads paginated threads and executes mute and kill-switch mutations", async () => {
   const notices: string[] = [];
   const createdrule: Channelrule = {
@@ -222,7 +273,10 @@ it("loads paginated threads and executes mute and kill-switch mutations", async 
 
   const detail = await loadthread(store, "ch1", "oc_risk", { order: "desc", cursor: "c1" });
   expect(detail.page?.items).toHaveLength(5);
-  expect(api.getChannelThread).toHaveBeenCalledWith("ch1", "oc_risk", { order: "desc", cursor: "c1" });
+  expect(api.getChannelThread).toHaveBeenCalledWith("ch1", "oc_risk", {
+    order: "desc",
+    cursor: "c1",
+  });
 
   const muted = await togglethreadmute(store, "ch1", "oc_risk", []);
   expect(muted?.muted).toBe(true);
@@ -271,6 +325,10 @@ it("renders channels mirror with filters, fold stages, security banner, raw JSON
   expect(html).toContain("Blocked (1)");
   expect(html).toContain("Edited");
   expect(html).toContain("2 stages");
+  expect(html).toContain("Team Sync");
+  expect(html).toContain("In progress");
+  expect(html).toContain("Peer Alice");
+  expect(html).toContain("checking");
   expect(html).toContain("Blocked by outbound guard");
   expect(html).toContain("cage_block");
   expect(html).toContain("guard:l4");

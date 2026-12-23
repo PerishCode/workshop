@@ -1,4 +1,4 @@
-use crate::{AgentId, DispatchId, GroupId, IngressId, MaterialId, PostId, WakeId};
+use crate::{AgentId, DispatchId, GroupId, IngressId, MaterialId, PostId, TurnId, WakeId};
 use time::OffsetDateTime;
 
 fn default_true() -> bool {
@@ -56,8 +56,14 @@ pub struct Dispatch {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_group_id: Option<GroupId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_agent_id: Option<AgentId>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub delivered_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub completed_at: Option<OffsetDateTime>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +78,8 @@ pub struct WakeAlarm {
     pub group_id: GroupId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triggered_turn_id: Option<TurnId>,
     #[serde(with = "time::serde::rfc3339")]
     pub wake_at: OffsetDateTime,
     pub note: String,

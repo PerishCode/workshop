@@ -129,6 +129,13 @@ fn pick_material(items: Vec<Value>, key: &str, version: Option<u32>) -> Result<V
         .ok_or_else(|| format!("material not found: {trimmed}").into())
 }
 
+fn material_output(found: Value, raw: bool) -> Value {
+    if raw {
+        return Value::String(found["content"].as_str().unwrap_or("").to_string());
+    }
+    json!({"material": found})
+}
+
 async fn list_materials(
     c: &Client,
     group: Uuid,
@@ -175,6 +182,16 @@ pub(super) async fn show_material(
     version: Option<u32>,
     raw: bool,
 ) -> Result {
+    if let Ok(id) = material.trim().parse::<Uuid>() {
+        if let Ok(reply) = c.get(&format!("materials/{id}")).await {
+            let found = reply.get("material").cloned().unwrap_or(reply);
+            if found["id"].as_str() == Some(id.to_string().as_str())
+                && (version.is_none() || found["version"].as_u64() == version.map(u64::from))
+            {
+                return Ok(material_output(found, raw));
+            }
+        }
+    }
     let reply = c
         .get(&format!("groups/{group}/materials?full=true&limit=100"))
         .await?;

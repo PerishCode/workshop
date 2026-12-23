@@ -176,6 +176,11 @@ pub enum RuntimeEvent {
         lease_id: LeaseId,
         item: Value,
     },
+    ToolOutput {
+        lease_id: LeaseId,
+        tool: String,
+        stdout_bytes: u64,
+    },
     Usage {
         lease_id: LeaseId,
         usage: TokenUsage,

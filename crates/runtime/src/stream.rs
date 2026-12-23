@@ -52,6 +52,51 @@ impl Worker {
         self.tool(item);
     }
 
+    pub fn tool_output(&mut self, id: Option<&str>, tool: &str, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        if let Some(key) = id
+            && !key.is_empty()
+            && !self.seen_outputs.insert(key.to_string())
+        {
+            return;
+        }
+        self.emit(RuntimeEvent::ToolOutput {
+            lease_id: self.spec.lease_id,
+            tool: tool.to_string(),
+            stdout_bytes: bytes,
+        });
+    }
+}
+
+pub(crate) fn value_bytes(value: &Value) -> u64 {
+    if let Some(text) = value.as_str() {
+        return text.len() as u64;
+    }
+    if let Some(items) = value.as_array() {
+        return items.iter().fold(0u64, |acc, item| {
+            let len = item["text"]
+                .as_str()
+                .or_else(|| item["content"]["text"].as_str())
+                .map(|s| s.len() as u64)
+                .unwrap_or_default();
+            acc.saturating_add(len)
+        });
+    }
+    let Some(map) = value.as_object() else {
+        return 0;
+    };
+    ["aggregatedOutput", "stdout", "output"]
+        .iter()
+        .filter_map(|key| map.get(*key))
+        .map(value_bytes)
+        .find(|&len| len > 0)
+        .or_else(|| map.get("content").map(value_bytes))
+        .unwrap_or(0)
+}
+
+impl Worker {
     pub(crate) fn pi_usage(&mut self, value: &Value) {
         let count = |keys: &[&str]| {
             keys.iter()

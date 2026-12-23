@@ -132,7 +132,7 @@ pub async fn create_dispatch(
     Json(input): Json<CreateDispatch>,
 ) -> Api<(StatusCode, Json<Value>)> {
     let db = app.db.lock().await;
-    mode.secretary_executive(&db)?;
+    let executive = mode.secretary_executive(&db)?;
     let target = db
         .get_group(input.target_group_id)?
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -166,6 +166,9 @@ pub async fn create_dispatch(
         status: DispatchStatus::Queued,
         note: input.note,
         delivered_post_id: None,
+        issuer_group_id: executive.as_ref().map(|(l, _)| l.group_id),
+        issuer_agent_id: executive.as_ref().map(|(l, _)| l.agent_id),
+        completed_at: None,
         created_at: now,
         updated_at: now,
         delivered_at: None,
@@ -278,4 +281,154 @@ pub async fn patch_dispatch(
         EventPayload::DispatchChanged(item.clone()),
     )?;
     Ok(Json(json!({"dispatch":item})))
+}
+
+fn active_dispatch_recipient(db: &Store, gid: GroupId, aid: Option<AgentId>) -> Option<AgentId> {
+    let direct = aid
+        .and_then(|id| db.get_agent(id).ok().flatten())
+        .filter(|a| !a.is_retired() && a.active_lease.is_some());
+    if let Some(agent) = direct {
+        return Some(agent.id);
+    }
+    db.get_group(gid)
+        .ok()
+        .flatten()
+        .and_then(|g| g.leader_agent_id)
+        .and_then(|id| db.get_agent(id).ok().flatten())
+        .filter(|a| !a.is_retired() && a.active_lease.is_some())
+        .map(|a| a.id)
+}
+
+fn collect_dispatch_groups(
+    app: &App,
+    db: &Store,
+    target_group_id: GroupId,
+    open: Vec<Dispatch>,
+    mark_done: bool,
+    skip_target: Option<(GroupId, AgentId)>,
+    now: Clock,
+) -> Api<Vec<(GroupId, Vec<AgentId>, Vec<DispatchId>)>> {
+    let mut by_group: Vec<(GroupId, Vec<AgentId>, Vec<DispatchId>)> = Vec::new();
+    for mut d in open {
+        let Some(igid) = d.issuer_group_id else {
+            continue;
+        };
+        let recipient = active_dispatch_recipient(db, igid, d.issuer_agent_id)
+            .filter(|aid| skip_target != Some((igid, *aid)));
+        let idx = by_group
+            .iter()
+            .position(|(g, _, _)| *g == igid)
+            .unwrap_or_else(|| {
+                by_group.push((igid, Vec::new(), Vec::new()));
+                by_group.len() - 1
+            });
+        by_group[idx].2.push(d.id);
+        if let Some(aid) = recipient
+            && !by_group[idx].1.contains(&aid)
+        {
+            by_group[idx].1.push(aid);
+        }
+        if mark_done {
+            d.completed_at = Some(now);
+            d.updated_at = now;
+            db.update_dispatch(&d)?;
+            app.emit(db, Some(target_group_id), EventPayload::DispatchChanged(d))?;
+        }
+    }
+    Ok(by_group)
+}
+
+fn dispatch_body(
+    kind: &str,
+    title: &str,
+    target_group_id: GroupId,
+    dids: &[DispatchId],
+    summary: &str,
+    detail: Option<&str>,
+) -> String {
+    let refs = dids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match detail.filter(|v| !v.trim().is_empty()) {
+        Some(extra) => {
+            format!("[Dispatch {kind}] {title} ({target_group_id}) [{refs}]\n{summary}\n\n{extra}")
+        }
+        None => format!("[Dispatch {kind}] {title} ({target_group_id}) [{refs}]\n{summary}"),
+    }
+}
+
+fn enqueue_dispatch_post(app: &App, igid: GroupId, post: &Post, aids: &[AgentId]) {
+    for &aid in aids {
+        app.inbox.enqueue(
+            aid,
+            inbox::Item {
+                group_id: igid,
+                seq: post.seq,
+                author: post.author_label.clone(),
+                body: post.body.clone(),
+                queued_at: std::time::Instant::now(),
+                task: None,
+            },
+            Vec::new(),
+        );
+    }
+}
+
+pub(crate) async fn notify_completed(
+    app: &App,
+    target_group_id: GroupId,
+    kind: &str,
+    summary: &str,
+    detail: Option<&str>,
+    mark_done: bool,
+    skip_target: Option<(GroupId, AgentId)>,
+) -> Api<bool> {
+    let mut wake_ids = Vec::new();
+    {
+        let mut db = app.db.lock().await;
+        let open: Vec<Dispatch> = db
+            .list_dispatches(Some(DispatchStatus::Delivered), Some(target_group_id), 200)?
+            .into_iter()
+            .filter(|d| d.completed_at.is_none() && d.issuer_group_id.is_some())
+            .collect();
+        if open.is_empty() {
+            return Ok(false);
+        }
+        let title = db
+            .get_group(target_group_id)?
+            .map(|g| g.title)
+            .unwrap_or_else(|| target_group_id.to_string());
+        let now = Clock::now_utc();
+        let by_group =
+            collect_dispatch_groups(app, &db, target_group_id, open, mark_done, skip_target, now)?;
+        for (igid, aids, dids) in by_group {
+            let body = dispatch_body(kind, &title, target_group_id, &dids, summary, detail);
+            let post = db.append_post(Post {
+                id: PostId::new(),
+                seq: 0,
+                group_id: igid,
+                author_agent_id: None,
+                author_label: format!("Dispatch · {title}"),
+                origin: PostOrigin::System,
+                system_event: Some("dispatch_completed".into()),
+                body,
+                mentions: Vec::new(),
+                woke_agent_ids: aids.clone(),
+                material_ids: Vec::new(),
+                created_at: now,
+            })?;
+            app.emit(&db, Some(igid), EventPayload::PostCreated(post.clone()))?;
+            enqueue_dispatch_post(app, igid, &post, &aids);
+            wake_ids.extend(aids);
+        }
+    }
+    for aid in wake_ids {
+        let owned = app.clone();
+        tokio::spawn(async move {
+            inbox::flush(&owned, aid).await;
+        });
+    }
+    Ok(true)
 }

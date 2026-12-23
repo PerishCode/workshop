@@ -99,6 +99,12 @@ pub struct ChannelSecurityEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ActiveLiveStatus {
+    pub stage: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadSummary {
     pub chat_id: String,
     pub thread_id: Option<String>,
@@ -114,6 +120,12 @@ pub struct ThreadSummary {
     pub last_preview: String,
     pub last_msg_type: Option<String>,
     pub last_direction: Option<String>,
+    pub chat_type: Option<String>,
+    pub display_name: Option<String>,
+    pub chat_name: Option<String>,
+    pub peer_name: Option<String>,
+    pub peer_open_id: Option<String>,
+    pub active_live_stage: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -137,6 +149,7 @@ pub enum ThreadItem {
         disposition_reason: Option<String>,
         risk_flags: Vec<String>,
         mentioned_bot: bool,
+        active_live_status: Option<ActiveLiveStatus>,
     },
     Outbound {
         id: String,
@@ -154,6 +167,9 @@ pub enum ThreadItem {
         risk_flags: Vec<String>,
         delivery_id: Option<String>,
         draft_id: Option<String>,
+        delivery_kind: DeliveryKind,
+        live_stages_count: Option<u32>,
+        live_stages: Option<Vec<String>>,
     },
     Security {
         id: String,

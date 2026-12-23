@@ -40,6 +40,7 @@ pub struct Worker {
     pub agy_in_flight: VecDeque<u64>,
     pub deferred_prompts: VecDeque<String>,
     pub seen_tools: HashSet<String>,
+    pub seen_outputs: HashSet<String>,
     pub message_done: bool,
     pub streaming: bool,
     pub offset: u64,
@@ -87,6 +88,7 @@ impl Worker {
             agy_in_flight: VecDeque::new(),
             deferred_prompts: VecDeque::new(),
             seen_tools: HashSet::new(),
+            seen_outputs: HashSet::new(),
             message_done: false,
             streaming: false,
             offset: 0,
@@ -220,6 +222,7 @@ impl Worker {
         self.queue.clear();
         self.steers.clear();
         self.seen_tools.clear();
+        self.seen_outputs.clear();
         self.message_done = false;
         self.streaming = false;
         self.error = None;

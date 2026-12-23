@@ -110,7 +110,9 @@ fn make_turn(
         steers: Vec::new(),
         output: String::new(),
         tools: Vec::new(),
+        tool_outputs: Vec::new(),
         tool_count: 0,
+        stdout_bytes: 0,
         usage: TokenUsage {
             input: total_tokens / 2,
             output: total_tokens - total_tokens / 2,

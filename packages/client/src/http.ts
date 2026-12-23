@@ -98,7 +98,9 @@ class Client {
     return this.request<prov.Channelthreadspage>(`channels/${encode(id)}/threads${params(query)}`);
   }
   "getChannelThread"(id: string, chat: string, query: prov.Channelthreadquery = {}) {
-    return this.request<prov.Channelthreadpage>(`channels/${encode(id)}/threads/${encode(chat)}${params(query)}`);
+    return this.request<prov.Channelthreadpage>(
+      `channels/${encode(id)}/threads/${encode(chat)}${params({ include_ephemeral: false, ...query })}`,
+    );
   }
   "listChannelIngress"(query: prov.Ingressquery = {}) {
     return this.request<{ events: prov.Ingressevent[] }>(`channels/ingress${params(query)}`);

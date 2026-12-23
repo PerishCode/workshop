@@ -240,3 +240,38 @@ time.sleep(30)
     }
     assert!(s.active_agents().await.is_empty());
 }
+
+#[tokio::test]
+async fn emits_tool_output_bytes_from_tool_update() {
+    let program = format!(
+        "{AGY}{}",
+        r#"
+prompt("go")
+update("tool_call",toolCallId="tc1",title="run_command")
+update("tool_call_update",toolCallId="tc1",title="run_command",rawOutput="output-bytes-ok")
+ok(dict(stopReason="end_turn"))
+input()
+"#
+    );
+    let (_dir, spec, s, mut events) = setup(&program, true);
+    let id = spec.agent_id;
+    s.spawn_agent(spec).await.unwrap();
+    s.prompt(id, "go", false).await.unwrap();
+    expect!(events, Event::Tool { .. });
+    expect!(
+        events,
+        Event::ToolOutput {
+            tool,
+            stdout_bytes,
+            ..
+        } if tool == "run_command" && stdout_bytes == 15
+    );
+    expect!(
+        events,
+        Event::TurnState {
+            state: TurnState::Completed,
+            ..
+        }
+    );
+    s.stop_agent(id).await.unwrap();
+}

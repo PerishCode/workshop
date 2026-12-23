@@ -209,6 +209,32 @@ fn cli_parsing_dispatch_settle_and_push() {
     assert!(!missing_branch.status.success());
 }
 
+#[test]
+fn cli_parsing_integrate_help() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run_cmd(
+        tmp.path(),
+        "http://127.0.0.1:1",
+        None,
+        &[],
+        &["integrate", "--help"],
+    );
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    for flag in [
+        "--group",
+        "--branch",
+        "--commit",
+        "--target",
+        "--gates",
+        "--install",
+        "--push",
+        "--no-wake",
+    ] {
+        assert!(text.contains(flag), "missing {flag}");
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn dispatch_settle_push_and_auth_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();

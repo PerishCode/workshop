@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
-use workshop_core::{Agent, Handoff, Lease, QuotaSnapshot};
+use workshop_core::{Agent, Handoff, Lease, QuotaSnapshot, UpgradeNotice};
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -55,6 +55,26 @@ impl Store {
     }
     pub fn take_handoff(&mut self) -> Result<Option<Handoff>> {
         self.atomic(|db| one(db, "DELETE FROM handoff WHERE id=1 RETURNING data", []))
+    }
+    pub fn save_upgrade_notice(&self, notice: &UpgradeNotice) -> Result<()> {
+        changed(self.0.execute(
+            "INSERT OR REPLACE INTO settings(key,data) VALUES ('upgrade_notice',?)",
+            [json(notice)?],
+        )?)
+    }
+    pub fn take_upgrade_notice(&mut self) -> Result<Option<UpgradeNotice>> {
+        self.atomic(|db| {
+            one(
+                db,
+                "DELETE FROM settings WHERE key='upgrade_notice' RETURNING data",
+                [],
+            )
+        })
+    }
+    pub fn clear_upgrade_notice(&self) -> Result<()> {
+        self.0
+            .execute("DELETE FROM settings WHERE key='upgrade_notice'", [])?;
+        Ok(())
     }
 
     pub fn save_quota_snapshot(&self, at: &str, snapshot: &QuotaSnapshot) -> Result<()> {

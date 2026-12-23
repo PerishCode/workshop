@@ -4,6 +4,7 @@ use tokio::sync::{Mutex, watch};
 use workshop_core::*;
 
 mod migrate;
+mod notice;
 mod recover;
 
 pub use migrate::{finish_draining, migrate_after_turn};
@@ -45,6 +46,7 @@ pub struct Request {
     pub when_idle: bool,
     pub timeout: u64,
     pub restart_host: bool,
+    pub notify: Option<(GroupId, AgentId)>,
 }
 
 type Clock = time::OffsetDateTime;
@@ -208,6 +210,7 @@ impl Upgrade {
             state.rolling = roll_host;
             state.epoch
         };
+        notice::save(&app, request.notify, self.boot).await;
         let current = self.status(&app).await?;
         emit_status(&app, current.clone()).await?;
         let upgrade = self.clone();
@@ -246,6 +249,7 @@ impl Upgrade {
         };
         let current = self.status(app).await?;
         if cancelled {
+            notice::clear(app).await;
             emit_status(app, current.clone()).await?;
             for aid in app.inbox.queued_agents() {
                 crate::inbox::flush(app, aid).await;
@@ -392,6 +396,7 @@ async fn drain(
             {
                 return;
             }
+            notice::clear(&app).await;
             if let Ok(idle) = upgrade.status(&app).await {
                 let _ = emit_status(&app, idle).await;
             }

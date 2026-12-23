@@ -196,7 +196,7 @@ pub async fn spawn(
     Json(mut input): Json<Spawn>,
 ) -> Api<(StatusCode, Json<Value>)> {
     let quota = app.quota.snapshot().await;
-    let (mut a, linked_item, linked_checkout, repos, item_key, routing_warning) = {
+    let (mut a, linked_item, linked_checkout, repos, item_key, warn, hint) = {
         let mut db = app.db.lock().await;
         let scout = input.task_kind == Some(TaskKind::Investigate)
             && input.template.as_deref() == Some("pi-light")
@@ -259,7 +259,8 @@ pub async fn spawn(
         let item_key = li
             .and_then(|iid| db.get_item(iid).ok().flatten())
             .map(|it| it.key);
-        (a, li, lc, repos, item_key, routing_warning)
+        let hint = guidance::group_routing_hint(&db, id, &quota);
+        (a, li, lc, repos, item_key, routing_warning, hint)
     };
     let wt_req = worktree::Request {
         worktree: input.worktree,
@@ -307,7 +308,8 @@ pub async fn spawn(
             "lease": bound.lease,
             "lease_token": bound.token,
             "checkout": checkout,
-            "routing_warning": routing_warning,
+            "routing_warning": warn,
+            "routing_hint": hint,
         })),
     ))
 }

@@ -316,3 +316,41 @@ async fn fork_copies_session_without_mutating_source_and_resume_preserves_file()
     assert_eq!(resumed_text.matches("{\"child\":true}").count(), 2);
     supervisor.stop_agent(id).await.unwrap();
 }
+
+#[tokio::test]
+async fn emits_tool_output_bytes_on_tool_execution_end() {
+    let program = r#"
+import json
+def emit(x): print(json.dumps(x),flush=True)
+emit({"type":"response","command":"get_state","success":True,"data":{"sessionId":"pi-out"}})
+while True:
+    msg=json.loads(input())
+    if msg["type"]=="prompt":
+        emit({"type":"response","command":"prompt","success":True,"data":{"disposition":"started"}})
+        emit({"type":"agent_start"})
+        emit({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"echo hi"}})
+        emit({"type":"tool_execution_end","toolCallId":"t1","toolName":"bash","isError":False,"result":{"content":[{"type":"text","text":"0123456789"}]}})
+        emit({"type":"agent_settled","aborted":False})
+"#;
+    let (_dir, spec, supervisor, mut events) = setup(program);
+    let id = spec.agent_id;
+    supervisor.spawn_agent(spec).await.unwrap();
+    supervisor.prompt(id, "go", false).await.unwrap();
+    expect!(events, Event::Tool { item, .. } if item["name"] == "bash");
+    expect!(
+        events,
+        Event::ToolOutput {
+            tool,
+            stdout_bytes,
+            ..
+        } if tool == "bash" && stdout_bytes == 10
+    );
+    expect!(
+        events,
+        Event::TurnState {
+            state: TurnState::Completed,
+            ..
+        }
+    );
+    supervisor.stop_agent(id).await.unwrap();
+}

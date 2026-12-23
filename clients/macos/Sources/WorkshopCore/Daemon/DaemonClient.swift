@@ -107,9 +107,13 @@ public actor DaemonClient {
         threadId: String? = nil,
         limit: Int = 100,
         cursor: String? = nil,
-        order: String? = "asc"
+        order: String? = "asc",
+        includeEphemeral: Bool = false
     ) async throws -> ChannelThreadDetailResponse {
-        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        var items = [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "include_ephemeral", value: includeEphemeral ? "true" : "false"),
+        ]
         if let threadId, !threadId.isEmpty { items.append(URLQueryItem(name: "thread_id", value: threadId)) }
         if let cursor, !cursor.isEmpty { items.append(URLQueryItem(name: "cursor", value: cursor)) }
         if let order, !order.isEmpty { items.append(URLQueryItem(name: "order", value: order)) }

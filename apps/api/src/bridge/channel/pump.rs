@@ -79,7 +79,12 @@ async fn status_changed(
     channel.last_error = clean;
     channel.updated_at = Clock::now_utc();
     db.save_channel(&channel)?;
-    app.emit(&db, None, EventPayload::ChannelChanged(channel))
+    let emitted = app.emit(&db, None, EventPayload::ChannelChanged(channel));
+    drop(db);
+    if status == ChannelStatus::Connected {
+        super::ack::resolve::spawn_backfill(app.clone(), id);
+    }
+    emitted
 }
 pub(crate) async fn record_error(app: &App, id: ChannelId, status: ChannelStatus, message: String) {
     let clean = workshop_channel::sanitize_error(&message);
@@ -217,6 +222,7 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         ((channel, event, routes, rules, breaker), red_light_event)
     };
     let (mut channel, mut event, mut routes, rules, breaker) = prepared;
+    super::ack::resolve::on_ingress(app, &channel, &mut event).await;
     if let Some(sec) = red_light_event {
         super::alert::red_light(app, &channel, &sec).await;
     }
@@ -294,6 +300,13 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         if let Some(current) = db.get_ingress(event.id)? {
             event.live_message_id = current.live_message_id;
             event.live_stages = current.live_stages;
+            if event
+                .sender_name
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                event.sender_name = current.sender_name;
+            }
         }
         db.update_ingress(&event)?;
         channel.last_event_at = Some(Clock::now_utc());
@@ -411,6 +424,7 @@ pub(crate) async fn sync_channel(app: &App, id: ChannelId) -> std::result::Resul
         record_error(app, id, ChannelStatus::Degraded, msg.clone()).await;
         return Err(msg);
     }
+    super::ack::resolve::spawn_backfill(app.clone(), id);
     Ok(())
 }
 pub async fn sync(app: &App, host: &Host) -> Api<()> {

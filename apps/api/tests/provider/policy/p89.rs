@@ -11,6 +11,7 @@ async fn p89_spawn_contract_matrix() {
     assert_eq!(missing.0, 400);
     assert!(missing.1.contains("micro: pi-light"));
     assert!(missing.1.contains("live 7d remaining: Codex"));
+    assert!(missing.1.contains("next light:"));
     for kind in ["implement", "repair", "verify"] {
         let response = env
             .post_raw(
@@ -49,10 +50,16 @@ async fn p89_spawn_contract_matrix() {
         201,
     )
     .await;
-    env.post(
-        &format!("groups/{gid}/agents"),
-        json!({"name": "HeavyOk", "template": "codex-standard", "task_kind": "implement", "tier_reason": "heavy backend surgery"}),
-        201,
-    )
-    .await;
+    let heavy = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "HeavyOk", "template": "codex-standard", "task_kind": "implement", "tier_reason": "heavy backend surgery"}),
+            201,
+        )
+        .await;
+    assert!(
+        heavy["routing_hint"]
+            .as_str()
+            .is_some_and(|s| s.contains("recommend"))
+    );
 }

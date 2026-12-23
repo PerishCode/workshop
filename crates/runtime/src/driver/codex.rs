@@ -258,6 +258,15 @@ impl Worker {
             return;
         }
         self.tool_once(item["id"].as_str(), item);
+        if completed {
+            let name = item["name"]
+                .as_str()
+                .or_else(|| item["tool"].as_str())
+                .or_else(|| item["type"].as_str())
+                .unwrap_or("tool");
+            let bytes = crate::stream::value_bytes(item);
+            self.tool_output(item["id"].as_str(), name, bytes);
+        }
     }
 
     pub fn notification(&mut self, method: &str, p: &Value) -> Result<()> {

@@ -1,91 +1,5 @@
 import Foundation
 
-public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
-    public let id: String
-    public var severity: String?
-    public var eventKind: String?
-    public var code: String?
-    public var summary: String?
-    public var sourceRef: String?
-    public var rawPayloadJson: String?
-    public var createdAt: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case severity
-        case eventKind
-        case kind
-        case code
-        case summary
-        case sourceRef
-        case rawPayloadJson
-        case detailJson
-        case createdAt
-    }
-
-    public init(
-        id: String,
-        severity: String? = nil,
-        eventKind: String? = nil,
-        code: String? = nil,
-        summary: String? = nil,
-        sourceRef: String? = nil,
-        rawPayloadJson: String? = nil,
-        createdAt: String? = nil
-    ) {
-        self.id = id
-        self.severity = severity
-        self.eventKind = eventKind
-        self.code = code
-        self.summary = summary
-        self.sourceRef = sourceRef
-        self.rawPayloadJson = rawPayloadJson
-        self.createdAt = createdAt
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        severity = try c.decodeIfPresent(String.self, forKey: .severity)
-        let evKind = try c.decodeIfPresent(String.self, forKey: .eventKind)
-        let kind = try c.decodeIfPresent(String.self, forKey: .kind)
-        eventKind = evKind ?? kind
-        code = try c.decodeIfPresent(String.self, forKey: .code)
-        summary = try c.decodeIfPresent(String.self, forKey: .summary)
-        sourceRef = try c.decodeIfPresent(String.self, forKey: .sourceRef)
-        let raw = ChannelJSON.decodeRaw(from: c, forKey: .rawPayloadJson)
-        rawPayloadJson = raw ?? ChannelJSON.decodeRaw(from: c, forKey: .detailJson)
-        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encodeIfPresent(severity, forKey: .severity)
-        try c.encodeIfPresent(eventKind, forKey: .eventKind)
-        try c.encodeIfPresent(code, forKey: .code)
-        try c.encodeIfPresent(summary, forKey: .summary)
-        try c.encodeIfPresent(sourceRef, forKey: .sourceRef)
-        try c.encodeIfPresent(rawPayloadJson, forKey: .rawPayloadJson)
-        try c.encodeIfPresent(createdAt, forKey: .createdAt)
-    }
-
-    public func toTimelineItem() -> ChannelTimelineItem {
-        ChannelTimelineItem(
-            id: id,
-            kind: "security",
-            severity: severity,
-            eventKind: eventKind,
-            code: code,
-            summary: summary,
-            sourceRef: sourceRef,
-            rawPayloadJson: rawPayloadJson,
-            renderedText: summary ?? code ?? eventKind ?? "Security event",
-            createdAt: createdAt
-        )
-    }
-}
-
 public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var kind: String
@@ -93,6 +7,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var msgType: String?
     public var disposition: String?
     public var senderName: String?
+    public var sender: String?
     public var senderId: String?
     public var severity: String?
     public var eventKind: String?
@@ -104,6 +19,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var riskFlags: [String]
     public var externalId: String?
     public var dispatchGroupId: String?
+    public var deliveryKind: String?
+    public var liveStagesCount: Int?
+    public var liveStages: [String]
+    public var activeLiveStatus: ActiveLiveStatus?
     public var createdAt: String?
 
     enum CodingKeys: String, CodingKey {
@@ -116,6 +35,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         case disposition
         case status
         case senderName
+        case sender
         case senderId
         case severity
         case eventKind
@@ -130,6 +50,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         case externalId
         case externalMessageId
         case dispatchGroupId
+        case deliveryKind
+        case liveStagesCount
+        case liveStages
+        case activeLiveStatus
         case createdAt
         case at
     }
@@ -141,6 +65,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         msgType: String? = nil,
         disposition: String? = nil,
         senderName: String? = nil,
+        sender: String? = nil,
         senderId: String? = nil,
         severity: String? = nil,
         eventKind: String? = nil,
@@ -152,6 +77,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         riskFlags: [String] = [],
         externalId: String? = nil,
         dispatchGroupId: String? = nil,
+        deliveryKind: String? = nil,
+        liveStagesCount: Int? = nil,
+        liveStages: [String] = [],
+        activeLiveStatus: ActiveLiveStatus? = nil,
         createdAt: String? = nil
     ) {
         self.id = id
@@ -160,6 +89,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.msgType = msgType
         self.disposition = disposition
         self.senderName = senderName
+        self.sender = sender
         self.senderId = senderId
         self.severity = severity
         self.eventKind = eventKind
@@ -171,6 +101,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.riskFlags = riskFlags
         self.externalId = externalId
         self.dispatchGroupId = dispatchGroupId
+        self.deliveryKind = deliveryKind
+        self.liveStagesCount = liveStagesCount
+        self.liveStages = liveStages
+        self.activeLiveStatus = activeLiveStatus
         self.createdAt = createdAt
     }
 
@@ -187,6 +121,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         let status = try c.decodeIfPresent(String.self, forKey: .status)
         disposition = disp ?? status
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
+        sender = try c.decodeIfPresent(String.self, forKey: .sender)
         senderId = try c.decodeIfPresent(String.self, forKey: .senderId)
         severity = try c.decodeIfPresent(String.self, forKey: .severity)
         eventKind = try c.decodeIfPresent(String.self, forKey: .eventKind)
@@ -203,6 +138,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         let extMsg = try c.decodeIfPresent(String.self, forKey: .externalMessageId)
         externalId = ext ?? extMsg
         dispatchGroupId = try c.decodeIfPresent(String.self, forKey: .dispatchGroupId)
+        deliveryKind = try c.decodeIfPresent(String.self, forKey: .deliveryKind)
+        liveStagesCount = try c.decodeIfPresent(Int.self, forKey: .liveStagesCount)
+        liveStages = (try? c.decodeIfPresent([String].self, forKey: .liveStages)) ?? []
+        activeLiveStatus = try? c.decodeIfPresent(ActiveLiveStatus.self, forKey: .activeLiveStatus)
         let created = try c.decodeIfPresent(String.self, forKey: .createdAt)
         let at = try c.decodeIfPresent(String.self, forKey: .at)
         createdAt = created ?? at
@@ -216,6 +155,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(msgType, forKey: .msgType)
         try c.encodeIfPresent(disposition, forKey: .disposition)
         try c.encodeIfPresent(senderName, forKey: .senderName)
+        try c.encodeIfPresent(sender, forKey: .sender)
         try c.encodeIfPresent(senderId, forKey: .senderId)
         try c.encodeIfPresent(severity, forKey: .severity)
         try c.encodeIfPresent(eventKind, forKey: .eventKind)
@@ -227,6 +167,10 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         try c.encode(riskFlags, forKey: .riskFlags)
         try c.encodeIfPresent(externalId, forKey: .externalId)
         try c.encodeIfPresent(dispatchGroupId, forKey: .dispatchGroupId)
+        try c.encodeIfPresent(deliveryKind, forKey: .deliveryKind)
+        try c.encodeIfPresent(liveStagesCount, forKey: .liveStagesCount)
+        if !liveStages.isEmpty { try c.encode(liveStages, forKey: .liveStages) }
+        try c.encodeIfPresent(activeLiveStatus, forKey: .activeLiveStatus)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
     }
 
@@ -238,15 +182,21 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
 
     public var isInbound: Bool { !isSecurity && !isOutbound }
 
+    public var isEphemeralStatus: Bool {
+        deliveryKind?.lowercased() == "ephemeral_status"
+    }
+
     public var isPatchLike: Bool {
         let fields = [kind, source ?? "", msgType ?? ""].map { $0.lowercased() }
         return fields.contains("patch_card") || fields.contains("live_status")
     }
 
+    public var resolvedLiveStagesCount: Int {
+        max(liveStagesCount ?? 0, liveStages.count)
+    }
+
     public var displayText: String {
-        if let renderedText, !renderedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return renderedText
-        }
+        if let text = ChannelTimelineHelper.trimmed(renderedText) { return text }
         if let summary, !summary.isEmpty { return summary }
         if let code, !code.isEmpty { return code }
         return isSecurity ? "Security event" : "Empty payload"
@@ -255,56 +205,12 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var authorLabel: String {
         if isSecurity { return eventKind ?? "Security" }
         if isOutbound { return source ?? "Outbound" }
-        return senderName ?? senderId ?? "Inbound"
-    }
-}
-
-public struct ChannelThreadDetailResponse: Codable, Sendable {
-    public let channelId: String
-    public let chatId: String
-    public let threadId: String?
-    public let items: [ChannelTimelineItem]
-    public let securityEvents: [ChannelSecurityEvent]
-    public let dispatches: [ChannelDispatchLink]?
-    public let nextCursor: String?
-    public let prevCursor: String?
-    public let hasMore: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case channelId
-        case chatId
-        case threadId
-        case items
-        case securityEvents
-        case dispatches
-        case nextCursor
-        case prevCursor
-        case hasMore
+        return ChannelTimelineHelper.inboundDisplayName(for: self)
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        channelId = (try? c.decode(String.self, forKey: .channelId)) ?? ""
-        chatId = (try? c.decode(String.self, forKey: .chatId)) ?? ""
-        threadId = try? c.decodeIfPresent(String.self, forKey: .threadId)
-        items = (try? c.decodeIfPresent([ChannelTimelineItem].self, forKey: .items)) ?? []
-        securityEvents = (try? c.decodeIfPresent([ChannelSecurityEvent].self, forKey: .securityEvents)) ?? []
-        dispatches = try? c.decodeIfPresent([ChannelDispatchLink].self, forKey: .dispatches)
-        nextCursor = try? c.decodeIfPresent(String.self, forKey: .nextCursor)
-        prevCursor = try? c.decodeIfPresent(String.self, forKey: .prevCursor)
-        hasMore = (try? c.decodeIfPresent(Bool.self, forKey: .hasMore)) ?? (nextCursor != nil)
-    }
-}
-
-public struct FoldedTimelineEntry: Identifiable, Sendable, Equatable {
-    public let id: String
-    public var primary: ChannelTimelineItem
-    public var stages: [ChannelTimelineItem]
-
-    public var isFolded: Bool { stages.count > 1 }
-    public var stageCount: Int { stages.count }
-    public var foldLabel: String? {
-        isFolded ? "Edited · \(stages.count) stages" : nil
+    public var senderSecondaryId: String? {
+        guard isInbound else { return nil }
+        return ChannelTimelineHelper.inboundSecondaryId(for: self)
     }
 }
 
@@ -325,7 +231,7 @@ public enum ChannelJSON {
     }
 
     public static func pretty(_ raw: String?) -> String {
-        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let raw, ChannelTimelineHelper.trimmed(raw) != nil else {
             return "No raw payload recorded."
         }
         guard
@@ -343,6 +249,45 @@ public enum ChannelJSON {
 }
 
 public enum ChannelTimelineHelper {
+    public static func trimmed(_ value: String?) -> String? {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    public static func threadDisplayTitle(for thread: ChannelThreadSummary) -> String {
+        if let display = trimmed(thread.displayName) { return display }
+        let isP2P = trimmed(thread.chatType)?.lowercased() == "p2p"
+        let typed = isP2P ? trimmed(thread.peerName) : trimmed(thread.chatName)
+        if let typed { return typed }
+        let fallback = trimmed(thread.senderName) ?? trimmed(thread.peerName) ?? trimmed(thread.chatName)
+        return fallback ?? thread.chatId
+    }
+
+    public static func threadSecondaryId(for thread: ChannelThreadSummary) -> String {
+        if trimmed(thread.chatType)?.lowercased() == "p2p", let peer = trimmed(thread.peerOpenId) {
+            return peer
+        }
+        return thread.chatId
+    }
+
+    public static func inboundDisplayName(for item: ChannelTimelineItem) -> String {
+        trimmed(item.senderName) ?? trimmed(item.sender) ?? trimmed(item.senderId) ?? "Inbound"
+    }
+
+    public static func inboundSecondaryId(for item: ChannelTimelineItem) -> String? {
+        guard let id = trimmed(item.senderId) else { return nil }
+        return id == inboundDisplayName(for: item) ? nil : id
+    }
+
+    public static func filterTimeline(
+        _ items: [ChannelTimelineItem],
+        showEphemeral: Bool
+    ) -> [ChannelTimelineItem] {
+        showEphemeral ? items : items.filter { !$0.isEphemeralStatus }
+    }
+
     public static func filterThreads(
         _ threads: [ChannelThreadSummary],
         by filter: ChannelThreadFilter,
@@ -391,9 +336,7 @@ public enum ChannelTimelineHelper {
 
     private static func foldKey(for item: ChannelTimelineItem) -> String? {
         guard item.isOutbound || item.isPatchLike else { return nil }
-        guard let ext = item.externalId?.trimmingCharacters(in: .whitespacesAndNewlines), !ext.isEmpty else {
-            return nil
-        }
+        guard let ext = trimmed(item.externalId) else { return nil }
         return ext
     }
 }

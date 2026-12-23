@@ -64,8 +64,11 @@ workshop scout --group <id> --title "<t>" --target <dir-a> --target <dir-b> --pr
 workshop scout --group <id> --title "<t>" --watch-pr "<owner/repo#pr>" --interval 60 --max-checks 20
 workshop dispatch --name <w> --branch <br> --title "<t>" --item P-1
 workshop settle --task <id> --verdict "<ok>" --item P-1 --verify-cmd "<cmd>" --retire <w> --remove-worktree <path> --push
+workshop integrate --group <id> --branch <br> [--commit <sha>] [--target main] [--gates <cmd>] [--push] [--install]
 workshop workspace push [--repo-root <path>] [--branch <br>] [--remote origin] [--timeout 15]
 ```
+
+Use `workshop integrate` for one-command integration with an isolated leaf, rebase, gates, and JSON reporting. The leaf must never run `workshop daemon upgrade`.
 
 Spawn ordinary leaves with explicit `--template` or `--model` and `--task-kind`. Micro `pi-light` handles single-hop grep/watch, light handles bounded edits or investigate, and standard/heavy investigate requires `--tier-reason`. Micro implement, repair, or verify and `codex-standard` also require `--tier-reason`. Never assign `agy-neon-standard` to ordinary leaf workers. Lower-level primitives remain available for custom steps. Before retiring a worktree, follow [finishing](finishing.md) and give concurrent writers [owned worktrees](worktrees.md).
 

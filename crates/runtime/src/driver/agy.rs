@@ -189,6 +189,17 @@ impl Worker {
             .as_str()
             .or_else(|| update["id"].as_str());
         self.tool_once(id, update);
+        let bytes = crate::stream::value_bytes(&update["rawOutput"])
+            .max(crate::stream::value_bytes(&update["output"]))
+            .max(crate::stream::value_bytes(&update["content"]));
+        if bytes > 0 {
+            let name = update["name"]
+                .as_str()
+                .or_else(|| update["tool"].as_str())
+                .or_else(|| update["title"].as_str())
+                .unwrap_or("tool");
+            self.tool_output(id, name, bytes);
+        }
     }
 
     pub fn update(&mut self, params: &Value) {

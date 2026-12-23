@@ -162,7 +162,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL;")?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let needs_rebuild = (5..9).contains(&version);
-    let target_version = 22;
+    let target_version = 23;
     if version > 0 && version < 9 {
         db.execute_batch("PRAGMA foreign_keys=OFF;")?;
     } else {
@@ -404,6 +404,9 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     }
     if version < 22 {
         crate::channel::security::migrate(&tx)?;
+    }
+    if version < 23 {
+        crate::channel::identity::migrate(&tx)?;
     }
     tx.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS idx_interactions_material ON interactions(material_id);

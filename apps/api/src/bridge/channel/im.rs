@@ -5,7 +5,7 @@ use workshop_channel::delivery::cage::Ironcage;
 use workshop_channel::{BotSecret, DeliveryAction, DeliveryCommand, ImReadCommand, ImReadQuery};
 use workshop_core::{
     Channel, ChannelDelivery, ChannelSecurityKind, ChannelSecuritySeverity, DeliveryId,
-    DeliveryStatus,
+    DeliveryKind, DeliveryStatus,
 };
 
 fn secret(value: &serde_json::Value) -> Option<BotSecret> {
@@ -55,10 +55,7 @@ async fn credentials(app: &App, channel: &Channel) -> Api<workshop_core::Credent
 }
 async fn store_external_id(app: &App, channel: workshop_core::ChannelId, key: &str, ext: &str) {
     let db = app.db.lock().await;
-    let Ok(mut rows) = db.list_channel_deliveries(Some(channel)) else {
-        return;
-    };
-    let Some(mut row) = rows.drain(..).find(|item| item.idempotency_key == key) else {
+    let Ok(Some(mut row)) = db.get_channel_delivery_by_key(channel, key) else {
         return;
     };
     if let Some(obj) = row.data.as_object_mut() {
@@ -76,10 +73,7 @@ async fn update_record(
     intent_id: Option<&str>,
 ) {
     let db = app.db.lock().await;
-    let Ok(mut rows) = db.list_channel_deliveries(Some(channel_id)) else {
-        return;
-    };
-    let Some(mut row) = rows.drain(..).find(|item| item.idempotency_key == key) else {
+    let Ok(Some(mut row)) = db.get_channel_delivery_by_key(channel_id, key) else {
         return;
     };
     row.status = status;
@@ -135,14 +129,11 @@ fn delivery_meta(
             })
         }
         DeliveryAction::PatchCard { message_id, card } => {
-            let found = db
-                .find_ingress_by_external_id(channel.id, message_id)
-                .ok()
-                .flatten();
+            let (chat_id, thread_id) = patch_card_meta(db, channel.id, message_id);
             serde_json::json!({
                 "kind": action.kind_name(),
-                "chat_id": found.as_ref().map(|e| e.chat_id.clone()),
-                "thread_id": found.as_ref().and_then(|e| e.root_id.clone()),
+                "chat_id": chat_id,
+                "thread_id": thread_id,
                 "reply_to": message_id,
                 "msg_type": "interactive",
                 "rendered_text": workshop_channel::flatten_value("interactive", card),
@@ -159,6 +150,16 @@ pub async fn deliver(
     key: String,
     action: DeliveryAction,
 ) -> Api<workshop_core::DeliveryIntent> {
+    deliver_kind(app, channel, key, action, DeliveryKind::Message).await
+}
+
+pub async fn deliver_kind(
+    app: &App,
+    channel: &Channel,
+    key: String,
+    action: DeliveryAction,
+    delivery_kind: DeliveryKind,
+) -> Api<workshop_core::DeliveryIntent> {
     if key.trim().is_empty() {
         return Err(Failure(
             axum::http::StatusCode::BAD_REQUEST,
@@ -168,7 +169,13 @@ pub async fn deliver(
     let now = OffsetDateTime::now_utc();
     let (data, chat_id, thread_id) = {
         let db = app.db.lock().await;
-        let data = delivery_meta(&db, channel, &action);
+        let mut data = delivery_meta(&db, channel, &action);
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert(
+                "delivery_kind".into(),
+                serde_json::json!(delivery_kind.as_str()),
+            );
+        }
         let chat = data
             .get("chat_id")
             .and_then(|v| v.as_str())
@@ -184,6 +191,7 @@ pub async fn deliver(
         channel_id: channel.id,
         idempotency_key: key.clone(),
         status: DeliveryStatus::Pending,
+        delivery_kind,
         data,
         created_at: now,
         updated_at: now,
@@ -365,7 +373,7 @@ pub async fn reconcile(
             )
         })?;
     let db = app.db.lock().await;
-    if let Ok(mut rows) = db.list_channel_deliveries(None) {
+    if let Ok(mut rows) = db.list_channel_deliveries_including_ephemeral(None) {
         if let Some(mut row) = rows
             .drain(..)
             .find(|item| item.data.get("intent_id").and_then(|v| v.as_str()) == Some(intent_id))
@@ -379,13 +387,20 @@ pub async fn reconcile(
 }
 
 pub async fn read(app: &App, channel: &Channel, query: ImReadQuery) -> Api<serde_json::Value> {
-    let credential = credentials(app, channel).await?;
-    let host = DeliveryHost::connect(&app.config.dir).await.map_err(|_| {
-        Failure(
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "delivery host unavailable".into(),
-        )
-    })?;
+    read_meta(app, channel, query)
+        .await
+        .map_err(|_| Failure(axum::http::StatusCode::BAD_GATEWAY, "IM read failed".into()))
+}
+
+pub(crate) async fn read_meta(
+    app: &App,
+    channel: &Channel,
+    query: ImReadQuery,
+) -> std::result::Result<serde_json::Value, String> {
+    let credential = credentials(app, channel).await.map_err(|e| e.1)?;
+    let host = DeliveryHost::connect(&app.config.dir)
+        .await
+        .map_err(|_| "delivery host unavailable".to_string())?;
     host.client()
         .read(ImReadCommand {
             credential,
@@ -393,5 +408,26 @@ pub async fn read(app: &App, channel: &Channel, query: ImReadQuery) -> Api<serde
             query,
         })
         .await
-        .map_err(|_| Failure(axum::http::StatusCode::BAD_GATEWAY, "IM read failed".into()))
+        .map_err(|err| workshop_channel::sanitize_error(&err.to_string()))
+}
+
+fn patch_card_meta(
+    db: &workshop_store::Store,
+    channel_id: workshop_core::ChannelId,
+    message_id: &str,
+) -> (Option<String>, Option<String>) {
+    if let Ok(Some(ev)) = db.find_ingress_by_external_id(channel_id, message_id) {
+        return (Some(ev.chat_id), ev.root_id);
+    }
+    let Ok(Some(live)) =
+        workshop_store::channel::live::find_live_status_by_message_id(db, channel_id, message_id)
+    else {
+        return (None, None);
+    };
+    let root = db
+        .get_ingress(live.ingress_id)
+        .ok()
+        .flatten()
+        .and_then(|ev| ev.root_id);
+    (Some(live.chat_id), root)
 }

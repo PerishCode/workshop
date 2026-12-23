@@ -15,13 +15,23 @@ struct ChannelItemRowView: View {
         return store.channelDispatches.first { $0.sourceIngressId == item.id }?.groupId
     }
 
+    private var canExpandStages: Bool {
+        entry.isFolded || !item.liveStages.isEmpty
+    }
+
+    private var stageDisclosureLabel: String? {
+        let count = item.resolvedLiveStagesCount
+        if count > 0 { return count == 1 ? "1 stage" : "\(count) stages" }
+        return entry.foldLabel
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             headerRow
             flagRow
             contentBody
             footerRow
-            if expanded && entry.isFolded { stageHistory }
+            if expanded && canExpandStages { stageHistory }
         }
         .padding(10)
         .background(ChannelStyle.itemBackgroundColor(item), in: RoundedRectangle(cornerRadius: 8))
@@ -40,11 +50,32 @@ struct ChannelItemRowView: View {
             Text(ChannelStyle.kindLabel(item))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(item.isSecurity ? Color.red : Color.primary)
-            Text("· \(item.authorLabel)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            authorLabelText
+            senderIdTag
             metaPills
             Spacer(minLength: 4)
+            stageCornerDisclosure
             timestampLabel
             modeSwitchButton
+        }
+    }
+
+    private var authorLabelText: some View {
+        Text("· \(item.authorLabel)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(item.senderSecondaryId ?? item.authorLabel)
+    }
+
+    @ViewBuilder
+    private var senderIdTag: some View {
+        if let senderId = item.senderSecondaryId {
+            Text(senderId)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .help("Sender ID: \(senderId)")
         }
     }
 
@@ -53,6 +84,16 @@ struct ChannelItemRowView: View {
         if let msgType = item.msgType, !msgType.isEmpty { pill(msgType, color: .secondary) }
         if let disp = item.disposition, !disp.isEmpty {
             pill(disp, color: disp == "quarantined" ? .orange : .secondary)
+        }
+        if let live = item.activeLiveStatus, let stage = live.trimmedStage {
+            pill(stage, color: .accentColor).help("Updated \(live.updatedAt)")
+        }
+    }
+
+    @ViewBuilder
+    private var stageCornerDisclosure: some View {
+        if item.isOutbound, let label = stageDisclosureLabel {
+            foldToggleButton(label)
         }
     }
 
@@ -121,14 +162,13 @@ struct ChannelItemRowView: View {
 
     @ViewBuilder
     private var footerRow: some View {
-        if entry.isFolded || resolvedDispatchGroupId != nil {
+        if resolvedDispatchGroupId != nil {
             footerButtons
         }
     }
 
     private var footerButtons: some View {
         HStack(spacing: 8) {
-            if let foldLabel = entry.foldLabel { foldToggleButton(foldLabel) }
             if let groupId = resolvedDispatchGroupId { dispatchButton(groupId) }
             Spacer()
         }
@@ -154,12 +194,33 @@ struct ChannelItemRowView: View {
 
     private var stageHistory: some View {
         VStack(alignment: .leading, spacing: 4) {
+            stageHistoryRows
+        }
+        .padding(.top, 4)
+        .padding(.leading, 10)
+    }
+
+    @ViewBuilder
+    private var stageHistoryRows: some View {
+        if !item.liveStages.isEmpty {
+            ForEach(Array(item.liveStages.enumerated()), id: \.offset) { index, stage in
+                stageTextRow(index: index + 1, text: stage)
+            }
+        } else {
             ForEach(Array(entry.stages.enumerated()), id: \.element.id) { index, stage in
                 stageRow(index: index + 1, stage: stage)
             }
         }
-        .padding(.top, 4)
-        .padding(.leading, 10)
+    }
+
+    private func stageTextRow(index: Int, text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("#\(index)").font(.caption2.monospaced()).foregroundStyle(.tertiary)
+            Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Spacer()
+        }
+        .padding(6)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
     }
 
     private func stageRow(index: Int, stage: ChannelTimelineItem) -> some View {

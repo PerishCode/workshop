@@ -53,6 +53,18 @@ pub struct DaemonStatus {
     pub connected_channels: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpgradeNotice {
+    pub group_id: GroupId,
+    pub agent_id: AgentId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_boot_id: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_sha: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub requested_at: time::OffsetDateTime,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handoff {
     pub agents: Vec<HandoffAgent>,
@@ -177,5 +189,18 @@ mod tests {
         assert_eq!(legacy_handoff.runtime_last_seq, None);
         assert!(!legacy_handoff.agents[0].inbox_reminded);
         assert_eq!(legacy_handoff.agents[0].inbox[0].waited_ms, None);
+
+        let notice = UpgradeNotice {
+            group_id: GroupId::new(),
+            agent_id: AgentId::new(),
+            from_boot_id: Some(uuid::Uuid::now_v7()),
+            target_sha: Some("abc1234".into()),
+            requested_at: time::OffsetDateTime::now_utc(),
+        };
+        let encoded_notice = serde_json::to_value(&notice).unwrap();
+        assert_eq!(
+            serde_json::from_value::<UpgradeNotice>(encoded_notice).unwrap(),
+            notice
+        );
     }
 }
