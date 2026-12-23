@@ -319,7 +319,7 @@ fn context_pruning_quota_dashboard_radar_requests() {
                 "0",
             ],
             vec![],
-            format!("GET /api/v1/groups/{gid}?posts_limit=0&turns_limit=0&slim=true"),
+            format!("GET /api/v1/groups/{gid}?posts_limit=0&turns_limit=0&full=false"),
         ),
         (
             vec!["group", "show", "--group", gid, "--brief"],
@@ -329,7 +329,7 @@ fn context_pruning_quota_dashboard_radar_requests() {
         (
             vec!["group", "show", "--group", gid],
             vec![],
-            format!("GET /api/v1/groups/{gid}?slim=true"),
+            format!("GET /api/v1/groups/{gid}?full=false"),
         ),
         (
             vec!["preferences", "show"],

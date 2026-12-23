@@ -15,6 +15,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var summary: String?
     public var sourceRef: String?
     public var rawPayloadJson: String?
+    public var rule: String?
     public var renderedText: String?
     public var riskFlags: [String]
     public var externalId: String?
@@ -23,6 +24,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var liveStagesCount: Int?
     public var liveStages: [String]
     public var activeLiveStatus: ActiveLiveStatus?
+    public var liveStatus: ChannelLiveStatus?
     public var createdAt: String?
 
     enum CodingKeys: String, CodingKey {
@@ -54,6 +56,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         case liveStagesCount
         case liveStages
         case activeLiveStatus
+        case liveStatus
         case createdAt
         case at
     }
@@ -73,6 +76,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         summary: String? = nil,
         sourceRef: String? = nil,
         rawPayloadJson: String? = nil,
+        rule: String? = nil,
         renderedText: String? = nil,
         riskFlags: [String] = [],
         externalId: String? = nil,
@@ -81,6 +85,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         liveStagesCount: Int? = nil,
         liveStages: [String] = [],
         activeLiveStatus: ActiveLiveStatus? = nil,
+        liveStatus: ChannelLiveStatus? = nil,
         createdAt: String? = nil
     ) {
         self.id = id
@@ -97,6 +102,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.summary = summary
         self.sourceRef = sourceRef
         self.rawPayloadJson = rawPayloadJson
+        self.rule = rule
         self.renderedText = renderedText
         self.riskFlags = riskFlags
         self.externalId = externalId
@@ -105,6 +111,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.liveStagesCount = liveStagesCount
         self.liveStages = liveStages
         self.activeLiveStatus = activeLiveStatus
+        self.liveStatus = liveStatus
         self.createdAt = createdAt
     }
 
@@ -142,6 +149,7 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         liveStagesCount = try c.decodeIfPresent(Int.self, forKey: .liveStagesCount)
         liveStages = (try? c.decodeIfPresent([String].self, forKey: .liveStages)) ?? []
         activeLiveStatus = try? c.decodeIfPresent(ActiveLiveStatus.self, forKey: .activeLiveStatus)
+        liveStatus = try? c.decodeIfPresent(ChannelLiveStatus.self, forKey: .liveStatus)
         let created = try c.decodeIfPresent(String.self, forKey: .createdAt)
         let at = try c.decodeIfPresent(String.self, forKey: .at)
         createdAt = created ?? at
@@ -171,10 +179,25 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(liveStagesCount, forKey: .liveStagesCount)
         if !liveStages.isEmpty { try c.encode(liveStages, forKey: .liveStages) }
         try c.encodeIfPresent(activeLiveStatus, forKey: .activeLiveStatus)
+        try c.encodeIfPresent(liveStatus, forKey: .liveStatus)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
     }
 
     public var isSecurity: Bool { kind.lowercased() == "security" }
+
+    public var securityRule: String? {
+        guard isSecurity, let raw = rawPayloadJson, let data = raw.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let rule = object["rule"] as? String
+        else { return nil }
+        return ChannelTimelineHelper.trimmed(rule) ?? self.rule
+    }
+
+    public var effectiveLiveStatus: ChannelLiveStatus? {
+        if let liveStatus, liveStatus.isActive || liveStatus.closed == true { return liveStatus }
+        guard let legacy = activeLiveStatus, let stage = legacy.trimmedStage else { return nil }
+        return ChannelLiveStatus(stage: stage, updatedAt: legacy.updatedAt)
+    }
 
     public var isOutbound: Bool {
         ["outbound", "delivery", "patch_card", "live_status"].contains(kind.lowercased())
@@ -215,6 +238,14 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
 }
 
 public enum ChannelJSON {
+    public static func rule(from raw: String?) -> String? {
+        guard let raw, let data = raw.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let rule = object["rule"] as? String
+        else { return nil }
+        return ChannelTimelineHelper.trimmed(rule)
+    }
+
     public static func decodeRaw<K: CodingKey>(
         from container: KeyedDecodingContainer<K>,
         forKey key: K
@@ -249,6 +280,14 @@ public enum ChannelJSON {
 }
 
 public enum ChannelTimelineHelper {
+    public static func elapsed(from value: String?, now: Date = .now) -> String? {
+        guard let value, let date = ISO8601DateFormatter().date(from: value) else { return nil }
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3600 { return "\(seconds / 60)m" }
+        return "\(seconds / 3600)h"
+    }
+
     public static func trimmed(_ value: String?) -> String? {
         guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil

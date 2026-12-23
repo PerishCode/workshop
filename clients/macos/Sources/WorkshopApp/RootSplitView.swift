@@ -42,7 +42,20 @@ struct RootSplitView: View {
         if store.workspaceMode == .channels {
             ChannelTimelineView()
         } else {
-            StreamWorkspaceView()
+            groupsDetail
+        }
+    }
+
+    private var groupsDetail: some View {
+        StreamWorkspaceView()
+            .navigationTitle(store.detail?.group.title ?? "Groups")
+            .overlay(alignment: .top) { loadingBadge }
+    }
+
+    @ViewBuilder
+    private var loadingBadge: some View {
+        if store.groupLoading {
+            ProgressView().controlSize(.small).padding(.top, 6)
         }
     }
 
@@ -67,8 +80,18 @@ struct RootSplitView: View {
             component: "channels.mode",
             scope: "channels",
             role: "switcher",
-            label: "Workspace mode"
+            label: "Workspace mode",
+            actions: [
+                "select": { value in switchMode(value == "channels" ? .channels : .groups) },
+                "toggle": { _ in switchMode(store.workspaceMode == .channels ? .groups : .channels) },
+                "channels": { _ in switchMode(.channels) },
+                "groups": { _ in switchMode(.groups) },
+            ]
         )
+    }
+
+    private func switchMode(_ next: WorkspaceMode) {
+        Task { await store.setWorkspaceMode(next) }
     }
 
     private var modeBinding: Binding<WorkspaceMode> {

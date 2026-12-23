@@ -187,7 +187,41 @@ fn status(data: &Value) -> Result<Value> {
     let title = text(data, "title")?;
     let stage = text(data, "stage")?;
     let stages = array(data, "stages")?;
-    let mut elements = vec![markdown(format!("**Current stage**\n{stage}"))];
+    let heading = data
+        .get("heading")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("当前进度");
+    let mut meta = Vec::new();
+    if let Some(eta) = data
+        .get("eta")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        meta.push(format!("预计耗时：{eta}"));
+    }
+    if let Some(updated) = data
+        .get("updated_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        meta.push(format!("{updated} 更新"));
+    }
+    let mut header = format!("**{heading}**\n{stage}");
+    if !meta.is_empty() {
+        header.push_str(&format!(" · {}", meta.join(" · ")));
+    }
+    if let Some(subtitle) = data
+        .get("subtitle")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        header.push_str(&format!("\n{subtitle}"));
+    }
+    let mut elements = vec![markdown(header)];
     for item in stages {
         let label = item
             .get("label")
@@ -211,11 +245,13 @@ fn status(data: &Value) -> Result<Value> {
         let at = item
             .get("at")
             .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
             .map(|v| format!(" · {v}"))
             .unwrap_or_default();
         let detail = item
             .get("detail")
             .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
             .map(|v| format!("\n{v}"))
             .unwrap_or_default();
         elements.push(markdown(format!("{icon} **{label}**{at}{detail}")));

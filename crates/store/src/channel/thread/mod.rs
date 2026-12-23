@@ -171,6 +171,18 @@ fn latest_stage_label(live: &LiveStatus) -> Option<String> {
     live.stages.last().map(|s| s.label.clone())
 }
 
+fn to_thread_live_status(live: &LiveStatus) -> workshop_core::ThreadLiveStatus {
+    let latest = live.stages.last();
+    let label = latest.map(|s| s.label.clone());
+    workshop_core::ThreadLiveStatus {
+        closed: live.closed,
+        stage: label.clone(),
+        label,
+        eta: latest.and_then(|s| s.eta.clone()),
+        updated_at: (!live.updated_at.is_empty()).then(|| live.updated_at.clone()),
+    }
+}
+
 fn bump_severity(current: &mut Option<ChannelSecuritySeverity>, severity: ChannelSecuritySeverity) {
     *current = Some(match *current {
         Some(existing) => existing.max(severity),

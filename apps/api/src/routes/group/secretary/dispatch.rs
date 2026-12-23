@@ -115,13 +115,7 @@ pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<D
     if let Some(ingress_id) = item.source_ingress_id {
         let owned = app.clone();
         tokio::spawn(async move {
-            crate::bridge::channel::ack::advance_live(
-                &owned,
-                ingress_id,
-                "Dispatched to specialist group",
-                None,
-            )
-            .await;
+            crate::bridge::channel::ack::callback::on_dispatch_delivered(&owned, ingress_id).await;
         });
     }
     Ok(item)
@@ -376,6 +370,21 @@ fn enqueue_dispatch_post(app: &App, igid: GroupId, post: &Post, aids: &[AgentId]
     }
 }
 
+fn collect_callbacks(
+    open: &[Dispatch],
+) -> Vec<crate::bridge::channel::ack::callback::CallbackItem> {
+    open.iter()
+        .filter_map(|d| {
+            let ingress_id = d.source_ingress_id?;
+            Some(crate::bridge::channel::ack::callback::CallbackItem {
+                dispatch_id: d.id,
+                ingress_id,
+                interaction_id: None,
+            })
+        })
+        .collect()
+}
+
 pub(crate) async fn notify_completed(
     app: &App,
     target_group_id: GroupId,
@@ -386,6 +395,7 @@ pub(crate) async fn notify_completed(
     skip_target: Option<(GroupId, AgentId)>,
 ) -> Api<bool> {
     let mut wake_ids = Vec::new();
+    let callback_items: Vec<crate::bridge::channel::ack::callback::CallbackItem>;
     {
         let mut db = app.db.lock().await;
         let open: Vec<Dispatch> = db
@@ -396,6 +406,7 @@ pub(crate) async fn notify_completed(
         if open.is_empty() {
             return Ok(false);
         }
+        callback_items = collect_callbacks(&open);
         let title = db
             .get_group(target_group_id)?
             .map(|g| g.title)
@@ -424,11 +435,21 @@ pub(crate) async fn notify_completed(
             wake_ids.extend(aids);
         }
     }
-    for aid in wake_ids {
+    for aid in wake_ids.iter().copied() {
         let owned = app.clone();
         tokio::spawn(async move {
             inbox::flush(&owned, aid).await;
         });
+    }
+    if !callback_items.is_empty() {
+        crate::bridge::channel::ack::callback::on_dispatch_callback(
+            app,
+            callback_items,
+            kind,
+            summary,
+            &wake_ids,
+        )
+        .await;
     }
     Ok(true)
 }

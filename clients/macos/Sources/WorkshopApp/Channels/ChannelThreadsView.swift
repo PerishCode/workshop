@@ -172,8 +172,8 @@ struct ChannelThreadsView: View {
 
     private func threadBadges(_ thread: ChannelThreadSummary) -> some View {
         HStack(spacing: 4) {
-            if let stage = thread.trimmedActiveLiveStage {
-                badge(stage, color: .accentColor)
+            if let live = thread.effectiveLiveStatus, live.isActive, let title = live.title {
+                liveBadge(live, title: title)
             }
             if let sevText = ChannelStyle.severityBadgeText(thread) {
                 let key = thread.isBlocked ? "blocked" : thread.highestSeverity
@@ -188,6 +188,24 @@ struct ChannelThreadsView: View {
                 badge("Quarantined", color: .orange)
             }
         }
+    }
+
+    private func liveBadge(_ live: ChannelLiveStatus, title: String) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+            Text(liveText(title, live: live))
+        }
+        .font(.caption2)
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1)
+        .background(Color.accentColor.opacity(0.14), in: Capsule())
+        .workshopAnchor(component: "channels.liveBadge", scope: "channels", role: "status")
+    }
+
+    private func liveText(_ title: String, live: ChannelLiveStatus) -> String {
+        [title, live.eta, ChannelTimelineHelper.elapsed(from: live.updatedAt)].compactMap { $0 }.joined(
+            separator: " · ")
     }
 
     private func badge(_ text: String, color: Color) -> some View {

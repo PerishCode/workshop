@@ -304,13 +304,13 @@ fn positional_ids_match_legacy_flags() {
     let s = dir.path();
     let env_a = [("WORKSHOP_GROUP_ID", GA)];
     run_ok(s, &origin, &env_a, &["group", "show"]);
-    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GA}?slim=true"));
+    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GA}?full=false"));
     run_ok(s, &origin, &env_a, &["group", "show", GB]);
-    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?slim=true"));
+    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?full=false"));
     run_ok(s, &origin, &env_a, &["group", "show", "--group", GB]);
-    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?slim=true"));
+    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?full=false"));
     run_ok(s, &origin, &[], &["group", "show", "--id", GB]);
-    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?slim=true"));
+    assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?full=false"));
     run_ok(s, &origin, &[], &["group", "show", GB, "--full"]);
     assert_eq!(last(&log).0, format!("GET /api/v1/groups/{GB}?full=true"));
     run_ok(
@@ -321,7 +321,7 @@ fn positional_ids_match_legacy_flags() {
     );
     assert_eq!(
         last(&log).0,
-        format!("GET /api/v1/groups/{GB}?include_materials=true&slim=true")
+        format!("GET /api/v1/groups/{GB}?include_materials=true&full=false")
     );
     run_ok(
         s,

@@ -30,9 +30,11 @@ struct WorkshopApp: App {
     }
 
     private func configureBridge() {
-        bridge.configure(store: store, anchors: anchors) { snapshot in
-            NSHostingView(rootView: RootSplitView().environmentObject(snapshot).environmentObject(anchors))
-        }
+        bridge.configure(store: store, anchors: anchors, stageFactory: Self.snapshotView)
         bridge.start()
+    }
+
+    private static func snapshotView(_ snapshot: WorkbenchStore) -> NSView {
+        NSHostingView(rootView: RootSplitView().environmentObject(snapshot).environmentObject(AnchorRegistry()))
     }
 }

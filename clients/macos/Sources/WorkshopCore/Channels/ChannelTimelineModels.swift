@@ -22,6 +22,7 @@ public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
     public var summary: String?
     public var sourceRef: String?
     public var rawPayloadJson: String?
+    public var rule: String?
     public var createdAt: String?
 
     enum CodingKeys: String, CodingKey {
@@ -68,7 +69,9 @@ public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         sourceRef = try c.decodeIfPresent(String.self, forKey: .sourceRef)
         let raw = ChannelJSON.decodeRaw(from: c, forKey: .rawPayloadJson)
-        rawPayloadJson = raw ?? ChannelJSON.decodeRaw(from: c, forKey: .detailJson)
+        let detail = ChannelJSON.decodeRaw(from: c, forKey: .detailJson)
+        rawPayloadJson = raw ?? detail
+        rule = ChannelJSON.rule(from: detail ?? raw)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
     }
 
@@ -81,6 +84,7 @@ public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(summary, forKey: .summary)
         try c.encodeIfPresent(sourceRef, forKey: .sourceRef)
         try c.encodeIfPresent(rawPayloadJson, forKey: .rawPayloadJson)
+        try c.encodeIfPresent(rule, forKey: .detailJson)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
     }
 
@@ -94,6 +98,7 @@ public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
             summary: summary,
             sourceRef: sourceRef,
             rawPayloadJson: rawPayloadJson,
+            rule: rule,
             renderedText: summary ?? code ?? eventKind ?? "Security event",
             createdAt: createdAt
         )

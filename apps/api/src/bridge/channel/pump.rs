@@ -180,7 +180,11 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             let sev = scan.severity.unwrap_or(ChannelSecuritySeverity::Warning);
             let code = risk_flags[0].clone();
             let summary = format!("Inbound risk detected: {code}");
-            let detail = serde_json::json!({"flags": risk_flags, "msg_type": event.msg_type});
+            let mut detail = serde_json::json!({"flags": risk_flags, "msg_type": event.msg_type});
+            if !scan.rules.is_empty() {
+                detail["rules"] = serde_json::json!(scan.rules);
+                detail["rule"] = serde_json::json!(scan.rules[0]);
+            }
             let sec = super::alert::make_security_event(
                 channel.id,
                 Some(event.chat_id.clone()),
@@ -223,9 +227,6 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     };
     let (mut channel, mut event, mut routes, rules, breaker) = prepared;
     super::ack::resolve::on_ingress(app, &channel, &mut event).await;
-    if let Some(sec) = red_light_event {
-        super::alert::red_light(app, &channel, &sec).await;
-    }
     for route in routes
         .iter_mut()
         .filter(|route| route.feed_mode == FeedMode::BufferOnly)
@@ -293,6 +294,9 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     let static_payload = decision.static_payload();
     let label = decision_label(&decision);
     if matches!(decision, AdmissionDecision::AllowWake { .. }) {
+        if let Some(sec) = red_light_event {
+            super::alert::red_light(app, &channel, &sec).await;
+        }
         super::burst::dispatch(app, &channel, &mut event, &routes).await?;
     }
     {

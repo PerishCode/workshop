@@ -172,15 +172,22 @@ fn flatten_emotion(node: &Value) -> String {
     }
 }
 
+fn card_text_of(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    if let Some(s) = non_empty_str(Some(value)) {
+        return Some(s);
+    }
+    for key in ["content", "text", "plain_text", "lark_md"] {
+        if let Some(s) = non_empty_str(value.get(key)) {
+            return Some(s);
+        }
+    }
+    None
+}
+
 fn flatten_card(card: &Value) -> String {
     let mut parts = Vec::new();
-    let title = card
-        .pointer("/header/title/content")
-        .or_else(|| card.pointer("/header/title"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(title) = title {
+    if let Some(title) = card_text_of(card.pointer("/header/title")) {
         parts.push(format!("# {title}"));
     }
     if let Some(elements) = card
@@ -202,34 +209,38 @@ fn flatten_card(card: &Value) -> String {
 fn collect_card_element(el: &Value, parts: &mut Vec<String>) {
     let tag = el.get("tag").and_then(Value::as_str).unwrap_or("");
     match tag {
-        "markdown" => push_if_non_empty(parts, el.get("content")),
-        "plain_text" | "lark_md" => {
-            push_if_non_empty(parts, el.get("content").or_else(|| el.get("text")))
+        "markdown" | "plain_text" | "lark_md" => {
+            push_if_non_empty(parts, el.get("content").or_else(|| el.get("text")));
         }
         "div" => collect_div(el, parts),
+        "collapsible_panel" => {
+            if let Some(title) = card_text_of(el.pointer("/header/title")) {
+                parts.push(title);
+            }
+            collect_nested(el, parts);
+        }
         "note" | "action" | "column_set" | "column" | "interactive_container" => {
             collect_nested(el, parts);
         }
         "button" => {
-            if let Some(label) = el
-                .pointer("/text/content")
-                .or_else(|| el.get("text"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(label) = card_text_of(el.get("text")) {
                 parts.push(format!("[button: {label}]"));
             }
         }
+        "img" | "image" | "hr" | "config" => {}
         _ => collect_nested(el, parts),
     }
 }
 
 fn collect_div(el: &Value, parts: &mut Vec<String>) {
-    push_if_non_empty(parts, el.pointer("/text/content"));
+    if let Some(text) = card_text_of(el.get("text")) {
+        parts.push(text);
+    }
     if let Some(fields) = el.get("fields").and_then(Value::as_array) {
         for field in fields {
-            push_if_non_empty(parts, field.pointer("/text/content"));
+            if let Some(text) = card_text_of(field.get("text")) {
+                parts.push(text);
+            }
         }
     }
 }

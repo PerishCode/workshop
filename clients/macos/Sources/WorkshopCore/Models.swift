@@ -1,6 +1,6 @@
 import Foundation
 
-public struct GroupSummary: Codable, Sendable, Identifiable {
+public struct GroupSummary: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var title: String
     public var goal: String?
@@ -8,7 +8,7 @@ public struct GroupSummary: Codable, Sendable, Identifiable {
     public var parentId: String?
 }
 
-public struct AgentRecord: Codable, Sendable, Identifiable {
+public struct AgentRecord: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var groupId: String
     public var name: String
@@ -25,7 +25,7 @@ public struct AgentRecord: Codable, Sendable, Identifiable {
     public var isRetired: Bool { retiredAt != nil }
 }
 
-public struct BoardPost: Codable, Sendable, Identifiable {
+public struct BoardPost: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var seq: Int64?
     public var groupId: String
@@ -35,7 +35,7 @@ public struct BoardPost: Codable, Sendable, Identifiable {
     public var createdAt: String?
 }
 
-public struct TurnRecord: Codable, Sendable, Identifiable {
+public struct TurnRecord: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public var groupId: String
     public var agentId: String?
@@ -225,11 +225,26 @@ public struct InteractionRecord: Codable, Sendable, Identifiable {
     }
 }
 
-public struct GroupDetail: Codable, Sendable {
+public struct GroupDetail: Codable, Sendable, Equatable {
     public var group: GroupSummary
     public var agents: [AgentRecord]
     public var posts: [BoardPost]
     public var turns: [TurnRecord]
+
+    public init(group: GroupSummary, agents: [AgentRecord] = [], posts: [BoardPost] = [], turns: [TurnRecord] = []) {
+        self.group = group
+        self.agents = agents
+        self.posts = posts
+        self.turns = turns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        group = try container.decode(GroupSummary.self, forKey: .group)
+        agents = try container.decodeIfPresent([AgentRecord].self, forKey: .agents) ?? []
+        posts = try container.decodeIfPresent([BoardPost].self, forKey: .posts) ?? []
+        turns = try container.decodeIfPresent([TurnRecord].self, forKey: .turns) ?? []
+    }
 }
 
 public struct EventPayload: Codable, Sendable {
@@ -316,64 +331,12 @@ public struct FeedbackResponse: Codable, Sendable {
 public struct DaemonHealth: Codable, Sendable {
     public var status: String?
     public var version: String?
-}
-
-public enum ComposerContext {
-    public static func repoBasename(from raw: String?) -> String? {
-        guard let raw else { return nil }
-        let parts =
-            raw
-            .split(whereSeparator: { $0 == "/" || $0 == "\\" })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return parts.last
-    }
-
-    public static func scopeLabel(
-        repoRoot: String? = nil,
-        worktreePath: String? = nil,
-        cwd: String? = nil,
-        isSecretary: Bool = false
-    ) -> String {
-        if isSecretary {
-            return "Global Secretary"
-        }
-        for candidate in [repoRoot, worktreePath, cwd] {
-            if let name = repoBasename(from: candidate) {
-                return name
-            }
-        }
-        return "Global Secretary"
-    }
-
-    public static func placeholder(
-        groupTitle: String?,
-        agentName: String?,
-        mode: String = "agent",
-        isSteer: Bool = false
-    ) -> String {
-        let group = trimmed(groupTitle)
-        let agent = trimmed(agentName)
-        if mode == "board" {
-            if let group { return "Message \(group)" }
-            return "Post to board"
-        }
-        let target: String? =
-            switch (group, agent) {
-            case (let g?, let a?): "\(g) · \(a)"
-            case (nil, let a?): a
-            case (let g?, nil): g
-            case (nil, nil): nil
-            }
-        if let target {
-            return isSteer ? "Steer \(target)" : "Message \(target)"
-        }
-        return isSteer ? "Steer active turn" : "Prompt agent"
-    }
-
-    private static func trimmed(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return clean.isEmpty ? nil : clean
+    public var bootId: String?
+    public var eventSeq: Int64?
+    public init(status: String? = nil, version: String? = nil, bootId: String? = nil, eventSeq: Int64? = nil) {
+        self.status = status
+        self.version = version
+        self.bootId = bootId
+        self.eventSeq = eventSeq
     }
 }

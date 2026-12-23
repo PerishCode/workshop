@@ -405,3 +405,58 @@ fn card_templates_reject_unknown_and_missing_fields() {
     assert!(render_card_template("unknown", &json!({})).is_err());
     assert!(render_card_template("status", &json!({"title":"x"})).is_err());
 }
+
+#[test]
+fn flattens_interactive_cards_v1_and_v2() {
+    let v1 = json!({
+        "config": {"wide_screen_mode": true},
+        "header": {"title": {"tag": "plain_text", "content": "Legacy Report"}},
+        "elements": [
+            {"tag": "div", "text": {"tag": "lark_md", "content": "Summary line"}, "fields": [{"text": {"tag": "plain_text", "content": "Owner: team-a"}}]},
+            {"tag": "markdown", "content": "Markdown body"},
+            {"tag": "note", "elements": [{"tag": "plain_text", "content": "Footnote text"}]},
+            {"tag": "column_set", "columns": [{"tag": "column", "elements": [{"tag": "plain_text", "content": "Col cell"}]}]},
+            {"tag": "action", "actions": [{"tag": "button", "text": {"tag": "plain_text", "content": "Open"}}]},
+            {"tag": "img", "img_key": "img_v3_029a_abc123def456ghi789"}
+        ]
+    });
+    let out1 = workshop_channel::flatten_message("interactive", &v1.to_string());
+    assert_ne!(out1, "[card]");
+    assert!(out1.contains("Legacy Report"), "{out1}");
+    assert!(out1.contains("Summary line"), "{out1}");
+    assert!(out1.contains("Owner: team-a"), "{out1}");
+    assert!(out1.contains("Markdown body"), "{out1}");
+    assert!(out1.contains("Footnote text"), "{out1}");
+    assert!(out1.contains("Col cell"), "{out1}");
+    assert!(out1.contains("[button: Open]"), "{out1}");
+    assert!(!out1.contains("img_v3_029a_"), "{out1}");
+
+    let panel = json!({
+        "tag": "collapsible_panel",
+        "header": {"title": {"tag": "plain_text", "content": "Details"}},
+        "elements": [{"tag": "markdown", "content": "Nested detail text"}]
+    });
+    let v2 = json!({
+        "schema": "2.0",
+        "config": {"summary": {"content": "ignored"}},
+        "header": {"title": {"tag": "plain_text", "content": "Release Digest"}},
+        "body": {
+            "elements": [
+                {"tag": "markdown", "content": "All checks passed"},
+                panel
+            ]
+        }
+    });
+    let out2 = workshop_channel::flatten_message("interactive", &v2.to_string());
+    assert_ne!(out2, "[card]");
+    assert!(out2.contains("Release Digest"), "{out2}");
+    assert!(out2.contains("All checks passed"), "{out2}");
+    assert!(out2.contains("Details"), "{out2}");
+    assert!(out2.contains("Nested detail text"), "{out2}");
+
+    let empty = json!({"config": {"update_multi": true}, "body": {"elements": [{"tag": "img", "img_key": "img_v3_empty"}]}});
+    assert_eq!(
+        workshop_channel::flatten_message("interactive", &empty.to_string()),
+        "[card]"
+    );
+}

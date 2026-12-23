@@ -1,6 +1,7 @@
 use super::{
     Maps, build_maps, bump_severity, delivery_chat, delivery_text, draft_chat, draft_intent_set,
-    draft_text, format_cursor, latest_stage_label, parse_cursor, truncate_preview,
+    draft_text, format_cursor, latest_stage_label, parse_cursor, to_thread_live_status,
+    truncate_preview,
 };
 use crate::{Result, Store, channel::live};
 use std::collections::{HashMap, HashSet};
@@ -192,7 +193,34 @@ fn open_live_by_chat(lives: &[live::LiveStatus]) -> HashMap<String, String> {
         .collect()
 }
 
-fn to_summary(b: Bucket, maps: &Maps, active_live: &HashMap<String, String>) -> ThreadSummary {
+fn is_newer_live(candidate: &live::LiveStatus, existing: &live::LiveStatus) -> bool {
+    (!candidate.closed, candidate.updated_at.as_str())
+        > (!existing.closed, existing.updated_at.as_str())
+}
+
+fn latest_live_by_chat(
+    lives: &[live::LiveStatus],
+) -> HashMap<String, workshop_core::ThreadLiveStatus> {
+    let mut best: HashMap<String, &live::LiveStatus> = HashMap::new();
+    for item in lives {
+        let replace = best
+            .get(&item.chat_id)
+            .is_none_or(|existing| is_newer_live(item, existing));
+        if replace {
+            best.insert(item.chat_id.clone(), item);
+        }
+    }
+    best.into_iter()
+        .map(|(chat, item)| (chat, to_thread_live_status(item)))
+        .collect()
+}
+
+fn to_summary(
+    b: Bucket,
+    maps: &Maps,
+    active_live: &HashMap<String, String>,
+    live_map: &HashMap<String, workshop_core::ThreadLiveStatus>,
+) -> ThreadSummary {
     let cached = maps.chats.get(&b.chat_id);
     let chat_type = cached
         .and_then(|c| c.chat_type.clone())
@@ -217,6 +245,7 @@ fn to_summary(b: Bucket, maps: &Maps, active_live: &HashMap<String, String>) -> 
         _ => None,
     };
     let active_live_stage = active_live.get(&b.chat_id).cloned();
+    let live_status = live_map.get(&b.chat_id).cloned();
     ThreadSummary {
         chat_id: b.chat_id,
         thread_id: b.thread_id,
@@ -237,6 +266,7 @@ fn to_summary(b: Bucket, maps: &Maps, active_live: &HashMap<String, String>) -> 
         peer_name,
         peer_open_id,
         active_live_stage,
+        live_status,
     }
 }
 
@@ -252,6 +282,7 @@ impl Store {
         let ingress = self.list_ingress_filtered(Some(channel), None, filter_chat, None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
         let active_live = open_live_by_chat(&lives);
+        let live_map = latest_live_by_chat(&lives);
         let chats = self.list_channel_chats(channel)?;
         let identities = self.list_channel_identities(channel)?;
         let maps = build_maps(&ingress, lives, chats, identities);
@@ -279,7 +310,7 @@ impl Store {
         let mut rows: Vec<ThreadSummary> = buckets
             .into_values()
             .filter(|b| filter_chat.is_none_or(|c| b.chat_id == c))
-            .map(|b| to_summary(b, &maps, &active_live))
+            .map(|b| to_summary(b, &maps, &active_live, &live_map))
             .collect();
         rows.sort_by(|a, b| {
             b.last_at

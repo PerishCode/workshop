@@ -30,7 +30,7 @@ Pass `--card-template` and either `--template-data` or `--template-data-file` to
 
 Templates render Card JSON 2.0 with a root header and a root body. Details and evidence use a collapsed panel.
 
-Routes with `--live-status` open a zero-token status card for routed wake events. Advance it with `workshop channel im status CHANNEL --ingress ID --stage "Awaiting confirmation"` and pass `--source-ingress ID` to secretary dispatches. Use `--overwrite-ingress ID` on `im send`, `im reply`, or `draft create` to morph the open card into the final response.
+Routes with `--live-status` open a zero-token status card (`处理进度`) for routed wake events with default Chinese stages (`已收到，正在读取上下文` -> `正在核实问题与关联信息` -> `已转交专项组深入排查` -> `内部核查已完成，正在等待确认`) and a local-time `HH:MM 更新` stamp. Advance it with `workshop channel im progress --ingress ID --label "正在核查关联记录" [--eta "2~3 分钟"] [--channel CHANNEL]` (also supports legacy `workshop channel im status CHANNEL --ingress ID --stage "..."`) and pass `--source-ingress ID` to secretary dispatches so specialist completion and hierarchical approvals sync progress and wake the responsible envoy. Use `--overwrite-ingress ID` on `im send`, `im reply`, or `draft create` to morph the open card into the final response.
 
 ## P-93 delivery controls
 

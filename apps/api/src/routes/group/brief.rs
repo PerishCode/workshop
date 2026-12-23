@@ -53,37 +53,50 @@ pub(super) fn show(
     id: GroupId,
     posts_limit: Option<usize>,
     turns_limit: Option<usize>,
+    include_material_refs: bool,
+    compact: bool,
 ) -> Api {
     let group = db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    let posts = db.list_posts_page(id, None, None, posts_limit.unwrap_or(5).min(200))?;
-    let turns = db.list_turns_page(id, None, None, None, turns_limit.unwrap_or(3).min(100))?;
+    let posts = db.list_posts_page(id, None, None, posts_limit.unwrap_or(5).min(5))?;
+    let turns = db.list_turns_page(id, None, None, None, turns_limit.unwrap_or(3).min(3))?;
     let all = db.list_agents(id)?;
     let total_agents = all.len();
+    let active_agents = all.iter().filter(|a| !a.is_retired()).count();
     let agents: Vec<Value> = all
         .into_iter()
         .filter(|a| !a.is_retired())
+        .take(5)
         .map(|a| {
-            json!({"id":a.id,"name":a.name,"harness":a.harness,"model":a.model,"tier":a.tier,"turn_state":a.turn_state,"active_lease":a.active_lease,"tags":a.tags,"branch":a.branch,"cwd":a.cwd})
+            json!({"id":a.id,"name":line(&a.name, 48),"model":line(&a.model, 48),"tier":a.tier,"turn_state":a.turn_state,"tags":a.tags.iter().take(8).map(|tag| line(tag, 32)).collect::<Vec<_>>()})
         })
         .collect();
-    let tasks: Vec<Value> = db
-        .list_tasks(id)?
-        .into_iter()
+    let all_tasks = db.list_tasks(id)?;
+    let total_tasks = all_tasks.len();
+    let open_tasks = all_tasks.iter().filter(|t| t.status.is_open_work()).count();
+    let tasks: Vec<Value> = all_tasks
+        .iter()
         .filter(|t| t.status.is_open_work())
+        .take(5)
         .map(|t| {
-            json!({"id":t.id,"title":t.title,"kind":t.kind,"status":t.status,"phase":t.phase,"progress":t.progress,"assignee_agent_id":t.assignee_agent_id,"item_id":t.item_id,"updated_at":stamp(t.updated_at)})
+            json!({"id":t.id,"title":line(&t.title, 64),"status":t.status,"assignee_id":t.assignee_agent_id})
         })
         .collect();
-    let children: Vec<Value> = db
-        .list_child_groups(id)?
+    let all_children = db.list_child_groups(id)?;
+    let children: Vec<Value> = all_children
+        .iter()
+        .take(5)
         .into_iter()
-        .map(|c| json!({"id":c.id,"title":c.title,"status":c.status,"retired_at":c.retired_at.map(stamp)}))
+        .map(|c| json!({"id":c.id,"title":line(&c.title, 64)}))
         .collect();
     let posts_out: Vec<Value> = posts
         .items
         .iter()
         .map(|p| {
-            json!({"seq":p.seq,"id":p.id,"author_label":p.author_label,"origin":p.origin,"mentions":p.mentions,"created_at":stamp(p.created_at),"body":line(&p.body, 200)})
+            let mut post = json!({"seq":p.seq,"author_label":line(&p.author_label, 48),"preview":line(&p.body, 100)});
+            if !include_material_refs {
+                post["body"] = json!(line(&p.body, 200));
+            }
+            post
         })
         .collect();
     let turns_out: Vec<Value> = turns
@@ -94,26 +107,56 @@ pub(super) fn show(
         })
         .collect();
     let sync = charter::group_sync(db, &group, db.get_charter()?.rev)?;
+    let materials = db.list_materials(id)?;
+    let items = db.list_items(id)?;
+    let open_items = items
+        .iter()
+        .filter(|i| i.lane != workshop_core::ItemLane::Done)
+        .count();
+    let open_materials = materials.len();
+    let material_refs: Vec<Value> = materials
+        .iter()
+        .rev()
+        .take(5)
+        .map(|m| json!({"id":m.id,"name":line(&m.name, 48),"kind":m.kind,"version":m.version}))
+        .collect();
+    let post_count = db.list_posts(id, 0)?.len();
+    let turn_count = db.list_turns(Some(id))?.len();
     let counts = json!({
-        "active_agents": agents.len(),
+        "children": all_children.len(),
+        "agents_total": total_agents,
+        "active_agents": active_agents,
         "total_agents": total_agents,
-        "open_tasks": tasks.len(),
-        "materials": db.list_materials(id)?.len(),
+        "agents_active": active_agents,
+        "tasks_total": total_tasks,
+        "tasks_open": open_tasks,
+        "items_total": items.len(),
+        "items_open": open_items,
+        "materials_total": open_materials,
+        "posts_total": post_count,
+        "turns_total": turn_count,
+        "open_tasks": open_tasks,
+        "materials": open_materials,
         "in_sync_leases": sync.in_sync,
         "stale_leases": sync.stale,
         "detached_agents": sync.detached,
     });
     let last_human_at = db.group_last_human_at(id)?.map(stamp);
-    Ok(Json(json!({
+    let mut response = json!({
         "brief": true,
-        "group": {"id":group.id,"title":group.title,"goal":group.goal,"scope":group.scope,"bylaws_rev":group.bylaws_rev,"labels":group.labels,"status":group.status,"parent_group_id":group.parent_group_id,"leader_agent_id":group.leader_agent_id,"retired_at":group.retired_at.map(stamp),"hint_interval_mins":group.hint_interval_mins,"hint_muted":group.hint_muted,"updated_at":stamp(group.updated_at),"last_human_at":last_human_at},
+        "group": {"id":group.id,"title":line(&group.title, 80),"kind":group.status,"parent_group_id":group.parent_group_id,"leader_agent_id":group.leader_agent_id,"charter_rev":db.get_charter()?.rev,"bylaws_rev":group.bylaws_rev,"labels":group.labels,"scope":group.scope.as_deref().map(|v| if compact { line(v, 120) } else { v.to_string() }),"scope_bytes":group.scope.as_deref().map_or(0, str::len),"last_human_at":last_human_at,"created_at":stamp(group.created_at),"retired_at":group.retired_at.map(stamp),"goal":group.goal.as_deref().map(|v| if compact { line(v, 120) } else { v.to_string() }),"goal_preview":group.goal.as_deref().map(|v| line(v, 120)),"goal_bytes":group.goal.as_deref().map_or(0, str::len),"charter_bytes":db.get_charter()?.body.len(),"bylaws_bytes":group.goal.as_deref().map_or(0, str::len)},
         "children": children,
         "agents": agents,
         "tasks": tasks,
+        "materials": material_refs,
         "posts": posts_out,
         "turns": turns_out,
         "posts_has_older": posts.has_older,
         "turns_has_older": turns.has_older,
         "counts": counts,
-    })))
+    });
+    if !include_material_refs {
+        response.as_object_mut().unwrap().remove("materials");
+    }
+    Ok(Json(response))
 }

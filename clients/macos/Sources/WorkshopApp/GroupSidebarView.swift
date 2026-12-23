@@ -5,46 +5,73 @@ struct GroupSidebarView: View {
     @EnvironmentObject private var store: WorkbenchStore
 
     var body: some View {
-        List {
-            ForEach(store.groups) { group in
-                groupRow(group)
+        List(selection: groupSelection) {
+            ForEach(store.groups, content: groupSection)
+        }
+        .navigationTitle("Groups")
+        .workshopAnchor(component: "sidebar.root", scope: "sidebar", role: "sidebar")
+    }
+
+    private func groupSection(_ group: GroupSummary) -> some View {
+        Section {
+            groupRow(group)
+            if store.selectedGroupId == group.id { agentRows }
+        }
+    }
+
+    private var groupSelection: Binding<String?> {
+        Binding(
+            get: { store.selectedGroupId },
+            set: { next in
+                guard let next else { return }
+                store.activateGroup(next)
             }
-        }.navigationTitle("Groups").workshopAnchor(component: "sidebar.root", scope: "sidebar", role: "sidebar")
+        )
     }
 
     private func groupRow(_ group: GroupSummary) -> some View {
-        Section {
-            Button {
-                Task { await store.selectGroup(group.id) }
-            } label: {
-                groupLabel(group)
-
-            }.buttonStyle(.plain).workshopAnchor(
-                component: "GroupSidebarView", scope: "group", id: group.id, meta: ["title": group.title])
-            if store.selectedGroupId == group.id { agentRows }
-        }.workshopAnchor(component: "sidebar.groups", scope: "sidebar", role: "groups")
+        let count = store.unread[group.id, default: 0]
+        return HStack(spacing: 6) {
+            Text(group.title)
+                .fontWeight(store.selectedGroupId == group.id ? .semibold : .regular)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            unreadLabel(count)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .tag(group.id)
+        .workshopAnchor(
+            component: "GroupSidebarView",
+            scope: "group",
+            id: group.id,
+            meta: ["title": group.title],
+            role: "row",
+            label: group.title,
+            actions: ["select": { _ in store.activateGroup(group.id) }]
+        )
     }
 
-    private func groupLabel(_ group: GroupSummary) -> some View {
-        HStack {
-            Text(group.title)
-            Spacer()
-            Text("\(store.unread[group.id, default: 0])").badge(store.unread[group.id, default: 0])
-        }.workshopAnchor(component: "sidebar.agents", scope: "sidebar", role: "agents")
+    @ViewBuilder
+    private func unreadLabel(_ count: Int) -> some View {
+        if count > 0 {
+            Text("\(count)").font(.caption2).foregroundStyle(.secondary)
+        }
     }
 
     private var agentRows: some View {
         ForEach(store.detail?.agents.filter { !$0.isRetired } ?? []) { agent in
-            Button {
-                store.selectAgent(agent.id)
-            } label: {
-                agentLabel(agent)
-            }.buttonStyle(.plain)
+            agentLabel(agent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { store.selectAgent(agent.id) }
         }
     }
 
     private func agentLabel(_ agent: AgentRecord) -> some View {
-        Label(agent.name, systemImage: symbol(agent.turnState)).foregroundStyle(color(agent.turnState))
+        Label(agent.name, systemImage: symbol(agent.turnState))
+            .foregroundStyle(color(agent.turnState))
+            .padding(.leading, 8)
     }
 
     private func symbol(_ state: String?) -> String {

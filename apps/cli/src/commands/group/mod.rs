@@ -307,24 +307,13 @@ pub async fn execute(c: &Client, g: &Group) -> Result {
             }
             let raw = show_target(target, group)?;
             let group = resolve_group(c, &raw).await?;
-            let mut query = Vec::new();
-            if let Some(n) = posts_limit {
-                query.push(format!("posts_limit={n}"));
-            }
-            if let Some(n) = turns_limit {
-                query.push(format!("turns_limit={n}"));
-            }
-            if *brief {
-                query.push("brief=true".to_string());
-            }
-            if *include_materials {
-                query.push("include_materials=true".to_string());
-            }
-            if *full {
-                query.push("full=true".to_string());
-            } else if !*brief {
-                query.push("slim=true".to_string());
-            }
+            let query = show_query(
+                *posts_limit,
+                *turns_limit,
+                *brief,
+                *include_materials,
+                *full,
+            );
             if query.is_empty() {
                 c.get(&format!("groups/{group}")).await
             } else {
@@ -380,6 +369,46 @@ pub async fn execute(c: &Client, g: &Group) -> Result {
         Group::FeedbackSink { group, clear } => {
             secretary::execute_feedback_sink(c, group.as_deref(), *clear).await
         }
+    }
+}
+fn show_query(
+    posts_limit: Option<usize>,
+    turns_limit: Option<usize>,
+    brief: bool,
+    include_materials: bool,
+    full: bool,
+) -> Vec<String> {
+    let mut query = Vec::new();
+    if let Some(n) = posts_limit {
+        query.push(format!("posts_limit={n}"));
+    }
+    if let Some(n) = turns_limit {
+        query.push(format!("turns_limit={n}"));
+    }
+    if brief {
+        query.push("brief=true".to_string());
+    }
+    if include_materials {
+        query.push("include_materials=true".to_string());
+    }
+    if !brief {
+        query.push(format!("full={}", full));
+    }
+    query
+}
+
+#[cfg(test)]
+mod tests {
+    use super::show_query;
+
+    #[test]
+    fn show_defaults_to_compact() {
+        assert_eq!(show_query(None, None, false, false, false), ["full=false"]);
+    }
+
+    #[test]
+    fn show_full_requests_expansion() {
+        assert_eq!(show_query(None, None, false, false, true), ["full=true"]);
     }
 }
 async fn execute_list(

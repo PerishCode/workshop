@@ -364,6 +364,7 @@ function channelreply(url: string, method: string): Response {
         created_at: at,
         rendered_text: "hello",
         raw_payload_json: '{"text":"hello"}',
+        live_status: { closed: false, stage: "running", label: "Checking", eta: "10s", updated_at: at },
         risk_flags: ["red:oversight_suppression"],
         external_id: "msg1",
         dispatch_group_id: "g1",
@@ -381,7 +382,15 @@ function channelreply(url: string, method: string): Response {
       },
     ];
     const security = [
-      { id: "sec1", channel_id: "ch1", severity: "red", kind: "cage_block", summary: "Blocked token", created_at: at },
+      {
+        id: "sec1",
+        channel_id: "ch1",
+        severity: "red",
+        kind: "cage_block",
+        summary: "Blocked token",
+        detail_json: '{"rule":"uri_secret"}',
+        created_at: at,
+      },
     ];
     const dispatches = [{ id: "d1", target_group_id: "g1", source_ingress_id: "in1" }];
     return reply({
@@ -402,6 +411,7 @@ function channelreply(url: string, method: string): Response {
       chat_name: "Ops Room",
       sender_name: "Sender A",
       muted: true,
+      live_status: { closed: false, stage: "running", label: "Checking", eta: "10s", updated_at: at },
       quarantined: false,
       security_event_count: 1,
       max_risk_severity: "red",
@@ -458,6 +468,7 @@ it("fetches channel threads and timeline with bidirectional cursor pagination", 
   expect(list.has_more).toBe(true);
   expect(list.threads[0].chat_name).toBe("Ops Room");
   expect(list.threads[0].muted).toBe(true);
+  expect(list.threads[0].live_status?.label).toBe("Checking");
   const page = await api.getChannelThread("ch1", "chat alpha", {
     thread_id: "th1",
     limit: 50,
@@ -467,6 +478,8 @@ it("fetches channel threads and timeline with bidirectional cursor pagination", 
   expect(page.items).toHaveLength(3);
   expect(page.items[1].source).toBe("delivery");
   expect(page.items[2].event_kind).toBe("cage_block");
+  expect(page.items[0].live_status?.stage).toBe("running");
+  expect(page.security_events[0].detail_json).toBe('{"rule":"uri_secret"}');
   expect(page.security_events).toHaveLength(1);
   expect(page.dispatches?.[0].target_group_id).toBe("g1");
   expect(page.next_cursor).toBe("cur2");

@@ -225,7 +225,7 @@ pub async fn deliver_kind(
             violation.code,
             "outbound delivery blocked by ironcage",
             Some(
-                serde_json::json!({"code": violation.code, "reason": violation.reason}).to_string(),
+                serde_json::json!({"code": violation.code, "rule": violation.subrule, "reason": violation.reason}).to_string(),
             ),
             vec![violation.code.into()],
             Some(record.id.to_string()),
@@ -296,6 +296,9 @@ pub async fn deliver_kind(
             ))
         }
         Err(workshop_channel::ChannelError::CapabilityDenied(reason)) => {
+            let mut parts = reason.split('|');
+            let code = parts.next().unwrap_or("capability_denied");
+            let rule = parts.next();
             update_record(
                 app,
                 channel.id,
@@ -304,7 +307,7 @@ pub async fn deliver_kind(
                 None,
             )
             .await;
-            let sev = if reason == "credential_leak" {
+            let sev = if code == "credential_leak" {
                 ChannelSecuritySeverity::Critical
             } else {
                 ChannelSecuritySeverity::High
@@ -316,10 +319,10 @@ pub async fn deliver_kind(
                 "outbound",
                 sev,
                 ChannelSecurityKind::IronCageBlock,
-                &reason,
+                code,
                 "outbound delivery blocked by delivery host",
-                Some(serde_json::json!({"code": reason}).to_string()),
-                vec![reason.clone()],
+                Some(serde_json::json!({"code": code, "rule": rule}).to_string()),
+                vec![code.to_string()],
                 Some(record.id.to_string()),
                 None,
             );
@@ -329,7 +332,7 @@ pub async fn deliver_kind(
             }
             super::alert::red_light(app, channel, &sec).await;
             let body = format!(
-                "{{\"error\":\"delivery blocked\",\"code\":\"iron_cage\",\"reason\":\"{reason}\"}}"
+                "{{\"error\":\"delivery blocked\",\"code\":\"iron_cage\",\"reason\":\"{code}\"}}"
             );
             Err(Failure(axum::http::StatusCode::UNPROCESSABLE_ENTITY, body))
         }

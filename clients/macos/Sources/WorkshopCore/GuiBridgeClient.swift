@@ -9,7 +9,6 @@ import Foundation
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
-    private var stage: InspectionStage?
     private var store: WorkbenchStore?
     private var anchors: AnchorRegistry?
     private var stageFactory: (@MainActor (WorkbenchStore) -> NSView)?
@@ -17,11 +16,13 @@ import Foundation
     private var reconnects = 0
     private let launchedAt = Date()
     private var logs: [String] = []
+
     public init(endpoint: DaemonEndpoint = DaemonEndpoint()) {
         self.endpoint = endpoint
         encoder.keyEncodingStrategy = .convertToSnakeCase
         decoder.keyDecodingStrategy = .convertFromSnakeCase
     }
+
     public func configure(
         store: WorkbenchStore, anchors: AnchorRegistry, stageFactory: @escaping @MainActor (WorkbenchStore) -> NSView
     ) {
@@ -29,11 +30,13 @@ import Foundation
         self.anchors = anchors
         self.stageFactory = stageFactory
     }
+
     public func start() {
         guard !started else { return }
         started = true
         loop = Task { [weak self] in await self?.connectionLoop() }
     }
+
     public func stop() {
         started = false
         loop?.cancel()
@@ -44,6 +47,7 @@ import Foundation
         heartbeat = nil
         socket = nil
     }
+
     private func connectionLoop() async {
         var delay = 0.5
         while started && !Task.isCancelled {
@@ -61,6 +65,7 @@ import Foundation
             }
         }
     }
+
     private func connect() {
         let configuration = URLSessionConfiguration.ephemeral
         session = URLSession(
@@ -71,6 +76,7 @@ import Foundation
         socket = session?.webSocketTask(with: components.url!)
         socket?.resume()
     }
+
     private func sendHello() async throws {
         let hello = GuiHello(
             type: "hello", sessionId: UUID().uuidString, platform: "macos",
@@ -81,6 +87,7 @@ import Foundation
         try await send(hello)
         heartbeat = Task { [weak self] in await self?.heartbeatLoop() }
     }
+
     private func heartbeatLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(10))
@@ -91,6 +98,7 @@ import Foundation
             try? await sendFrame(["type": "ping"])
         }
     }
+
     private func receiveCommands() async throws {
         while started && !Task.isCancelled {
             guard let message = try await socket?.receive() else { throw URLError(.networkConnectionLost) }
@@ -102,74 +110,86 @@ import Foundation
             if command.op == "relaunch" { scheduleRelaunch() }
         }
     }
+
     private func execute(_ command: GuiCommand) async -> GuiResponse {
         do {
             switch command.op {
             case "windows": return response(command, windows())
             case "tree": return response(command, tree(command))
-            case "screenshot": return response(command, screenshot(command))
+            case "screenshot": return response(command, try screenshot(command))
             case "navigate": return response(command, try navigate(command))
             case "act": return response(command, try act(command))
             case "logs": return response(command, Array(logs.suffix(command.limit ?? 200)))
-            case "perf": return response(command, perf())
+            case "perf": return response(command, await perf())
             case "relaunch": return response(command, ["relaunching": true])
             default: throw unsupported()
             }
         } catch { return GuiResponse(id: command.id, ok: false, data: nil, error: error.localizedDescription) }
     }
+
     private func response<T: Encodable>(_ command: GuiCommand, _ value: T) -> GuiResponse {
         GuiResponse(id: command.id, ok: true, data: encode(value), error: nil)
     }
+
     private func unsupported() -> NSError {
         NSError(domain: "GuiBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "unsupported gui operation"])
     }
+
     private func send<T: Encodable>(_ value: T) async throws { try await sendFrame(value) }
+
     private func sendFrame<T: Encodable>(_ value: T) async throws {
         guard let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8), let socket else {
             throw URLError(.notConnectedToInternet)
         }
         try await socket.send(.string(text))
     }
+
     private func encode<T: Encodable>(_ value: T) -> JSONValue {
         guard let data = try? encoder.encode(value), let result = try? decoder.decode(JSONValue.self, from: data) else {
             return .null
         }
         return result
     }
+
     private func windows() -> [GuiWindow] {
         NSApp.windows.map {
             GuiWindow(
-                id: String($0.windowNumber), title: $0.title, kind: $0 === stage?.window ? "inspection" : "live",
-                route: nil,
+                id: String($0.windowNumber), title: $0.title, kind: "live", route: nil,
                 bounds: GuiRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height),
                 scaleFactor: $0.backingScaleFactor, theme: nil, focused: $0.isMainWindow, visible: $0.isVisible)
         }
     }
+
     private func liveWindow(id: String?) -> NSWindow? {
-        let candidates = NSApp.windows.filter { $0 !== stage?.window && $0.isVisible && $0.contentView != nil }
+        let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil }
         if let id, let match = candidates.first(where: { String($0.windowNumber) == id }) { return match }
         if let usable = candidates.first(where: { $0.frame.width > 100 && $0.frame.height > 100 }) { return usable }
         return NSApp.mainWindow ?? NSApp.keyWindow
     }
+
     private func tree(_ command: GuiCommand) -> GuiNode {
         let root = liveWindow(id: command.windowId)?.contentView
-        let registered =
-            anchors?.records.values.filter { command.anchor == nil || $0.id.hasPrefix(command.anchor!) }.map(makeNode)
-            ?? []
-        let children = registered + [inspect(root, in: root?.bounds ?? .zero)]
+        let chrome = root?.superview?.bounds ?? root?.bounds ?? .zero
+        let chromeRect = GuiRect(x: 0, y: 0, width: Double(chrome.width), height: Double(chrome.height))
+        let contentRect = GuiRect(
+            x: 0, y: 0, width: Double(root?.bounds.width ?? 0), height: Double(root?.bounds.height ?? 0))
+        let records =
+            anchors?.records.values.filter { command.anchor == nil || $0.id.hasPrefix(command.anchor!) } ?? []
+        let toolbarIds = Set(records.filter(\.inToolbar).map(\.id))
+        let children = records.map(makeNode) + [inspect(root, in: root?.bounds ?? .zero)]
         let result = GuiNode(
-            anchorId: nil, role: "window", label: nil, value: nil,
-            bounds: GuiRect(
-                x: 0, y: 0, width: Double(root?.bounds.width ?? 0), height: Double(root?.bounds.height ?? 0)),
+            anchorId: nil, role: "window", label: nil, value: nil, bounds: contentRect,
             visible: true, enabled: true, focused: false, source: nil, lint: [], children: children)
-        let checked = lint(result)
+        let checked = lint(result, chrome: chromeRect, toolbarIds: toolbarIds)
         return command.lintOnly == true ? onlyLinted(checked) : checked
     }
+
     private func makeNode(_ record: AnchorRecord) -> GuiNode {
         GuiNode(
             anchorId: record.id, role: record.role, label: record.label, value: nil, bounds: record.bounds,
             visible: true, enabled: true, focused: false, source: record.source, lint: [], children: [])
     }
+
     private func inspect(_ view: NSView?, in bounds: NSRect) -> GuiNode {
         let frame = view?.frame ?? bounds
         return GuiNode(
@@ -179,29 +199,34 @@ import Foundation
             visible: !(view?.isHidden ?? false), enabled: true, focused: view?.window?.firstResponder === view,
             source: nil, lint: [], children: view?.subviews.map { inspect($0, in: frame) } ?? [])
     }
-    private func lint(_ node: GuiNode, parent: GuiRect? = nil) -> GuiNode {
+
+    private func lint(_ node: GuiNode, parent: GuiRect? = nil, chrome: GuiRect, toolbarIds: Set<String>) -> GuiNode {
         var issues = node.lint
         if node.visible && (node.bounds.width <= 0 || node.bounds.height <= 0) { issues.append("zero_size") }
-        if let parent, !contains(parent, node.bounds, tolerance: 2) { issues.append("clipped") }
+        let container = node.anchorId.map { toolbarIds.contains($0) } == true ? chrome : parent
+        if let container, !contains(container, node.bounds, tolerance: 2) { issues.append("clipped") }
         let siblings = node.children.filter { $0.anchorId != nil }
         issues.append(contentsOf: overlapIssues(siblings))
-        let children = node.children.map { lint($0, parent: node.bounds) }
+        let children = node.children.map { lint($0, parent: node.bounds, chrome: chrome, toolbarIds: toolbarIds) }
         return GuiNode(
             anchorId: node.anchorId, role: node.role, label: node.label, value: node.value, bounds: node.bounds,
             visible: node.visible, enabled: node.enabled, focused: node.focused, source: node.source,
             lint: Array(Set(issues)).sorted(), children: children)
     }
+
     private func onlyLinted(_ node: GuiNode) -> GuiNode {
         GuiNode(
             anchorId: node.anchorId, role: node.role, label: node.label, value: node.value, bounds: node.bounds,
             visible: node.visible, enabled: node.enabled, focused: node.focused, source: node.source, lint: node.lint,
             children: node.children.filter { !$0.lint.isEmpty }.map(onlyLinted))
     }
+
     private func contains(_ outer: GuiRect, _ inner: GuiRect, tolerance: Double) -> Bool {
         inner.x >= outer.x - tolerance && inner.y >= outer.y - tolerance
             && inner.x + inner.width <= outer.x + outer.width + tolerance
             && inner.y + inner.height <= outer.y + outer.height + tolerance
     }
+
     private func intersection(_ a: GuiRect, _ b: GuiRect) -> GuiRect {
         let x = max(a.x, b.x)
         let y = max(a.y, b.y)
@@ -209,45 +234,62 @@ import Foundation
             x: x, y: y, width: max(0, min(a.x + a.width, b.x + b.width) - x),
             height: max(0, min(a.y + a.height, b.y + b.height) - y))
     }
+
     private func area(_ rect: GuiRect) -> Double { rect.width * rect.height }
+
     private func overlapIssues(_ nodes: [GuiNode]) -> [String] {
         nodes.enumerated().contains { first in
             nodes.dropFirst(first.offset + 1).contains { area(intersection(first.element.bounds, $0.bounds)) > 4 }
         } ? ["overlap"] : []
     }
-    private func screenshot(_ command: GuiCommand) -> GuiScreenshot {
+
+    private func screenshot(_ command: GuiCommand) throws -> GuiScreenshot {
         let live = liveWindow(id: command.windowId)
         let offscreen =
             command.route != nil || command.theme != nil || command.width != nil || command.height != nil || live == nil
-        let view = offscreen ? inspectionView(command) : live!.contentView!
-        let rect =
+        var transient: InspectionStage?
+        defer { transient?.teardown() }
+        let view: NSView
+        if offscreen {
+            let built = buildStage(command)
+            transient = built.stage
+            view = built.view
+        } else if let contentView = live?.contentView {
+            view = contentView
+        } else {
+            throw NSError(domain: "GuiBridge", code: 7, userInfo: [NSLocalizedDescriptionKey: "window unavailable"])
+        }
+        let target =
             command.anchor.flatMap { anchors?.records[$0]?.bounds }.map {
                 NSRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).intersection(view.bounds)
             } ?? view.bounds
-        let rep = view.bitmapImageRepForCachingDisplay(in: rect)!
-        view.cacheDisplay(in: rect, to: rep)
+        guard target.width > 0, target.height > 0, let rep = view.bitmapImageRepForCachingDisplay(in: target) else {
+            throw NSError(domain: "GuiBridge", code: 8, userInfo: [NSLocalizedDescriptionKey: "empty capture rect"])
+        }
+        view.cacheDisplay(in: target, to: rep)
         let data = rep.representation(using: .png, properties: [:])?.base64EncodedString() ?? ""
         return GuiScreenshot(
             pngBase64: data, width: rep.pixelsWide, height: rep.pixelsHigh,
             scaleFactor: Double(live?.backingScaleFactor ?? 1), lintCount: tree(command).lint.count)
     }
-    private func inspectionView(_ command: GuiCommand) -> NSView {
+
+    private func buildStage(_ command: GuiCommand) -> (stage: InspectionStage?, view: NSView) {
+        let size = NSSize(width: command.width ?? 1000, height: command.height ?? 700)
         guard let store, let factory = stageFactory else {
-            return NSView(frame: NSRect(x: 0, y: 0, width: command.width ?? 1000, height: command.height ?? 700))
+            return (nil, NSView(frame: NSRect(origin: .zero, size: size)))
         }
         let view = factory(store)
-        stage = InspectionStage(view: view)
-        let size = NSSize(width: command.width ?? 1000, height: command.height ?? 700)
-        stage?.window.setContentSize(size)
+        let stage = InspectionStage(view: view, size: size)
         if let theme = command.theme {
             let appearance = NSAppearance(named: theme == "light" ? .aqua : .darkAqua)
             view.appearance = appearance
-            stage?.window.appearance = appearance
+            stage.window.appearance = appearance
         }
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
-        return view
+        return (stage, view)
     }
+
     private func navigate(_ command: GuiCommand) throws -> [String: String] {
         guard let route = command.route, let store else {
             throw NSError(domain: "GuiBridge", code: 4, userInfo: [NSLocalizedDescriptionKey: "route missing"])
@@ -259,10 +301,11 @@ import Foundation
         guard let group else {
             throw NSError(domain: "GuiBridge", code: 5, userInfo: [NSLocalizedDescriptionKey: "group not found"])
         }
-        Task { await store.selectGroup(group) }
+        store.activateGroup(group)
         if parts.count > 3, parts[2] == "agent" { store.selectedAgentId = parts[3] }
         return ["route": route]
     }
+
     private func act(_ command: GuiCommand) throws -> [String: String] {
         guard let anchor = command.anchor, let action = command.action, let registry = anchors else {
             throw NSError(
@@ -271,17 +314,23 @@ import Foundation
         try registry.invoke(id: anchor, action: action, value: command.value)
         return ["anchor": anchor, "action": action]
     }
-    private func perf() -> [String: Int] {
-        [
-            "uptime_secs": Int(Date().timeIntervalSince(launchedAt)), "reconnects": reconnects,
-            "window_count": NSApp.windows.count, "anchor_count": anchors?.records.count ?? 0,
-            "memory_bytes": Int(ProcessInfo.processInfo.physicalMemory),
-        ]
+
+    private func perf() async -> GuiPerf {
+        let latency = await ProcessMetrics.measureMainThreadLatencyMs()
+        return GuiPerf(
+            uptimeSecs: Int(Date().timeIntervalSince(launchedAt)),
+            reconnects: reconnects,
+            windowCount: NSApp.windows.count,
+            anchorCount: anchors?.records.count ?? 0,
+            memoryBytes: ProcessMetrics.physicalFootprintBytes(),
+            mainThreadLatencyMs: latency)
     }
+
     private func log(_ value: String) {
         logs.append(value)
         if logs.count > 200 { logs.removeFirst(logs.count - 200) }
     }
+
     private func scheduleRelaunch() {
         Task {
             try? await Task.sleep(for: .milliseconds(150))

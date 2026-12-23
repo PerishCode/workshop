@@ -65,8 +65,8 @@ fn seed(db: &mut Store) -> (GroupId, AgentId, AgentId, TurnId) {
         id: gid,
         title: "Scale".into(),
         parent_group_id: None,
-        goal: Some("Test pagination".into()),
-        scope: None,
+        goal: Some("g".repeat(5000)),
+        scope: Some("s".repeat(5000)),
         bylaws_rev: 0,
         labels: Vec::new(),
         leader_agent_id: Some(a1),
@@ -232,6 +232,20 @@ async fn group_show_slim_and_bidirectional_cursors() {
         .unwrap();
     let root = format!("{origin}/api/v1/groups/{gid}");
 
+    let compact = send(client.get(format!("{root}?full=false")), 200).await;
+    let compact_len = serde_json::to_vec(&compact).unwrap().len();
+    assert!(
+        compact_len < 4096,
+        "compact group response is {compact_len} bytes"
+    );
+    assert_eq!(compact["counts"]["agents_active"], 2);
+    assert_eq!(compact["counts"]["tasks_open"], 0);
+    assert_eq!(compact["counts"]["materials_total"], 0);
+    assert_eq!(compact["counts"]["posts_total"], 60);
+    assert!(compact["group"]["bylaws_bytes"].as_u64().unwrap() >= 5000);
+    assert!(compact["group"]["scope_bytes"].as_u64().unwrap() >= 5000);
+    let brief = send(client.get(format!("{root}?brief=true")), 200).await;
+    assert_eq!(brief["counts"]["posts_total"], 60);
     let bounded = send(client.get(&root), 200).await;
     assert_eq!(bounded["turns"].as_array().unwrap().len(), 20);
     assert_eq!(bounded["posts"].as_array().unwrap().len(), 50);

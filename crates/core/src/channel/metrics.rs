@@ -105,6 +105,15 @@ pub struct ActiveLiveStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadLiveStatus {
+    pub closed: bool,
+    pub stage: Option<String>,
+    pub label: Option<String>,
+    pub eta: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadSummary {
     pub chat_id: String,
     pub thread_id: Option<String>,
@@ -126,6 +135,8 @@ pub struct ThreadSummary {
     pub peer_name: Option<String>,
     pub peer_open_id: Option<String>,
     pub active_live_stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_status: Option<ThreadLiveStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -150,6 +161,8 @@ pub enum ThreadItem {
         risk_flags: Vec<String>,
         mentioned_bot: bool,
         active_live_status: Option<ActiveLiveStatus>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        live_status: Option<ThreadLiveStatus>,
     },
     Outbound {
         id: String,

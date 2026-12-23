@@ -1,6 +1,7 @@
 use super::{
     Maps, build_maps, delivery_chat, delivery_text, draft_chat, draft_intent_set, draft_text,
     format_cursor, latest_stage_label, live_for_delivery, parse_cursor, status_wire, str_field,
+    to_thread_live_status,
 };
 use crate::{Result, Store, channel::live};
 use workshop_core::{
@@ -32,16 +33,14 @@ fn ingress_item(ev: IngressEvent, maps: &Maps) -> ThreadItem {
     let sender = resolved_name
         .clone()
         .unwrap_or_else(|| ev.sender_id.clone());
-    let active_live_status = maps
-        .live_by_ingress
-        .get(&ev.id)
-        .filter(|live| !live.closed)
-        .and_then(|live| {
-            latest_stage_label(live).map(|stage| ActiveLiveStatus {
-                stage,
-                updated_at: live.updated_at.clone(),
-            })
-        });
+    let live_entry = maps.live_by_ingress.get(&ev.id);
+    let active_live_status = live_entry.filter(|live| !live.closed).and_then(|live| {
+        latest_stage_label(live).map(|stage| ActiveLiveStatus {
+            stage,
+            updated_at: live.updated_at.clone(),
+        })
+    });
+    let live_status = live_entry.map(to_thread_live_status);
     ThreadItem::Inbound {
         id: ev.id.to_string(),
         at: ev.created_at,
@@ -60,6 +59,7 @@ fn ingress_item(ev: IngressEvent, maps: &Maps) -> ThreadItem {
         risk_flags: ev.risk_flags,
         mentioned_bot: ev.mentioned_bot,
         active_live_status,
+        live_status,
     }
 }
 

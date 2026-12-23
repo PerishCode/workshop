@@ -3,6 +3,7 @@ import Foundation
 public actor DaemonClient {
     public let endpoint: DaemonEndpoint
     private let session: URLSession
+    private let encoder = JSONEncoder()
     private let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -36,16 +37,28 @@ public actor DaemonClient {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (data, response) = try await session.data(for: r)
+        try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode ?? 500 < 300 else { throw URLError(.badServerResponse) }
-        return try decoder.decode(T.self, from: data)
+        let decoded = try decoder.decode(T.self, from: data)
+        try Task.checkCancellation()
+        return decoded
     }
     public func health() async throws -> DaemonHealth { try await request("/health") }
     public func listGroups() async throws -> [GroupSummary] {
         let v: GroupEnvelope = try await request("/groups", query: [URLQueryItem(name: "status", value: "all")])
         return v.groups
     }
-    public func groupDetail(id: String) async throws -> GroupDetail {
-        try await request("/groups/\(id)", query: [URLQueryItem(name: "slim", value: "true")])
+    public func groupDetail(id: String, full: Bool = false) async throws -> GroupDetail {
+        var query = [
+            URLQueryItem(name: "posts_limit", value: "50"),
+            URLQueryItem(name: "turns_limit", value: "20"),
+        ]
+        if full {
+            query.append(URLQueryItem(name: "full", value: "true"))
+        } else {
+            query.append(URLQueryItem(name: "slim", value: "true"))
+        }
+        return try await request("/groups/\(encodeSegment(id))", query: query)
     }
     public func listInteractions() async throws -> [InteractionRecord] {
         let v: InteractionEnvelope = try await request("/interactions")
@@ -54,23 +67,23 @@ public actor DaemonClient {
     public func postBoard(groupId: String, body: String, mentions: [String] = [], wake: Bool = false) async throws
         -> BoardPost
     {
-        let b = try JSONEncoder().encode(PostRequest(body: body, mentions: mentions, wake: wake))
+        let b = try encoder.encode(PostRequest(body: body, mentions: mentions, wake: wake))
         let v: PostEnvelope = try await request("/groups/\(groupId)/posts", method: "POST", body: b)
         return v.post
     }
     public func promptAgent(groupId: String, agentId: String, text: String, steer: Bool = false) async throws {
-        let b = try JSONEncoder().encode(PromptRequest(text: text, steer: steer))
+        let b = try encoder.encode(PromptRequest(text: text, steer: steer))
         let _: Accepted = try await request("/groups/\(groupId)/agents/\(agentId)/prompt", method: "POST", body: b)
     }
     public func resolveInteraction(id: String, payload: [String: JSONValue], note: String? = nil) async throws
         -> InteractionRecord
     {
-        let b = try JSONEncoder().encode(ResolveRequest(payload: payload, note: note))
+        let b = try encoder.encode(ResolveRequest(payload: payload, note: note))
         let v: InteractionEnvelopeSingle = try await request("/interactions/\(id)/resolve", method: "POST", body: b)
         return v.interaction
     }
     public func deferInteraction(id: String, note: String? = nil) async throws -> DeferResponse {
-        let b = try JSONEncoder().encode(DeferRequest(note: note))
+        let b = try encoder.encode(DeferRequest(note: note))
         return try await request("/interactions/\(id)/defer", method: "POST", body: b)
     }
     public func fetchMaterial(id: String, interactionId: String? = nil) async throws -> MaterialRecord {
@@ -82,7 +95,7 @@ public actor DaemonClient {
     public func sendFeedback(anchor: FeedbackAnchor, comment: String, targetAgentId: String? = nil) async throws
         -> FeedbackResponse
     {
-        let b = try JSONEncoder().encode(
+        let b = try encoder.encode(
             FeedbackRequest(anchor: anchor, comment: comment, targetAgentId: targetAgentId))
         return try await request("/secretary/feedback", method: "POST", body: b)
     }
@@ -152,7 +165,7 @@ public actor DaemonClient {
         return v.channel
     }
     public func resumeChannel(id: String, mode: String? = nil) async throws -> ChannelRecord {
-        let body = try mode.map { try JSONEncoder().encode(ResumeChannelRequest(mode: $0)) }
+        let body = try mode.map { try encoder.encode(ResumeChannelRequest(mode: $0)) }
         let v: ChannelEnvelope = try await request(
             "/channels/\(encodeSegment(id))/resume",
             method: "POST",

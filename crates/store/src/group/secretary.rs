@@ -154,6 +154,14 @@ impl Store {
         many(&self.0, &sql, rusqlite::params_from_iter(values))
     }
 
+    pub fn list_dispatches_for_ingress(&self, ingress_id: IngressId) -> Result<Vec<Dispatch>> {
+        many(
+            &self.0,
+            "SELECT data FROM dispatches WHERE json_extract(data,'$.source_ingress_id')=? ORDER BY rowid DESC",
+            [ingress_id.to_string()],
+        )
+    }
+
     pub fn create_wake_alarm(&self, item: &WakeAlarm) -> Result<()> {
         changed(
             self.0

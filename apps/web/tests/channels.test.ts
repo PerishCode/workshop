@@ -326,7 +326,7 @@ it("renders channels mirror with filters, fold stages, security banner, raw JSON
   expect(html).toContain("Edited");
   expect(html).toContain("2 stages");
   expect(html).toContain("Team Sync");
-  expect(html).toContain("In progress");
+  expect(html).toContain("reviewing");
   expect(html).toContain("Peer Alice");
   expect(html).toContain("checking");
   expect(html).toContain("Blocked by outbound guard");

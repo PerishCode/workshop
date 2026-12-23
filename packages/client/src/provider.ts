@@ -255,6 +255,14 @@ export type Threadorder = "asc" | "desc";
 export type Threaditemkind = "inbound" | "outbound" | "security";
 export type Outboundsource = "delivery" | "draft";
 
+export interface Channellivestatus {
+  closed?: boolean;
+  stage?: string | null;
+  label?: string | null;
+  eta?: string | null;
+  "updated_at"?: string | null;
+}
+
 export interface Channelthread {
   "channel_id"?: string;
   "chat_id": string;
@@ -266,6 +274,7 @@ export interface Channelthread {
   "peer_name"?: string | null;
   "peer_open_id"?: string | null;
   "active_live_stage"?: string | null;
+  "live_status"?: Channellivestatus | null;
   "sender_name"?: string | null;
   "sender_id"?: string | null;
   "msg_count"?: number;
@@ -310,7 +319,8 @@ export interface Channelthreaditem {
   sender?: string | null;
   "sender_id"?: string | null;
   "sender_name"?: string | null;
-  "active_live_status"?: { stage: string; "updated_at": string } | null;
+  "active_live_status"?: Channellivestatus | null;
+  "live_status"?: Channellivestatus | null;
   "sender_type"?: string | null;
   "chat_name"?: string | null;
   "actor_agent_id"?: string | null;
@@ -325,6 +335,8 @@ export interface Channelthreaditem {
   "rendered_text"?: string | null;
   text?: string | null;
   "raw_payload_json"?: string | Json | null;
+  "detail_json"?: string | Json | null;
+  detail?: Json | null;
   "raw_outbound_json"?: string | Json | null;
   "raw_truncated"?: boolean;
   "risk_flags"?: string[];
@@ -364,7 +376,8 @@ export interface Channelsecurityevent {
   code?: string | null;
   "rule_id"?: string | null;
   summary?: string | null;
-  "detail_json"?: string | null;
+  "detail_json"?: string | Json | null;
+  detail?: Json | null;
   "risk_flags"?: string[];
   "excerpt_redacted"?: string | null;
   "source_ref"?: string | null;
@@ -413,6 +426,8 @@ export interface Ingressevent {
   "msg_type"?: string | null;
   text?: string | null;
   "raw_payload_json"?: string | Json | null;
+  "detail_json"?: string | Json | null;
+  detail?: Json | null;
   "risk_flags"?: string[];
   disposition?: string | null;
   "external_id"?: string | null;

@@ -440,8 +440,7 @@ pub struct ShowQuery {
     slim: bool,
     #[serde(default)]
     include_materials: bool,
-    #[serde(default)]
-    full: bool,
+    full: Option<bool>,
 }
 pub async fn show(
     State(app): State<App>,
@@ -451,8 +450,9 @@ pub async fn show(
 ) -> Api {
     let db = app.db.lock().await;
     mode.read_scope(&db, id)?;
-    if q.brief {
-        return brief::show(&db, id, q.posts_limit, q.turns_limit);
+    let compact = q.full == Some(false);
+    if q.brief || compact {
+        return brief::show(&db, id, q.posts_limit, q.turns_limit, !q.brief, compact);
     }
     let turns_limit = q.turns_limit.unwrap_or(20).min(100);
     let posts_limit = q.posts_limit.unwrap_or(50).min(200);
@@ -465,14 +465,14 @@ pub async fn show(
             l.token_hash.clear();
             l
         })
-        .filter(|l| q.full || !q.slim || l.active)
+        .filter(|l| q.full == Some(true) || !q.slim || l.active)
         .collect();
     let agents = db
         .list_agents(id)?
         .into_iter()
-        .filter(|a| q.full || !q.slim || !a.is_retired())
+        .filter(|a| q.full == Some(true) || !q.slim || !a.is_retired())
         .collect::<Vec<_>>();
-    let materials = brief::materials(&db, id, q.slim, q.full, q.include_materials)?;
+    let materials = brief::materials(&db, id, q.slim, q.full == Some(true), q.include_materials)?;
     let mut group = serde_json::to_value(db.get_group(id)?.ok_or(StatusCode::NOT_FOUND)?).unwrap();
     group["last_human_at"] = db
         .group_last_human_at(id)?

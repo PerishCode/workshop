@@ -4,6 +4,7 @@ import { Button, Card, Console, Fold, Line, Note, Prose, Segment, Stack, Tag, Te
 import { datetime } from "../../lib/format";
 import * as mirror from "../mirror";
 import type { Foldedentry, Viewmode } from "../mirror";
+import { livelabel, livestatus, securityrule } from "./status";
 
 let {
   entries = [],
@@ -85,10 +86,14 @@ function markfor(item: Channelthreaditem) {
 {/snippet}
 
 {#snippet securitytop(item: Channelthreaditem)}
+  {@const rule = securityrule(item)}
   <Line flow="fold" justify="space-between" gap="0.4rem">
     <Line flow="fold" gap="0.3rem">
       <Tag tone="danger" dot>{item.severity ?? "red"}</Tag>
       <Tag tone="danger">{item.event_kind ?? "security"}</Tag>
+      {#if rule}
+        <Tag tone="danger" mono>{`rule: ${rule}`}</Tag>
+      {/if}
       {#if item.code}
         <Tag tone="warn">{item.code}</Tag>
       {/if}
@@ -108,7 +113,14 @@ function markfor(item: Channelthreaditem) {
 {/snippet}
 
 {#snippet securitycard(entry: Foldedentry)}
-  <Note tone="danger">
+  <Card
+    compact
+    tone="danger"
+    mark="danger"
+    active={focusedid === entry.item.id}
+    label={`Inspect security alert ${entry.item.id}`}
+    onclick={() => oninspect?.(entry.item.id)}
+  >
     <Stack gap="0.35rem">
       {@render securitytop(entry.item)}
       <Text>{entry.item.summary ?? entry.item.excerpt_redacted ?? "Blocked by security policy."}</Text>
@@ -119,7 +131,7 @@ function markfor(item: Channelthreaditem) {
         <Console output={mirror.itemraw(entry.item).text} label="Security raw JSON" compact />
       {/if}
     </Stack>
-  </Note>
+  </Card>
 {/snippet}
 
 {#snippet messagetags(item: Channelthreaditem)}
@@ -138,7 +150,7 @@ function markfor(item: Channelthreaditem) {
       {@const badge = item.disposition ?? item.status ?? ""}
       <Tag tone={badge === "quarantined" ? "warn" : "neutral"}>{badge}</Tag>
     {/if}
-    {#each item.risk_flags ?? [] as flag (flag)}
+    {#each item.risk_flags ?? [] as flag, index (`${index}:${flag}`)}
       <Tag tone={mirror.flagtone(flag)}>{flag}</Tag>
     {/each}
   </Line>
@@ -146,13 +158,14 @@ function markfor(item: Channelthreaditem) {
 
 {#snippet senderhead(item: Channelthreaditem)}
   {#if item.kind === "inbound"}
+    {@const live = livestatus(item)}
     <Line flow="fold" gap="0.3rem">
       <Text kind="label">{mirror.senderlabel(item)}</Text>
       {#if item.sender_id && item.sender_id !== mirror.senderlabel(item)}
         <Text kind="muted">{item.sender_id}</Text>
       {/if}
-      {#if item.active_live_status?.stage?.trim()}
-        <Tag tone="accent" dot pulse>{item.active_live_status.stage}</Tag>
+      {#if live}
+        <Tag tone="accent" dot pulse>{livelabel(live)}</Tag>
       {/if}
     </Line>
   {/if}
@@ -169,7 +182,7 @@ function markfor(item: Channelthreaditem) {
 
 {#snippet liveentries(stages: string[])}
   <Stack gap="0.25rem">
-    {#each stages as stage (stage)}
+    {#each stages as stage, index (`${index}:${stage}`)}
       <Text kind="muted">{stage}</Text>
     {/each}
   </Stack>

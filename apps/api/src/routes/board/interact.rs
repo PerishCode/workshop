@@ -151,8 +151,19 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
         let frame = pending_wake(&db, &item);
         (item, frame)
     };
+    let woke_agent = frame.as_ref().and_then(|f| f.agent_id);
     if let Some(frame) = frame {
         wake(&app, frame).await;
+    }
+    if item.route == InteractionRoute::Escalate {
+        crate::bridge::channel::ack::callback::on_hierarchical_interaction(
+            &app,
+            item.source_group_id,
+            item.id,
+            &item.title,
+            woke_agent,
+        )
+        .await;
     }
     Ok((StatusCode::CREATED, Json(json!({"interaction": item}))))
 }

@@ -15,6 +15,7 @@ import * as mirror from "./mirror";
 import type { Threadfilter, Viewmode } from "./mirror";
 import Inspector from "./pane/Inspector.svelte";
 import Timeline from "./pane/Timeline.svelte";
+import { livelabel, livestatus } from "./pane/status";
 import { loadrules, loadthread, loadthreads, togglethreadmute } from "./service";
 
 let {
@@ -279,6 +280,7 @@ $effect(() => {
 {/snippet}
 
 {#snippet threadrow(thread: Channelthread)}
+  {@const live = livestatus(thread)}
   <Card
     compact
     active={thread.chat_id === activechat}
@@ -288,8 +290,8 @@ $effect(() => {
   >
     <Line flow="fold" justify="space-between" gap="0.3rem">
       <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
-      {#if thread.active_live_stage?.trim()}
-        <Tag tone="accent" dot pulse>In progress</Tag>
+      {#if live}
+        <Tag tone="accent" dot pulse>{livelabel(live)}</Tag>
       {/if}
     </Line>
     <Text kind="muted">{mirror.threadsubtitle(thread)}</Text>

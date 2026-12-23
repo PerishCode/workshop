@@ -159,6 +159,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var peerName: String?
     public var peerOpenId: String?
     public var activeLiveStage: String?
+    public var liveStatus: ChannelLiveStatus?
     public var senderName: String?
     public var senderId: String?
     public var lastMessageAt: String?
@@ -181,6 +182,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         case peerName
         case peerOpenId
         case activeLiveStage
+        case liveStatus
         case senderName
         case senderId
         case lastMessageAt
@@ -212,6 +214,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         peerName: String? = nil,
         peerOpenId: String? = nil,
         activeLiveStage: String? = nil,
+        liveStatus: ChannelLiveStatus? = nil,
         senderName: String? = nil,
         senderId: String? = nil,
         lastMessageAt: String? = nil,
@@ -233,6 +236,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         self.peerName = peerName
         self.peerOpenId = peerOpenId
         self.activeLiveStage = activeLiveStage
+        self.liveStatus = liveStatus
         self.senderName = senderName
         self.senderId = senderId
         self.lastMessageAt = lastMessageAt
@@ -257,6 +261,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
         peerOpenId = try c.decodeIfPresent(String.self, forKey: .peerOpenId)
         activeLiveStage = try c.decodeIfPresent(String.self, forKey: .activeLiveStage)
+        liveStatus = try? c.decodeIfPresent(ChannelLiveStatus.self, forKey: .liveStatus)
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
         senderId = try c.decodeIfPresent(String.self, forKey: .senderId)
         let lastMsgAt = try c.decodeIfPresent(String.self, forKey: .lastMessageAt)
@@ -294,6 +299,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(peerName, forKey: .peerName)
         try c.encodeIfPresent(peerOpenId, forKey: .peerOpenId)
         try c.encodeIfPresent(activeLiveStage, forKey: .activeLiveStage)
+        try c.encodeIfPresent(liveStatus, forKey: .liveStatus)
         try c.encodeIfPresent(senderName, forKey: .senderName)
         try c.encodeIfPresent(senderId, forKey: .senderId)
         try c.encodeIfPresent(lastMessageAt, forKey: .lastMessageAt)
@@ -337,6 +343,12 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var isQuarantined: Bool { quarantined == true || (quarantinedCount ?? 0) > 0 }
     public var isMuted: Bool { muted == true }
     public var hasOpenLive: Bool { (openLiveCount ?? 0) > 0 || trimmedActiveLiveStage != nil }
+
+    public var effectiveLiveStatus: ChannelLiveStatus? {
+        if let liveStatus, liveStatus.isActive || liveStatus.closed == true { return liveStatus }
+        guard let stage = trimmedActiveLiveStage else { return nil }
+        return ChannelLiveStatus(stage: stage)
+    }
 }
 
 public struct ChannelThreadsResponse: Codable, Sendable {

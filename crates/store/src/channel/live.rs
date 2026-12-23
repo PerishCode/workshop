@@ -82,6 +82,17 @@ pub fn append_live_stage(
     detail: Option<&str>,
     state: &str,
 ) -> Result<Option<LiveStatus>> {
+    append_live_stage_with_eta(store, ingress_id, label, detail, None, state)
+}
+
+pub fn append_live_stage_with_eta(
+    store: &Store,
+    ingress_id: IngressId,
+    label: &str,
+    detail: Option<&str>,
+    eta: Option<&str>,
+    state: &str,
+) -> Result<Option<LiveStatus>> {
     let Some(mut current) = get_live_status(store, ingress_id)? else {
         return Ok(None);
     };
@@ -93,11 +104,12 @@ pub fn append_live_stage(
     {
         return Ok(None);
     }
-    if current
-        .stages
-        .last()
-        .is_some_and(|stage| stage.label == label && stage.detail.as_deref() == detail)
-    {
+    let clean_eta = eta.map(str::trim).filter(|v| !v.is_empty());
+    if current.stages.last().is_some_and(|stage| {
+        stage.label == label
+            && stage.detail.as_deref() == detail
+            && stage.eta.as_deref() == clean_eta
+    }) {
         return Ok(Some(current));
     }
     if let Some(stage) = current
@@ -112,6 +124,7 @@ pub fn append_live_stage(
         state: state.into(),
         at: timestamp(),
         detail: detail.map(String::from),
+        eta: clean_eta.map(String::from),
     });
     Ok(Some(save_live_status(
         store,
@@ -195,6 +208,63 @@ pub fn close_live_status_by_message_id(
     Ok(Some(ingress_id))
 }
 
+pub fn list_open_live_statuses(store: &Store) -> Result<Vec<LiveStatus>> {
+    ensure(store)?;
+    let mut stmt = store.0.prepare(
+        "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE closed=0 ORDER BY updated_at ASC",
+    )?;
+    let rows = stmt.query_map([], decode)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+pub fn append_live_stage_at(
+    store: &Store,
+    ingress_id: IngressId,
+    label: &str,
+    detail: Option<&str>,
+    state: &str,
+    at: &str,
+) -> Result<Option<LiveStatus>> {
+    let Some(mut current) = get_live_status(store, ingress_id)? else {
+        return Ok(None);
+    };
+    if current.closed
+        || current
+            .stages
+            .last()
+            .is_some_and(|stage| stage.state == "done")
+    {
+        return Ok(None);
+    }
+    current.stages.push(LiveStageEntry {
+        label: label.into(),
+        state: state.into(),
+        at: at.into(),
+        detail: detail.map(String::from),
+        eta: None,
+    });
+    let stages_json = serde_json::to_string(&current.stages)?;
+    store.0.execute(
+        "UPDATE channel_live_status SET stages_json=?,updated_at=? WHERE ingress_id=? AND closed=0",
+        params![stages_json, at, ingress_id.to_string()],
+    )?;
+    if let Some(mut event) = store.get_ingress(ingress_id)? {
+        event.live_message_id = Some(current.message_id.clone());
+        event.live_stages = current.stages.clone();
+        store.update_ingress(&event)?;
+    }
+    get_live_status(store, ingress_id)
+}
+
+pub fn set_live_updated_at(store: &Store, ingress_id: IngressId, at: &str) -> Result<()> {
+    ensure(store)?;
+    store.0.execute(
+        "UPDATE channel_live_status SET updated_at=? WHERE ingress_id=?",
+        params![at, ingress_id.to_string()],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +282,7 @@ mod tests {
             state: "active".into(),
             at: "now".into(),
             detail: None,
+            eta: None,
         };
         save_live_status(
             &store,
@@ -233,7 +304,24 @@ mod tests {
                 .len(),
             1
         );
-        append_live_stage(&store, ingress, "Reviewing", Some("Context"), "active").unwrap();
+        append_live_stage_with_eta(
+            &store,
+            ingress,
+            "Reviewing",
+            Some("Context"),
+            Some("2~3 分钟"),
+            "active",
+        )
+        .unwrap();
+        assert_eq!(
+            get_live_status(&store, ingress)
+                .unwrap()
+                .unwrap()
+                .stages
+                .last()
+                .and_then(|s| s.eta.as_deref()),
+            Some("2~3 分钟")
+        );
         assert_eq!(
             latest_open_live_for_group(&store, group)
                 .unwrap()

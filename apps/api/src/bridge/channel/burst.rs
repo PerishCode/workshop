@@ -154,7 +154,7 @@ async fn flush_events(
     for ingress_id in live_ids {
         let owned = app.clone();
         tokio::spawn(async move {
-            super::ack::advance_live(&owned, ingress_id, "Reviewing context", None).await;
+            super::ack::advance_live(&owned, ingress_id, super::ack::STAGE_REVIEWING, None).await;
         });
     }
     Ok(())

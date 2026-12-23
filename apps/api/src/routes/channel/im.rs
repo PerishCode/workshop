@@ -5,6 +5,7 @@ use axum::{
     extract::{Path, State},
 };
 use workshop_channel::ImReadQuery;
+use workshop_channel::delivery::cage::Ironcage;
 use workshop_channel::{DeliveryAction, ReconcileAction, gate_action};
 
 fn interactive_card(action: &DeliveryAction) -> Option<Value> {
@@ -119,6 +120,7 @@ async fn record_gate_block(
     id: ChannelId,
     action: &DeliveryAction,
     code: &str,
+    rule: Option<&str>,
     reason: &str,
 ) {
     let chat_id = match action {
@@ -139,7 +141,7 @@ async fn record_gate_block(
         } else {
             ChannelSecuritySeverity::High
         };
-        let detail = json!({"code": code, "reason": reason}).to_string();
+        let detail = json!({"code": code, "rule": rule, "reason": reason}).to_string();
         let sec = crate::bridge::channel::alert::make_security_event(
             id,
             chat_id,
@@ -170,8 +172,24 @@ pub async fn deliver(
     if human && (!matches!(mode, Mode::Operator) || !req.allow_human_identity.unwrap_or(false)) {
         return Err(StatusCode::FORBIDDEN.into());
     }
+    if let Err(violation) = Ironcage::global().check_content(&req.action) {
+        record_gate_block(
+            &app,
+            id,
+            &req.action,
+            violation.code,
+            violation.subrule,
+            violation.reason,
+        )
+        .await;
+        return Err(Failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error":"delivery blocked","code":violation.code,"reason":violation.reason})
+                .to_string(),
+        ));
+    }
     if let workshop_core::GateDecision::Block { code, reason } = gate_action(&req.action) {
-        record_gate_block(&app, id, &req.action, &code, &reason).await;
+        record_gate_block(&app, id, &req.action, &code, None, &reason).await;
         return Err(Failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error":"delivery blocked","code":code,"reason":reason}).to_string(),

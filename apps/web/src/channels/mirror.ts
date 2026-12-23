@@ -183,7 +183,7 @@ function fromsecurity(event: Channelsecurityevent): Channelthreaditem {
     rule_id: event.rule_id ?? null,
     summary: event.summary ?? event.excerpt_redacted ?? "Security event recorded",
     excerpt_redacted: event.excerpt_redacted ?? null,
-    raw_payload_json: event.detail_json ?? null,
+    raw_payload_json: event.detail_json ?? event.detail ?? null,
     risk_flags: event.risk_flags,
     source_ref: event.source_ref ?? event.rule_id ?? null,
     source_ingress_id: event.ingress_id ?? null,

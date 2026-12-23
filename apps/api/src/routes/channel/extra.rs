@@ -336,3 +336,149 @@ pub async fn event(State(app): State<App>, mode: Mode, Path(id): Path<IngressId>
     let e = db.get_ingress(id)?.ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({"event":e})))
 }
+
+#[derive(Deserialize)]
+pub struct ProgressInput {
+    pub ingress_id: IngressId,
+    pub label: String,
+    #[serde(default)]
+    pub eta: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+}
+
+fn progress_allowed(mode: &Mode, db: &Store, channel: &Channel) -> Api<bool> {
+    if matches!(mode, Mode::Operator) {
+        return Ok(true);
+    }
+    if mode.secretary_member(db).is_ok() {
+        return Ok(true);
+    }
+    let Some(lease) = mode.lease(db)? else {
+        return Ok(false);
+    };
+    if channel.alert_agent_id == Some(lease.agent_id) {
+        return Ok(true);
+    }
+    let bound = db
+        .list_channel_routes(Some(channel.id))?
+        .into_iter()
+        .filter(|r| r.enabled)
+        .any(|r| {
+            r.target_agent_id == Some(lease.agent_id)
+                || (r.target_agent_id.is_none() && r.target_group_id == lease.group_id)
+        });
+    Ok(bound)
+}
+
+async fn run_progress(
+    app: App,
+    mode: Mode,
+    path_channel: Option<ChannelId>,
+    req: ProgressInput,
+) -> Api {
+    let label = req.label.trim();
+    if label.is_empty() {
+        return Err(Failure(StatusCode::BAD_REQUEST, "label required".into()));
+    }
+    let eta = req
+        .eta
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from);
+    let requested = path_channel.or(req.channel_id);
+    let (channel_id, sealed) = {
+        let db = app.db.lock().await;
+        let live = workshop_store::channel::live::get_live_status(&db, req.ingress_id)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if requested.is_some_and(|cid| cid != live.channel_id) {
+            return Err(StatusCode::NOT_FOUND.into());
+        }
+        let channel = db
+            .get_channel(live.channel_id)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if !progress_allowed(&mode, &db, &channel)? {
+            return Err(StatusCode::FORBIDDEN.into());
+        }
+        let is_sealed = live.closed || live.stages.last().is_some_and(|s| s.state == "done");
+        (live.channel_id, is_sealed)
+    };
+    let preview_stage = workshop_core::LiveStageEntry {
+        label: label.to_string(),
+        state: "active".into(),
+        at: now()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        detail: None,
+        eta: eta.clone(),
+    };
+    let card = crate::bridge::channel::ack::status_card_with_meta(
+        label,
+        &[preview_stage],
+        None,
+        eta.as_deref(),
+        now(),
+    );
+    let check_action = workshop_channel::DeliveryAction::PatchCard {
+        message_id: "progress-check".into(),
+        card,
+    };
+    if let Err(violation) =
+        workshop_channel::delivery::cage::Ironcage::global().check_content(&check_action)
+    {
+        return Err(Failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "error": "progress blocked",
+                "code": violation.code,
+                "reason": violation.reason
+            })
+            .to_string(),
+        ));
+    }
+    if sealed {
+        return Ok(Json(json!({
+            "status": "sealed",
+            "closed": true,
+            "patched": false,
+            "ingress_id": req.ingress_id,
+            "channel_id": channel_id,
+        })));
+    }
+    let intent = crate::bridge::channel::ack::advance_live_with_meta(
+        &app,
+        req.ingress_id,
+        label,
+        None,
+        eta.as_deref(),
+    )
+    .await;
+    Ok(Json(json!({
+        "status": "updated",
+        "closed": false,
+        "patched": intent.is_some(),
+        "ingress_id": req.ingress_id,
+        "channel_id": channel_id,
+        "label": label,
+        "eta": eta,
+        "intent": intent,
+    })))
+}
+
+pub async fn progress_by_channel(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<ChannelId>,
+    Json(req): Json<ProgressInput>,
+) -> Api {
+    run_progress(app, mode, Some(id), req).await
+}
+
+pub async fn progress_auto(
+    State(app): State<App>,
+    mode: Mode,
+    Json(req): Json<ProgressInput>,
+) -> Api {
+    run_progress(app, mode, None, req).await
+}

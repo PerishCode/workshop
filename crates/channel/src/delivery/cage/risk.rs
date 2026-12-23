@@ -1,4 +1,4 @@
-use super::has_credential;
+use super::credential_rule;
 use workshop_core::ChannelSecuritySeverity;
 
 const MAX_RAW_PAYLOAD_BYTES: usize = 32_768;
@@ -6,6 +6,7 @@ const MAX_RAW_PAYLOAD_BYTES: usize = 32_768;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskReport {
     pub flags: Vec<String>,
+    pub rules: Vec<String>,
     pub severity: Option<ChannelSecuritySeverity>,
 }
 
@@ -20,6 +21,12 @@ impl RiskReport {
         });
     }
 
+    fn push_rule(&mut self, rule: &str) {
+        if !self.rules.iter().any(|existing| existing == rule) {
+            self.rules.push(rule.into());
+        }
+    }
+
     pub fn is_red_light(&self) -> bool {
         self.severity
             .is_some_and(ChannelSecuritySeverity::is_red_light)
@@ -29,12 +36,16 @@ impl RiskReport {
 pub fn scan_inbound(msg_type: &str, rendered: &str, raw_payload: &str) -> RiskReport {
     let mut report = RiskReport {
         flags: Vec::new(),
+        rules: Vec::new(),
         severity: None,
     };
     let lower = rendered.to_ascii_lowercase();
     scan_prompt_injection(&lower, &mut report);
-    if has_credential(rendered, &[]) || has_credential(raw_payload, &[]) {
-        report.push("secret_pattern", ChannelSecuritySeverity::Critical);
+    for candidate in [rendered, raw_payload] {
+        if let Some(rule) = credential_rule(candidate, &[]) {
+            report.push("secret_pattern", ChannelSecuritySeverity::Critical);
+            report.push_rule(rule);
+        }
     }
     if has_cross_chat_ref(&lower) {
         report.push("cross_chat_ref", ChannelSecuritySeverity::Warning);

@@ -325,6 +325,8 @@ pub fn router() -> Router<App> {
         .route("/channels/{id}/drafts/{did}/discard", post(draft::discard))
         .route("/channels/{id}/im/read", post(im::read))
         .route("/channels/{id}/im/status", post(im::status))
+        .route("/channels/{id}/im/progress", post(progress_by_channel))
+        .route("/channels/im/progress", post(progress_auto))
         .route("/channels/{id}/office", post(office::execute))
         .route("/channels/{id}/broker", post(broker::execute))
         .route("/channels/{id}/broker/rules", get(broker::rules))

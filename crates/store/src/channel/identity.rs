@@ -21,8 +21,16 @@ WHERE delivery_kind != 'ephemeral_status'
     OR json_extract(data, '$.delivery_kind') = 'ephemeral_status'
     OR (
       json_extract(data, '$.data.kind') IN ('send_message', 'reply_message', 'patch_card')
-      AND json_extract(data, '$.data.raw_payload_json') LIKE '%**Current stage**%'
-      AND json_extract(data, '$.data.raw_payload_json') LIKE '%\"Live status\"%'
+      AND (
+        (
+          json_extract(data, '$.data.raw_payload_json') LIKE '%**Current stage**%'
+          AND json_extract(data, '$.data.raw_payload_json') LIKE '%\"Live status\"%'
+        )
+        OR (
+          json_extract(data, '$.data.raw_payload_json') LIKE '%**当前进度**%'
+          AND json_extract(data, '$.data.raw_payload_json') LIKE '%\"处理进度\"%'
+        )
+      )
     )
     OR (
       json_extract(data, '$.data.kind') IN ('send_message', 'reply_message', 'patch_card')
@@ -36,13 +44,16 @@ WHERE delivery_kind != 'ephemeral_status'
       )
       AND (
         json_extract(data, '$.data.rendered_text') LIKE '%Received · Routing%'
+        OR json_extract(data, '$.data.rendered_text') LIKE '%已收到，正在读取上下文%'
         OR json_extract(data, '$.data.raw_payload_json') LIKE '%**Current stage**%'
+        OR json_extract(data, '$.data.raw_payload_json') LIKE '%**当前进度**%'
       )
     )
   )
   AND NOT (
     idempotency_key LIKE 'draft:%'
     AND COALESCE(json_extract(data, '$.data.raw_payload_json'), '') NOT LIKE '%**Current stage**%'
+    AND COALESCE(json_extract(data, '$.data.raw_payload_json'), '') NOT LIKE '%**当前进度**%'
   );";
 
 fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {

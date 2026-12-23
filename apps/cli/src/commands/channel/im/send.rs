@@ -423,6 +423,12 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
             )
             .await
         }
+        Im::Progress {
+            channel,
+            ingress,
+            label,
+            eta,
+        } => status::execute_progress(c, channel, ingress, label, eta).await,
         Im::Upload {
             target,
             kind,

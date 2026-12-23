@@ -13,6 +13,8 @@ use workshop_core::{ChannelId, HostRole};
 mod clean;
 mod glass;
 mod live;
+mod liveness;
+mod quarantine;
 async fn write_line<T: serde::Serialize>(writer: &mut OwnedWriteHalf, val: &T) {
     let mut bytes = serde_json::to_vec(val).unwrap();
     bytes.push(b'\n');

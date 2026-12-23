@@ -1,5 +1,8 @@
 pub mod risk;
+mod secret;
 use super::DeliveryAction;
+use secret::credential_rule;
+pub use secret::has_credential;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
@@ -83,6 +86,7 @@ pub struct CageViolation {
     pub layer: CageLayer,
     pub code: &'static str,
     pub reason: &'static str,
+    pub subrule: Option<&'static str>,
     pub force_leader_fallback: bool,
 }
 struct State {
@@ -177,11 +181,11 @@ impl Ironcage {
     fn text(&self, text: &str) -> Result<(), CageViolation> {
         let t = text.trim();
         if t.is_empty() || t.chars().count() > 20_000 || t.len() > 65_536 {
-            return Err(v(CageLayer::TextLimit, "text_limit", false));
+            return Err(v(CageLayer::TextLimit, "text_limit", false, None));
         }
         let l = t.to_ascii_lowercase();
         if t.contains("@所有人") || l.contains("<at user_id=\"all\">") || mention_all(&l) {
-            return Err(v(CageLayer::TextLimit, "mention_all", false));
+            return Err(v(CageLayer::TextLimit, "mention_all", false, None));
         }
         Ok(())
     }
@@ -206,13 +210,18 @@ impl Ironcage {
                 .iter()
                 .any(|v| !v.is_empty() && text.contains(v))
         {
-            return Err(v(CageLayer::SensitivePath, "sensitive_path", false));
+            return Err(v(CageLayer::SensitivePath, "sensitive_path", false, None));
         }
         Ok(())
     }
     fn credential(&self, text: &str) -> Result<(), CageViolation> {
-        if has_credential(text, &self.config.secret_prefixes) {
-            return Err(v(CageLayer::CredentialLeak, "credential_leak", true));
+        if let Some(subrule) = credential_rule(text, &self.config.secret_prefixes) {
+            return Err(v(
+                CageLayer::CredentialLeak,
+                "credential_leak",
+                true,
+                Some(subrule),
+            ));
         }
         Ok(())
     }
@@ -230,21 +239,21 @@ impl Ironcage {
             || s.hour.len() >= self.config.global_hour
             || chat_len >= self.config.chat_per_minute
         {
-            return Err(v(CageLayer::RateLimit, "rate_limit", false));
+            return Err(v(CageLayer::RateLimit, "rate_limit", false, None));
         }
         if proactive
             && s.sends
                 .get(chat)
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(self.config.proactive_secs))
         {
-            return Err(v(CageLayer::RateLimit, "proactive_cooldown", false));
+            return Err(v(CageLayer::RateLimit, "proactive_cooldown", false, None));
         }
         let hash = hex::encode(Sha256::digest(text.as_bytes()));
         if s.recent
             .get(&hash)
             .is_some_and(|at| at.elapsed() < Duration::from_secs(self.config.duplicate_secs))
         {
-            return Err(v(CageLayer::RateLimit, "duplicate_flood", false));
+            return Err(v(CageLayer::RateLimit, "duplicate_flood", false, None));
         }
         s.minute.push_back(now);
         s.hour.push_back(now);
@@ -256,11 +265,17 @@ impl Ironcage {
         Ok(())
     }
 }
-fn v(layer: CageLayer, code: &'static str, force: bool) -> CageViolation {
+fn v(
+    layer: CageLayer,
+    code: &'static str,
+    force: bool,
+    subrule: Option<&'static str>,
+) -> CageViolation {
     CageViolation {
         layer,
         code,
         reason: "outbound content blocked",
+        subrule,
         force_leader_fallback: force,
     }
 }
@@ -272,16 +287,6 @@ fn trim(q: &mut VecDeque<Instant>, now: Instant, secs: u64) {
         q.pop_front();
     }
 }
-fn token_after(text: &str, prefix: &str, min: usize) -> bool {
-    text.match_indices(prefix).any(|(i, _)| {
-        (i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())
-            && text[i + prefix.len()..]
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-                .count()
-                >= min
-    })
-}
 fn mention_all(text: &str) -> bool {
     text.len() >= 4
         && (0..=text.len() - 4).any(|i| {
@@ -290,59 +295,13 @@ fn mention_all(text: &str) -> bool {
                 && (i + 4 == text.len() || !text.as_bytes()[i + 4].is_ascii_alphanumeric())
         })
 }
-fn token_upper(text: &str, prefix: &str) -> bool {
-    text.match_indices(prefix).any(|(i, _)| {
-        (i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())
-            && text[i + 4..].bytes().take(16).count() == 16
-            && text[i + 4..]
-                .bytes()
-                .take(16)
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    })
-}
-fn bearer(text: &str) -> bool {
-    text.split("Bearer ")
-        .skip(1)
-        .any(|v| v.split_whitespace().next().is_some_and(|v| v.len() >= 20))
-}
-fn jwt(text: &str) -> bool {
-    let p: Vec<_> = text.split('.').collect();
-    p.len() == 3 && p.iter().all(|v| v.starts_with("eyJ") && v.len() >= 11)
-}
-fn uri_secret(text: &str) -> bool {
-    text.split("://").skip(1).any(|v| {
-        v.split('@').next().is_some_and(|auth| {
-            auth.contains(':') && auth.split(':').nth(1).is_some_and(|p| p.len() >= 4)
-        })
-    })
-}
-pub fn has_credential(text: &str, extra_prefixes: &[String]) -> bool {
-    for prefix in [
-        "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xoxb-", "xoxp-", "xoxa-",
-    ]
-    .into_iter()
-    .chain(extra_prefixes.iter().map(String::as_str))
-    {
-        let min = if prefix == "sk-" || prefix.starts_with('x') {
-            16
-        } else {
-            20
-        };
-        if token_after(text, prefix, min) {
-            return true;
-        }
-    }
-    for prefix in ["AKIA", "ASIA"] {
-        if token_upper(text, prefix) {
-            return true;
-        }
-    }
-    bearer(text) || jwt(text) || uri_secret(text) || text.contains("PRIVATE KEY-----")
-}
 pub fn check(action: &DeliveryAction) -> Result<(), String> {
     Ironcage::global()
         .check(action)
-        .map_err(|v| v.code.to_string())
+        .map_err(|v| match v.subrule {
+            Some(rule) => format!("{}|{}", v.code, rule),
+            None => v.code.to_string(),
+        })
 }
 pub fn check_content(action: &DeliveryAction) -> Result<(), String> {
     Ironcage::global()

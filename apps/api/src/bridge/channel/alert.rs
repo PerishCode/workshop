@@ -111,6 +111,20 @@ pub(crate) async fn red_light(app: &App, channel: &Channel, event: &ChannelSecur
         ChannelSecurityKind::PolicyDenial => "policy_denial",
         ChannelSecurityKind::IsolationRejected => "isolation_rejected",
     };
+    let rule = event
+        .detail_json
+        .as_deref()
+        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        .and_then(|value| value["rule"].as_str().map(String::from));
+    let detail = match rule {
+        Some(rule) => format!(
+            "code={} rule={} flags={}",
+            event.code,
+            rule,
+            event.risk_flags.join(",")
+        ),
+        None => format!("code={} flags={}", event.code, event.risk_flags.join(",")),
+    };
     let _ = super::notify::dispatch_alert(
         app,
         super::notify::ChannelAlert {
@@ -120,7 +134,7 @@ pub(crate) async fn red_light(app: &App, channel: &Channel, event: &ChannelSecur
             category: category.into(),
             severity,
             summary: event.summary.clone(),
-            detail: format!("code={} flags={}", event.code, event.risk_flags.join(",")),
+            detail,
             force_leader_fallback: event.severity == ChannelSecuritySeverity::Critical,
         },
     )

@@ -53,6 +53,18 @@ async fn channel_glass_threads_envoy_isolation_and_red_light_alert() {
     let ch = env.post("channels", json!({"name":"glass-ch"}), 201).await;
     let cid_str = ch["channel"]["id"].as_str().unwrap().to_string();
     let cid: ChannelId = cid_str.parse().unwrap();
+    env.post(
+        &format!("channels/{cid_str}/routes"),
+        json!({
+            "target_group_id": sec_id,
+            "chat_id": "oc_beta",
+            "feed_mode": "post_and_wake",
+            "allow_wake": true,
+            "burst_window_ms": 0
+        }),
+        201,
+    )
+    .await;
 
     let raw_post = r#"{"title":"Release","content":[[{"tag":"text","text":"Check logs"}]]}"#;
     tx.send(raw_in_chat(

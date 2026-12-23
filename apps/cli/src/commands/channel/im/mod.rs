@@ -195,6 +195,16 @@ pub enum Im {
         #[arg(long)]
         detail: Option<String>,
     },
+    Progress {
+        #[arg(long, alias = "id", value_name = "NAME|UUID")]
+        channel: Option<String>,
+        #[arg(long)]
+        ingress: String,
+        #[arg(long)]
+        label: String,
+        #[arg(long)]
+        eta: Option<String>,
+    },
     Upload {
         #[command(flatten)]
         target: Target,

@@ -7,6 +7,7 @@ let {
   tone = "neutral",
   dot = false,
   pulse = false,
+  mono = false,
   icon,
   title,
   children,
@@ -14,6 +15,7 @@ let {
   tone?: "neutral" | "accent" | "ok" | "warn" | "danger";
   dot?: boolean;
   pulse?: boolean;
+  mono?: boolean;
   icon?: Sign;
   title?: string;
   children?: Snippet;
@@ -25,6 +27,7 @@ let icononly = $derived(Boolean(icon) && !children);
 <span
   class:dot
   class:pulse
+  class:mono
   class:icononly
   data-paint={tone}
   title={title || undefined}
@@ -57,6 +60,12 @@ let icononly = $derived(Boolean(icon) && !children);
     line-height: 1.45;
     max-width: 100%;
     white-space: nowrap;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    text-transform: none;
   }
   .icononly {
     justify-content: center;

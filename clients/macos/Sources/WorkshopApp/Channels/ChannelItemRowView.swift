@@ -53,11 +53,32 @@ struct ChannelItemRowView: View {
             authorLabelText
             senderIdTag
             metaPills
+            liveBadge
             Spacer(minLength: 4)
             stageCornerDisclosure
             timestampLabel
             modeSwitchButton
         }
+    }
+
+    @ViewBuilder
+    private var liveBadge: some View {
+        if let live = item.effectiveLiveStatus, live.isActive, let title = live.title {
+            HStack(spacing: 3) {
+                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                Text(liveText(title, live: live, date: live.updatedAt ?? item.createdAt))
+            }
+            .font(.caption2)
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .workshopAnchor(component: "channels.liveBadge", scope: "channels", role: "status")
+        }
+    }
+
+    private func liveText(_ title: String, live: ChannelLiveStatus, date: String?) -> String {
+        [title, live.eta, ChannelTimelineHelper.elapsed(from: date)].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var authorLabelText: some View {
@@ -127,6 +148,7 @@ struct ChannelItemRowView: View {
             }
             if let code = item.code, !code.isEmpty { pill(code, color: .red) }
             if let sourceRef = item.sourceRef, !sourceRef.isEmpty { pill(sourceRef, color: .secondary) }
+            if let rule = item.securityRule { pill("rule: \(rule)", color: .red) }
             ForEach(item.riskFlags, id: \.self) { flag in
                 pill(flag, color: ChannelStyle.riskFlagColor(flag))
             }

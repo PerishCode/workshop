@@ -345,7 +345,7 @@ async fn p97d_live_noise_filtering_and_metadata_resolution() {
     assert_eq!(out_closed[0]["live_stages_count"], 2);
     assert_eq!(
         out_closed[0]["live_stages"],
-        json!(["Received · Routing", "Inspecting"])
+        json!(["已收到，正在读取上下文", "Inspecting"])
     );
     let in_closed = tl_closed["items"]
         .as_array()
@@ -399,4 +399,46 @@ async fn p97d_live_noise_filtering_and_metadata_resolution() {
             .iter()
             .any(|(m, p)| m == "GET" && p.contains("/contact/v3/users/ou_mock_denied"))
     );
+}
+
+#[tokio::test]
+async fn ironcage_uri_rule_and_clean_urls() {
+    let (base, _) = spawn_mock_feishu();
+    unsafe { std::env::set_var("WORKSHOP_FEISHU_API_BASE", &base) };
+    let (env, _) = setup_env_with_ingress();
+    let (sec_id, _) = make_group(&env, "Desk").await;
+    env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
+        .await;
+    let cid = setup_channel(&env, &sec_id).await;
+    let clean = env
+        .post_raw(
+            &format!("channels/{cid}/deliver"),
+            json!({
+                "idempotency_key": "iron-clean",
+                "action": {"action":"send_message", "receive_id_type":"chat_id", "receive_id":"oc_mock_group", "msg_type":"text", "content":"https://example.com/a https://example.com:8443/b role: developer contact user@example.com"}
+            }),
+        )
+        .await;
+    assert_ne!(clean.0, 422, "{}", clean.1);
+    let blocked = env
+        .post_raw(
+            &format!("channels/{cid}/deliver"),
+            json!({
+                "idempotency_key": "iron-uri",
+                "action": {"action":"send_message", "receive_id_type":"chat_id", "receive_id":"oc_mock_group", "msg_type":"text", "content":"postgres://admin:S3cr3tPass99@db.local:5432/app"}
+            }),
+        )
+        .await;
+    assert_eq!(blocked.0, 422);
+    assert!(!blocked.1.contains("S3cr3tPass99"));
+    let thread = get_json(&env, &format!("channels/{cid}/threads/oc_mock_group")).await;
+    let event = thread["security_events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["code"] == "credential_leak")
+        .unwrap();
+    let detail = event["detail_json"].as_str().unwrap();
+    assert!(detail.contains("\"rule\":\"uri_userinfo\""));
+    assert!(!detail.contains("S3cr3tPass99"));
 }
