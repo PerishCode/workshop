@@ -32,6 +32,8 @@ fn sample_event(text: &str) -> IngressEvent {
         status: IngressStatus::Recorded,
         disposition_reason: None,
         ack_reaction_id: None,
+        live_message_id: None,
+        live_stages: Vec::new(),
         matched_rule_id: None,
         created_at: OffsetDateTime::now_utc(),
     }

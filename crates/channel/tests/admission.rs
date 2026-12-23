@@ -41,6 +41,8 @@ fn mk_event(
         status: IngressStatus::Recorded,
         disposition_reason: None,
         ack_reaction_id: None,
+        live_message_id: None,
+        live_stages: Vec::new(),
         matched_rule_id: None,
         created_at: base_time(),
     }
@@ -58,6 +60,7 @@ fn mk_route(channel_id: ChannelId, allow_wake: bool) -> ChannelRoute {
         target_group_id: GroupId::new(),
         feed_mode: FeedMode::PostAndWake,
         ack_onit: false,
+        live_status: false,
         allow_wake,
         target_agent_id: None,
         burst_window_ms: None,

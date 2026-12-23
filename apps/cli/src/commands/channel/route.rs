@@ -65,6 +65,8 @@ pub enum Route {
         #[arg(long)]
         ack_onit: bool,
         #[arg(long)]
+        live_status: bool,
+        #[arg(long)]
         allow_wake: bool,
         #[arg(long)]
         disabled: bool,
@@ -103,6 +105,8 @@ pub enum Route {
         #[arg(long)]
         ack_onit: Option<bool>,
         #[arg(long)]
+        live_status: Option<bool>,
+        #[arg(long)]
         allow_wake: Option<bool>,
         #[arg(long)]
         enabled: Option<bool>,
@@ -133,6 +137,7 @@ fn add_body(
     require_mention: bool,
     feed_mode: Option<Feed>,
     ack_onit: bool,
+    live_status: bool,
     allow_wake: bool,
     disabled: bool,
     target_agent: Option<&str>,
@@ -160,6 +165,9 @@ fn add_body(
     }
     if ack_onit {
         body.insert("ack_onit".into(), json!(true));
+    }
+    if live_status {
+        body.insert("live_status".into(), json!(true));
     }
     if allow_wake {
         body.insert("allow_wake".into(), json!(true));
@@ -195,6 +203,7 @@ fn update_body(
     require_mention: Option<bool>,
     feed_mode: Option<Feed>,
     ack_onit: Option<bool>,
+    live_status: Option<bool>,
     allow_wake: Option<bool>,
     enabled: Option<bool>,
     target_agent: Option<&str>,
@@ -228,6 +237,9 @@ fn update_body(
     }
     if let Some(v) = ack_onit {
         body.insert("ack_onit".into(), json!(v));
+    }
+    if let Some(v) = live_status {
+        body.insert("live_status".into(), json!(v));
     }
     if let Some(v) = allow_wake {
         body.insert("allow_wake".into(), json!(v));
@@ -275,6 +287,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             context_limit,
             signal_patterns,
             signal_cooldown_secs,
+            live_status,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = group::resolve_group(c, group).await?;
@@ -286,6 +299,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *require_mention,
                 *feed_mode,
                 *ack_onit,
+                *live_status,
                 *allow_wake,
                 *disabled,
                 target_agent.as_deref(),
@@ -315,6 +329,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
             context_limit,
             signal_patterns,
             signal_cooldown_secs,
+            live_status,
         } => {
             let id = resolve_target(c, target).await?;
             let gid = match group.as_deref() {
@@ -331,6 +346,7 @@ pub async fn execute(c: &Client, cmd: &Route) -> Result {
                 *require_mention,
                 *feed_mode,
                 *ack_onit,
+                *live_status,
                 *allow_wake,
                 *enabled,
                 target_agent.as_deref(),

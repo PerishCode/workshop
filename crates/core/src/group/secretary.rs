@@ -1,4 +1,4 @@
-use crate::{AgentId, DispatchId, GroupId, MaterialId, PostId, WakeId};
+use crate::{AgentId, DispatchId, GroupId, IngressId, MaterialId, PostId, WakeId};
 use time::OffsetDateTime;
 
 fn default_true() -> bool {
@@ -40,6 +40,8 @@ pub struct Dispatch {
     pub target_group_id: GroupId,
     pub summary: String,
     pub body: String,
+    #[serde(default)]
+    pub source_ingress_id: Option<IngressId>,
     #[serde(default)]
     pub material_ids: Vec<MaterialId>,
     pub trigger: DispatchTrigger,

@@ -1,3 +1,4 @@
+use super::plain::preview_summary;
 use crate::{ChannelError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,7 +43,7 @@ pub struct FeishuCard {
 pub fn markdown_card(title: Option<&str>, markdown: &str) -> Value {
     let mut card = json!({
         "schema": "2.0",
-        "config": {"wide_screen_mode": true},
+        "config": {"wide_screen_mode": true, "summary": {"content": preview_summary(markdown, 60)}},
         "body": {"elements": [{"tag": "markdown", "content": markdown}]}
     });
     if let Some(title) = title.map(str::trim).filter(|value| !value.is_empty()) {

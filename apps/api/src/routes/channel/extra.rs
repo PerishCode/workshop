@@ -30,6 +30,7 @@ fn route_value(id: RouteId, channel: ChannelId, r: RouteInput) -> ChannelRoute {
         target_group_id: r.target_group_id.unwrap_or_default(),
         feed_mode: r.feed_mode.unwrap_or(default_feed),
         ack_onit: r.ack_onit.unwrap_or(false),
+        live_status: r.live_status.unwrap_or(false),
         allow_wake,
         target_agent_id: None,
         burst_window_ms: r.burst_window_ms,
@@ -102,6 +103,9 @@ pub async fn update_route(
     }
     if let Some(value) = req.ack_onit {
         r.ack_onit = value;
+    }
+    if let Some(value) = req.live_status {
+        r.live_status = value;
     }
     if let Some(value) = req.allow_wake {
         r.allow_wake = value;

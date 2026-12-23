@@ -220,6 +220,7 @@ pub struct CreateDispatch {
     target_group_id: GroupId,
     summary: String,
     body: String,
+    source_ingress_id: Option<IngressId>,
     #[serde(default)]
     material_ids: Vec<MaterialId>,
     #[serde(default = "default_trigger")]

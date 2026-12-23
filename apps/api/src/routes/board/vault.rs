@@ -305,6 +305,8 @@ pub(crate) fn run_action(
                 mode: action_mode.unwrap_or(ChannelMode::IngressOnly),
                 status: ChannelStatus::Disconnected,
                 delivery_policy: delivery_policy.unwrap_or(DeliveryPolicy::Disabled),
+                preserve_periods: false,
+                footer_mode: Default::default(),
                 app_id: None,
                 bot_open_id: None,
                 admin_open_id: None,

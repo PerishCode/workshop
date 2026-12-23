@@ -1,3 +1,11 @@
+fn open_live(event: &IngressEvent) -> bool {
+    event.live_message_id.is_some()
+        && event
+            .live_stages
+            .last()
+            .is_none_or(|stage| stage.state != "done")
+}
+
 pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<Dispatch> {
     let mut db = app.db.lock().await;
     let mut item = db.get_dispatch(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -88,6 +96,15 @@ pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<D
     item.delivered_at = Some(now);
     item.updated_at = now;
     db.update_dispatch(&item)?;
+    let live_ingress = item.source_ingress_id.or_else(|| {
+        secretary.and_then(|group| {
+            db.list_ingress(None, Some(group), 20)
+                .ok()?
+                .into_iter()
+                .find(open_live)
+                .map(|event| event.id)
+        })
+    });
     app.emit(
         &db,
         Some(item.target_group_id),
@@ -109,6 +126,18 @@ pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<D
         let owned = app.clone();
         tokio::spawn(async move {
             inbox::flush(&owned, aid).await;
+        });
+    }
+    if let Some(ingress_id) = live_ingress {
+        let owned = app.clone();
+        tokio::spawn(async move {
+            crate::bridge::channel::ack::advance_live(
+                &owned,
+                ingress_id,
+                "Dispatched to specialist group",
+                None,
+            )
+            .await;
         });
     }
     Ok(item)
@@ -144,6 +173,7 @@ pub async fn create_dispatch(
         target_group_id: target.id,
         summary: input.summary.trim().into(),
         body: input.body,
+        source_ingress_id: input.source_ingress_id,
         material_ids: input.material_ids,
         trigger: input.trigger,
         deliver_after: input.deliver_after,

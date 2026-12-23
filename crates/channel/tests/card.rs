@@ -2,8 +2,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use workshop_channel::{
-    AlertCard, CallbackSignature, ChannelError, build_interaction_card, markdown_card, parse_alert,
-    verify_and_parse_callback,
+    AlertCard, CallbackSignature, ChannelError, build_auto_footer, build_interaction_card,
+    markdown_card, parse_alert, plain_with_footer, render_card_template, sanitize_card_markdown,
+    strip_trailing_cjk_periods, verify_and_parse_callback,
 };
 use workshop_core::{
     ChannelId, GroupId, Interaction, InteractionAction, InteractionId, InteractionPriority,
@@ -48,6 +49,40 @@ fn markdown_card_places_and_omits_header_correctly() {
     assert_eq!(card["header"]["title"]["content"], "Title");
     assert!(markdown_card(None, "body").get("header").is_none());
     assert!(markdown_card(Some("  "), "body").get("header").is_none());
+}
+
+#[test]
+fn p93_period_sanitizer_is_idempotent_and_respects_zones() {
+    let input = "正文。\n- 要点。\n1. 项目。\n• 项目。\n根因已锁定。下一步正在验证。\n```\n代码。\n~~~\n仍在代码。\n```\n`代码。`\n「已完成。」\n“已完成。”\n『已完成。』\n省略。。。";
+    let output = strip_trailing_cjk_periods(input);
+    assert_eq!(
+        output,
+        "正文\n- 要点\n1. 项目\n• 项目\n根因已锁定。下一步正在验证\n```\n代码。\n~~~\n仍在代码。\n```\n`代码。`\n「已完成。」\n“已完成。”\n『已完成。』\n省略。。。"
+    );
+    assert_eq!(strip_trailing_cjk_periods(&output), output);
+}
+
+#[test]
+fn p93_cards_and_footer_helpers() {
+    let card = plain_with_footer(
+        "## **A very long preview line that should be shortened cleanly**",
+        Some("<&"),
+    );
+    assert!(card.get("header").is_none());
+    assert_eq!(card["body"]["padding"], "12px 14px");
+    assert_eq!(card["body"]["vertical_spacing"], "8px");
+    assert!(card["config"]["summary"]["content"].as_str().unwrap().len() <= 60);
+    assert!(
+        card["body"]["elements"].as_array().unwrap().iter().any(
+            |v| v["text_size"] == "notation" && v["content"].as_str().unwrap().contains("&lt;")
+        )
+    );
+    let mut value = json!({"body":{"elements":[{"tag":"markdown","content":"正文。"},{"tag":"markdown","text_size":"notation","content":"保留。"}]}});
+    sanitize_card_markdown(&mut value);
+    assert_eq!(value["body"]["elements"][0]["content"], "正文");
+    assert_eq!(value["body"]["elements"][1]["content"], "保留。");
+    let footer = build_auto_footer(Some("agent"), Some("provider/model-name"), Some(3)).unwrap();
+    assert!(footer.len() <= 64 && footer.contains("agent") && footer.contains("3s"));
 }
 
 #[test]
@@ -185,4 +220,46 @@ fn card_callback_accepts_card20_payload_value() {
     let parsed = workshop_channel::parse_card_callback(&payload, "nonce").unwrap();
     assert_eq!(parsed.interaction_id, id);
     assert_eq!(parsed.payload, json!({"decision":"approve"}));
+}
+
+#[test]
+fn card_templates_render_root_headers_and_collapsed_details() {
+    let cases = [
+        (
+            "digest",
+            json!({"title":"D","items":[{"status":"ready","title":"A","summary":"Done"}],"details":"More"}),
+            "green",
+        ),
+        (
+            "decision",
+            json!({"title":"D","context":"Choose","options":[{"label":"A","title":"Alpha","summary":"Good"}]}),
+            "orange",
+        ),
+        (
+            "diagnosis",
+            json!({"title":"D","verdict":"V","root_cause":"C","action_plan":"P","evidence":"E"}),
+            "red",
+        ),
+        (
+            "status",
+            json!({"title":"D","stage":"A","stages":[{"label":"A","state":"active"}]}),
+            "turquoise",
+        ),
+    ];
+    for (kind, data, color) in cases {
+        let card = render_card_template(kind, &data).unwrap();
+        assert_eq!(card["schema"], "2.0");
+        assert_eq!(card["config"]["wide_screen_mode"], true);
+        assert_eq!(card["header"]["template"], color);
+        assert!(card["body"].get("header").is_none());
+        if kind == "digest" {
+            assert_eq!(card["body"]["elements"][1]["expanded"], false);
+        }
+    }
+}
+
+#[test]
+fn card_templates_reject_unknown_and_missing_fields() {
+    assert!(render_card_template("unknown", &json!({})).is_err());
+    assert!(render_card_template("status", &json!({"title":"x"})).is_err());
 }

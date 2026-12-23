@@ -13,6 +13,30 @@ fn send(content: &str) -> DeliveryAction {
 }
 
 #[test]
+fn allows_clean_template_card_and_blocks_sensitive_content() {
+    let card = workshop_channel::render_card_template(
+        "status",
+        &serde_json::json!({"title":"Work","stage":"Done","stages":[{"label":"Done","state":"done"}]}),
+    )
+    .unwrap()
+    .to_string();
+    let clean = DeliveryAction::PatchCard {
+        message_id: "m".into(),
+        card: serde_json::from_str(&card).unwrap(),
+    };
+    let cage = Ironcage::new(CageConfig::default());
+    assert!(cage.check(&clean).is_ok());
+    for bad in ["/Users/private", "sk-abcdefghijklmnop", "@all"] {
+        let action = DeliveryAction::PatchCard {
+            message_id: "m".into(),
+            card: serde_json::json!({"body":{"elements":[{"tag":"markdown","content":bad}]}}),
+        };
+        let error = cage.check(&action).unwrap_err();
+        assert!(!error.reason.contains(bad));
+    }
+}
+
+#[test]
 fn blocks_trailing_mentions_and_paths() {
     let cage = Ironcage::new(CageConfig::default());
     assert_eq!(

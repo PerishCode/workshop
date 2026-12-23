@@ -2714,6 +2714,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "uuid",
+ "workshop-channel",
  "workshop-core",
  "workshop-tls",
  "workshop-workspace",

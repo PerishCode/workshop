@@ -140,6 +140,23 @@ async fn flush_events(
             inbox::flush(&owned, id).await;
         });
     }
+    let live_ids = events
+        .iter()
+        .filter(|event| {
+            workshop_store::channel::live::get_live_status(&db, event.id)
+                .ok()
+                .flatten()
+                .is_some_and(|status| !status.closed)
+        })
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    drop(db);
+    for ingress_id in live_ids {
+        let owned = app.clone();
+        tokio::spawn(async move {
+            super::ack::advance_live(&owned, ingress_id, "Reviewing context", None).await;
+        });
+    }
     Ok(())
 }
 pub(crate) async fn dispatch(
@@ -216,6 +233,7 @@ mod tests {
             target_group_id: GroupId::new(),
             feed_mode: FeedMode::PostOnly,
             ack_onit: false,
+            live_status: false,
             allow_wake: true,
             target_agent_id: None,
             burst_window_ms: Some(60),
@@ -241,6 +259,8 @@ mod tests {
             mode: ChannelMode::IngressAndDelivery,
             status: ChannelStatus::Connected,
             delivery_policy: DeliveryPolicy::SecretaryOnly,
+            preserve_periods: false,
+            footer_mode: Default::default(),
             app_id: None,
             bot_open_id: None,
             admin_open_id: None,
@@ -263,6 +283,7 @@ mod tests {
             target_group_id: GroupId::new(),
             feed_mode: FeedMode::PostAndWake,
             ack_onit: true,
+            live_status: false,
             allow_wake: true,
             target_agent_id: None,
             burst_window_ms: None,

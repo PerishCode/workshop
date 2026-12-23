@@ -3,6 +3,8 @@ impl ChannelRoute {
     pub fn validate_for_channel(&self, channel: &Channel) -> Result<(), String> {
         if self.ack_onit && !channel.allows_ack_onit() {
             Err("ack_onit is not allowed for this channel".into())
+        } else if self.live_status && !channel.allows_ack_onit() {
+            Err("live_status is not allowed for this channel".into())
         } else {
             Ok(())
         }

@@ -10,6 +10,12 @@ pub(crate) fn should_ack_onit(channel: &Channel, routes: &[ChannelRoute]) -> boo
             .iter()
             .any(|route| route.feed_mode == FeedMode::PostAndWake && route.ack_onit)
 }
+pub(crate) fn should_live_status(channel: &Channel, routes: &[ChannelRoute]) -> bool {
+    channel.allows_ack_onit()
+        && routes.iter().any(|route| {
+            route.allow_wake && route.feed_mode == FeedMode::PostAndWake && route.live_status
+        })
+}
 fn decision_label(decision: &AdmissionDecision) -> &'static str {
     match decision {
         AdmissionDecision::StaticReply { .. } => "static_reply",
@@ -145,6 +151,8 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             disposition_reason: None,
             matched_rule_id: None,
             ack_reaction_id: None,
+            live_message_id: None,
+            live_stages: Vec::new(),
             created_at: Clock::now_utc(),
         };
         if !db.record_ingress(&event)? {
@@ -209,6 +217,18 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
             super::ack::trigger(&owned, &channel_copy, &event_copy).await;
         });
     }
+    if should_live_status(&channel, &routes) {
+        let owned = app.clone();
+        let channel_copy = channel.clone();
+        let event_copy = event.clone();
+        let group_id = routes
+            .iter()
+            .find(|route| route.live_status && route.allow_wake)
+            .map(|route| route.target_group_id);
+        tokio::spawn(async move {
+            super::ack::open_live(&owned, &channel_copy, &event_copy, group_id).await;
+        });
+    }
     let engine = super::admission::engine(&app.config.dir);
     let decision = {
         let mut guard = engine.lock().await;
@@ -231,6 +251,10 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     }
     {
         let db = app.db.lock().await;
+        if let Some(current) = db.get_ingress(event.id)? {
+            event.live_message_id = current.live_message_id;
+            event.live_stages = current.live_stages;
+        }
         db.update_ingress(&event)?;
         channel.last_event_at = Some(Clock::now_utc());
         channel.updated_at = Clock::now_utc();

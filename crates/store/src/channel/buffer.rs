@@ -82,6 +82,8 @@ mod tests {
             disposition_reason: None,
             matched_rule_id: None,
             ack_reaction_id: None,
+            live_message_id: None,
+            live_stages: Vec::new(),
             created_at: OffsetDateTime::now_utc(),
         }
     }

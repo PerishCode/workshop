@@ -29,6 +29,18 @@ pub enum DeliveryPolicy {
     Disabled,
     SecretaryOnly,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FooterMode {
+    Auto,
+    CardOnly,
+    Off,
+}
+impl Default for FooterMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Channel {
     pub id: ChannelId,
@@ -37,6 +49,10 @@ pub struct Channel {
     pub mode: ChannelMode,
     pub status: ChannelStatus,
     pub delivery_policy: DeliveryPolicy,
+    #[serde(default)]
+    pub preserve_periods: bool,
+    #[serde(default)]
+    pub footer_mode: FooterMode,
     pub app_id: Option<String>,
     pub bot_open_id: Option<String>,
     pub admin_open_id: Option<String>,
@@ -88,6 +104,8 @@ pub struct ChannelRoute {
     pub feed_mode: FeedMode,
     pub ack_onit: bool,
     #[serde(default)]
+    pub live_status: bool,
+    #[serde(default)]
     pub allow_wake: bool,
     #[serde(default)]
     pub target_agent_id: Option<AgentId>,
@@ -136,9 +154,21 @@ pub struct IngressEvent {
     #[serde(default)]
     pub ack_reaction_id: Option<String>,
     #[serde(default)]
+    pub live_message_id: Option<String>,
+    #[serde(default)]
+    pub live_stages: Vec<LiveStageEntry>,
+    #[serde(default)]
     pub matched_rule_id: Option<RuleId>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LiveStageEntry {
+    pub label: String,
+    pub state: String,
+    pub at: String,
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

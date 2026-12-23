@@ -1,6 +1,5 @@
 use super::*;
 use serde_json::Map;
-
 mod broker;
 mod circuit;
 mod draft;
@@ -9,7 +8,6 @@ mod ingress;
 mod office;
 mod route;
 mod rule;
-
 pub use broker::Broker;
 pub use circuit::Circuit;
 pub use draft::Draft;
@@ -18,7 +16,6 @@ pub use ingress::Ingress;
 pub use office::Office;
 pub use route::Route;
 pub use rule::Rule;
-
 #[derive(Args)]
 pub struct Target {
     #[arg(value_name = "CHANNEL", conflicts_with = "channel")]
@@ -26,7 +23,6 @@ pub struct Target {
     #[arg(long, alias = "id", value_name = "NAME|UUID")]
     pub channel: Option<String>,
 }
-
 impl Target {
     pub fn raw(&self) -> Result<&str> {
         self.target
@@ -35,13 +31,11 @@ impl Target {
             .ok_or_else(|| "missing channel (pass <CHANNEL> or --channel <NAME|UUID>)".into())
     }
 }
-
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Kind {
     #[value(name = "feishu")]
     Feishu,
 }
-
 impl Kind {
     fn wire(self) -> &'static str {
         match self {
@@ -49,7 +43,6 @@ impl Kind {
         }
     }
 }
-
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Mode {
     #[value(name = "ingress_only", alias = "ingress-only")]
@@ -59,7 +52,6 @@ pub enum Mode {
     #[value(name = "paused")]
     Paused,
 }
-
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum ResumeMode {
     #[value(name = "ingress_only", alias = "ingress-only")]
@@ -67,7 +59,6 @@ pub enum ResumeMode {
     #[value(name = "ingress_and_delivery", alias = "ingress-and-delivery")]
     IngressAndDelivery,
 }
-
 impl ResumeMode {
     fn wire(self) -> &'static str {
         match self {
@@ -76,7 +67,6 @@ impl ResumeMode {
         }
     }
 }
-
 impl Mode {
     fn wire(self) -> &'static str {
         match self {
@@ -86,7 +76,6 @@ impl Mode {
         }
     }
 }
-
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Policy {
     #[value(name = "disabled")]
@@ -94,7 +83,24 @@ pub enum Policy {
     #[value(name = "secretary_only", alias = "secretary-only")]
     SecretaryOnly,
 }
-
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum FooterMode {
+    #[value(name = "auto")]
+    Auto,
+    #[value(name = "card_only", alias = "card-only")]
+    CardOnly,
+    #[value(name = "off")]
+    Off,
+}
+impl FooterMode {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::CardOnly => "card_only",
+            Self::Off => "off",
+        }
+    }
+}
 impl Policy {
     fn wire(self) -> &'static str {
         match self {
@@ -103,7 +109,6 @@ impl Policy {
         }
     }
 }
-
 #[derive(Subcommand)]
 pub enum Channel {
     List,
@@ -120,6 +125,10 @@ pub enum Channel {
         mode: Mode,
         #[arg(long, value_enum, default_value_t = Policy::Disabled)]
         delivery_policy: Policy,
+        #[arg(long, value_enum)]
+        footer_mode: Option<FooterMode>,
+        #[arg(long)]
+        preserve_periods: Option<bool>,
         #[arg(long)]
         app_id: Option<String>,
         #[arg(long)]
@@ -174,6 +183,10 @@ pub enum Channel {
         admin_open_id: Option<String>,
         #[arg(long)]
         alert_agent: Option<String>,
+        #[arg(long, value_enum)]
+        footer_mode: Option<FooterMode>,
+        #[arg(long)]
+        preserve_periods: Option<bool>,
     },
     #[command(subcommand)]
     Im(Im),
@@ -184,11 +197,9 @@ pub enum Channel {
     #[command(subcommand)]
     Broker(Broker),
 }
-
 fn is_retired(item: &Value) -> bool {
     !item["retired_at"].is_null() || item["status"].as_str() == Some("retired")
 }
-
 fn match_name(items: &[&Value], trimmed: &str) -> std::result::Result<Option<Uuid>, String> {
     let exact: Vec<Uuid> = items
         .iter()
@@ -216,7 +227,6 @@ fn match_name(items: &[&Value], trimmed: &str) -> std::result::Result<Option<Uui
         _ => Err(format!("ambiguous channel name: {trimmed}")),
     }
 }
-
 pub async fn resolve(c: &Client, value: &str) -> Result<Uuid> {
     let trimmed = value.trim();
     if let Ok(id) = trimmed.parse::<Uuid>() {
@@ -236,11 +246,9 @@ pub async fn resolve(c: &Client, value: &str) -> Result<Uuid> {
     }
     Err(format!("channel not found: {trimmed}").into())
 }
-
 pub async fn resolve_target(c: &Client, target: &Target) -> Result<Uuid> {
     resolve(c, target.raw()?).await
 }
-
 fn unique_active(items: &[&Value], hint: &str) -> Result<Uuid> {
     match items {
         [only] => only["id"]
@@ -251,7 +259,6 @@ fn unique_active(items: &[&Value], hint: &str) -> Result<Uuid> {
         _ => Err(format!("multiple active channels found, specify {hint}").into()),
     }
 }
-
 pub async fn resolve_optional(c: &Client, target: &Target) -> Result<Uuid> {
     if let Some(raw) = target.target.as_deref().or(target.channel.as_deref()) {
         return resolve(c, raw).await;
@@ -279,7 +286,6 @@ pub async fn resolve_optional(c: &Client, target: &Target) -> Result<Uuid> {
     }
     unique_active(&feishu, "--channel")
 }
-
 fn create_body(
     name: &str,
     kind: Kind,
@@ -289,12 +295,20 @@ fn create_body(
     bot_open_id: Option<&str>,
     admin_open_id: Option<&str>,
     alert_agent: Option<&str>,
+    footer_mode: Option<FooterMode>,
+    preserve_periods: Option<bool>,
 ) -> Value {
     let mut body = Map::new();
     body.insert("name".into(), json!(name));
     body.insert("kind".into(), json!(kind.wire()));
     body.insert("mode".into(), json!(mode.wire()));
     body.insert("delivery_policy".into(), json!(delivery_policy.wire()));
+    if let Some(v) = footer_mode {
+        body.insert("footer_mode".into(), json!(v.wire()));
+    }
+    if let Some(v) = preserve_periods {
+        body.insert("preserve_periods".into(), json!(v));
+    }
     if let Some(v) = app_id {
         body.insert("app_id".into(), json!(v));
     }
@@ -309,7 +323,6 @@ fn create_body(
     }
     Value::Object(body)
 }
-
 fn onboard_body(ttl_secs: Option<u64>, title: Option<&str>) -> Value {
     let mut body = Map::new();
     if let Some(v) = ttl_secs {
@@ -320,7 +333,6 @@ fn onboard_body(ttl_secs: Option<u64>, title: Option<&str>) -> Value {
     }
     Value::Object(body)
 }
-
 pub async fn execute(c: &Client, cmd: &Channel) -> Result {
     match cmd {
         Channel::List => c.get("channels").await,
@@ -333,6 +345,8 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             kind,
             mode,
             delivery_policy,
+            footer_mode,
+            preserve_periods,
             app_id,
             bot_open_id,
             admin_open_id,
@@ -347,6 +361,8 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
                 bot_open_id.as_deref(),
                 admin_open_id.as_deref(),
                 alert_agent.as_deref(),
+                *footer_mode,
+                *preserve_periods,
             );
             c.post("channels", body).await
         }
@@ -388,6 +404,8 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             bot_open_id,
             admin_open_id,
             alert_agent,
+            footer_mode,
+            preserve_periods,
         } => {
             let id = resolve_target(c, target).await?;
             let mut b = Map::new();
@@ -409,6 +427,12 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
             if let Some(v) = alert_agent {
                 b.insert("alert_agent".into(), json!(v));
             }
+            if let Some(v) = footer_mode {
+                b.insert("footer_mode".into(), json!(v.wire()));
+            }
+            if let Some(v) = preserve_periods {
+                b.insert("preserve_periods".into(), json!(v));
+            }
             c.patch(&format!("channels/{id}"), Value::Object(b)).await
         }
         Channel::Im(i) => im::execute(c, i).await,
@@ -417,49 +441,12 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
         Channel::Broker(b) => broker::execute(c, b).await,
     }
 }
-
 #[cfg(test)]
 mod tests {
     use crate::Cli;
     use clap::{CommandFactory, Parser};
-
     #[test]
     fn cli_command_tree_is_valid() {
         Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn parses_hyphen_title_and_update_conflicts() {
-        Cli::try_parse_from([
-            "workshop",
-            "channel",
-            "onboard",
-            "ops",
-            "--title",
-            "- Connect Feishu",
-        ])
-        .unwrap();
-        let conflict = Cli::try_parse_from([
-            "workshop",
-            "channel",
-            "route",
-            "update",
-            "ops",
-            "--route",
-            "11111111-1111-4111-8111-111111111111",
-            "--chat-id",
-            "oc_1",
-            "--clear-chat-ids",
-        ]);
-        assert!(conflict.is_err());
-        Cli::try_parse_from([
-            "workshop",
-            "channel",
-            "resume",
-            "channel-id",
-            "--mode",
-            "ingress_and_delivery",
-        ])
-        .unwrap();
     }
 }

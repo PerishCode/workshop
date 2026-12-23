@@ -7,6 +7,46 @@ use axum::{
 use workshop_channel::ImReadQuery;
 use workshop_channel::{DeliveryAction, ReconcileAction, gate_action};
 
+fn interactive_card(action: &DeliveryAction) -> Option<Value> {
+    let (msg_type, content) = match action {
+        DeliveryAction::SendMessage {
+            msg_type, content, ..
+        }
+        | DeliveryAction::ReplyMessage {
+            msg_type, content, ..
+        } => (msg_type, content),
+        _ => return None,
+    };
+    (msg_type == "interactive")
+        .then(|| serde_json::from_str(content).ok())
+        .flatten()
+}
+
+fn patch_action(message_id: String, card: Value) -> DeliveryAction {
+    DeliveryAction::PatchCard { message_id, card }
+}
+
+async fn close_live_if_applied(
+    app: &App,
+    channel: &Channel,
+    ingress: IngressId,
+    intent: &DeliveryIntent,
+) {
+    if !matches!(
+        intent.outcome,
+        workshop_core::DeliveryOutcome::Applied { .. }
+    ) {
+        return;
+    }
+    let db = app.db.lock().await;
+    let event = db.get_ingress(ingress).ok().flatten();
+    let _ = workshop_store::channel::live::close_live_status(&db, ingress);
+    drop(db);
+    if let Some(event) = event {
+        crate::bridge::channel::ack::withdraw(app, channel, &event.external_id).await;
+    }
+}
+
 #[derive(Deserialize)]
 pub struct DeliverInput {
     pub idempotency_key: String,
@@ -14,6 +54,13 @@ pub struct DeliverInput {
     pub user_access_token: Option<String>,
     pub identity_mode: Option<String>,
     pub allow_human_identity: Option<bool>,
+    pub overwrite_ingress: Option<workshop_core::IngressId>,
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default)]
+    pub raw_text: bool,
+    #[serde(default)]
+    pub preserve_periods: Option<bool>,
 }
 #[derive(Deserialize)]
 pub struct ReadInput {
@@ -22,6 +69,39 @@ pub struct ReadInput {
 #[derive(Deserialize)]
 pub struct ReconcileInput {
     pub resolution: ReconcileAction,
+}
+#[derive(Deserialize)]
+pub struct StatusInput {
+    pub ingress_id: workshop_core::IngressId,
+    pub stage: String,
+    pub detail: Option<String>,
+}
+
+pub async fn status(
+    State(app): State<App>,
+    mode: Mode,
+    Path(id): Path<ChannelId>,
+    Json(req): Json<StatusInput>,
+) -> Api {
+    let db = app.db.lock().await;
+    outbound(&mode, &db)?;
+    db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    if workshop_store::channel::live::get_live_status(&db, req.ingress_id)
+        .ok()
+        .flatten()
+        .is_some_and(|status| status.channel_id != id)
+    {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    drop(db);
+    let intent = crate::bridge::channel::ack::advance_live(
+        &app,
+        req.ingress_id,
+        &req.stage,
+        req.detail.as_deref(),
+    )
+    .await;
+    Ok(Json(json!({"status": intent.is_some(), "intent": intent})))
 }
 
 pub async fn deliver(
@@ -52,8 +132,61 @@ pub async fn deliver(
     {
         return Err(StatusCode::FORBIDDEN.into());
     }
+    let (actor, elapsed) = resolve_footer_meta(&mode, &db, None, req.overwrite_ingress);
+    let action = prepare_outbound(
+        &c,
+        req.action,
+        actor,
+        elapsed,
+        req.footer.as_deref(),
+        req.raw_text,
+        req.preserve_periods,
+    );
+    let live = req.overwrite_ingress.and_then(|ingress| {
+        workshop_store::channel::live::get_live_status(&db, ingress)
+            .ok()
+            .flatten()
+            .filter(|status| !status.closed && status.channel_id == c.id)
+            .map(|status| (ingress, status))
+    });
+    if let Some((ingress_id, live)) = live {
+        let interactive = interactive_card(&action);
+        if let Some(card) = interactive {
+            drop(db);
+            let intent = bridge::deliver(
+                &app,
+                &c,
+                req.idempotency_key,
+                patch_action(live.message_id, card),
+            )
+            .await?;
+            close_live_if_applied(&app, &c, ingress_id, &intent).await;
+            return Ok(Json(json!({"intent":intent,"overwritten":true})));
+        }
+    }
     drop(db);
-    let intent = bridge::deliver(&app, &c, req.idempotency_key, req.action).await?;
+    let intent = bridge::deliver(&app, &c, req.idempotency_key, action).await?;
+    if let Some(ingress_id) = req.overwrite_ingress {
+        let live = {
+            let db = app.db.lock().await;
+            workshop_store::channel::live::get_live_status(&db, ingress_id)
+                .ok()
+                .flatten()
+        };
+        if let Some(status) = live.filter(|status| !status.closed && status.channel_id == c.id) {
+            let card = workshop_channel::render_card_template("status", &json!({"title":"Live status","stage":"✓ Replied","stages":[{"label":"✓ Replied","state":"done"}]})).map_err(|error| Failure(StatusCode::BAD_REQUEST, error.to_string()))?;
+            let patch_intent = bridge::deliver(
+                &app,
+                &c,
+                format!("live:{ingress_id}:done"),
+                patch_action(status.message_id, card),
+            )
+            .await;
+            if let Ok(patch_intent) = patch_intent {
+                close_live_if_applied(&app, &c, ingress_id, &patch_intent).await;
+            }
+        }
+    }
     Ok(Json(json!({"intent":intent})))
 }
 pub async fn intent(

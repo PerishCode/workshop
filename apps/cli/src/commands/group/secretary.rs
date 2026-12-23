@@ -34,6 +34,8 @@ pub enum Secretary {
         #[arg(long, conflicts_with = "body")]
         body_file: Option<PathBuf>,
         #[arg(long)]
+        source_ingress: Option<Uuid>,
+        #[arg(long)]
         from_material: Vec<String>,
         #[arg(long, default_value = "when_idle")]
         trigger: String,
@@ -128,6 +130,7 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
             summary,
             body,
             body_file,
+            source_ingress,
             from_material,
             trigger,
             after,
@@ -165,6 +168,9 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
             }
             if let Some(v) = note {
                 value["note"] = json!(v);
+            }
+            if let Some(v) = source_ingress {
+                value["source_ingress_id"] = json!(v);
             }
             c.post("secretary/dispatches", value).await
         }

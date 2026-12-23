@@ -92,6 +92,15 @@ pub struct ChannelDraft {
     pub target: DraftTarget,
     pub title: Option<String>,
     pub markdown: String,
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default)]
+    pub raw_text: bool,
+    #[serde(default)]
+    pub preserve_periods: Option<bool>,
+    pub card_template: Option<String>,
+    pub template_data: Option<serde_json::Value>,
+    pub overwrite_ingress: Option<IngressId>,
     pub gate_verdict: String,
     pub gate_reason: Option<String>,
     pub delivery_id: Option<String>,

@@ -197,9 +197,11 @@ pub use admission::{
 };
 pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verify_peer_uid};
 pub use card::{
-    AlertCard, ButtonStyle, CallbackSignature, CardOption, FeishuCard, ParsedCardAction,
-    alert_fingerprint, assert_non_secret_schema, build_custom_card, build_interaction_card,
-    markdown_card, parse_alert, parse_card_callback, verify_and_parse_callback,
+    AlertCard, ButtonStyle, CallbackSignature, CardOption, CardTemplate, FeishuCard,
+    ParsedCardAction, alert_fingerprint, append_card_footer, assert_non_secret_schema,
+    build_auto_footer, build_custom_card, build_interaction_card, markdown_card, notation_footer,
+    parse_alert, parse_card_callback, plain_with_footer, preview_summary, render_card_template,
+    sanitize_card_markdown, strip_trailing_cjk_periods, verify_and_parse_callback,
     verify_feishu_signature,
 };
 pub use client::{ChannelClient, DeliveryClient};

@@ -25,12 +25,26 @@ pub enum Draft {
         markdown_file: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long, value_parser = ["digest", "decision", "diagnosis", "status"])]
+        card_template: Option<String>,
+        #[arg(long)]
+        template_data: Option<String>,
+        #[arg(long)]
+        template_data_file: Option<String>,
+        #[arg(long)]
+        overwrite_ingress: Option<String>,
         #[arg(long)]
         dedupe_key: Option<String>,
         #[arg(long)]
         source_ingress: Option<String>,
         #[arg(long)]
         from_material: Option<String>,
+        #[arg(long)]
+        footer: Option<String>,
+        #[arg(long)]
+        raw_text: bool,
+        #[arg(long)]
+        preserve_periods: Option<bool>,
     },
     List {
         channel: Option<String>,
@@ -101,6 +115,14 @@ fn markdown(value: Option<String>, file: Option<String>) -> Result<String> {
         _ => Err("pass exactly one of --markdown or --markdown-file".into()),
     }
 }
+fn parse_template_data(value: &Option<String>, file: &Option<String>) -> Result<Option<Value>> {
+    let raw = value
+        .clone()
+        .or_else(|| file.as_ref().and_then(|path| fs::read_to_string(path).ok()));
+    raw.map(|raw| serde_json::from_str::<Value>(&raw))
+        .transpose()
+        .map_err(Into::into)
+}
 fn target_value(target: &Drafttarget) -> Result<Value> {
     if let Some(message_id) = &target.reply_to {
         return Ok(
@@ -156,13 +178,26 @@ pub async fn execute(c: &Client, cmd: &Draft) -> Result {
             markdown: body,
             markdown_file,
             title,
+            card_template,
+            template_data,
+            template_data_file,
+            overwrite_ingress,
             dedupe_key,
             source_ingress,
+            footer,
+            raw_text,
+            preserve_periods,
             ..
         } => {
             let id = resolve_channel(c, target.channel.as_deref()).await?;
             let target = target_value(target)?;
-            c.post(&format!("channels/{id}/drafts"), json!({"target":target,"markdown":markdown(body.clone(), markdown_file.clone())?,"title":title,"dedupe_key":dedupe_key,"source_ingress_id":source_ingress})).await
+            let data = parse_template_data(template_data, template_data_file)?;
+            let markdown_value = if card_template.is_some() {
+                None
+            } else {
+                Some(markdown(body.clone(), markdown_file.clone())?)
+            };
+            c.post(&format!("channels/{id}/drafts"), json!({"target":target,"markdown":markdown_value,"title":title,"card_template":card_template,"template_data":data,"overwrite_ingress":overwrite_ingress,"dedupe_key":dedupe_key,"source_ingress_id":source_ingress,"footer":footer,"raw_text":raw_text,"preserve_periods":preserve_periods})).await
         }
         Draft::List {
             channel,

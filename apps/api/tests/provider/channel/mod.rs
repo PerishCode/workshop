@@ -10,7 +10,7 @@ use workshop_channel::{
     RawIngress, SessionAuth,
 };
 use workshop_core::{ChannelId, HostRole};
-
+mod live;
 async fn write_line<T: serde::Serialize>(writer: &mut OwnedWriteHalf, val: &T) {
     let mut bytes = serde_json::to_vec(val).unwrap();
     bytes.push(b'\n');
@@ -117,6 +117,9 @@ fn setup_env_with_ingress() -> (Env, broadcast::Sender<HostEnvelope>) {
         .args(["--bind", &format!("127.0.0.1:{port}")])
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if let Ok(base) = std::env::var("WORKSHOP_FEISHU_API_BASE") {
+        cmd.env("WORKSHOP_FEISHU_API_BASE", base);
+    }
     let mut child = cmd.spawn().unwrap();
     let mut reader = std::io::BufReader::new(child.stdout.take().unwrap());
     let mut origin = String::new();

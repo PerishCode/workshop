@@ -11,6 +11,13 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 use workshop_core::{DeliveryIntent, DeliveryOutcome, DeliveryReceipt, DeliveryStatus};
 
+fn terminal(intent: &DeliveryIntent) -> bool {
+    matches!(
+        intent.outcome,
+        DeliveryOutcome::Applied { .. } | DeliveryOutcome::FailedTerminal { .. }
+    )
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ReconcileAction {
@@ -89,7 +96,21 @@ impl DeliveryJournal {
     }
 
     fn save_unlocked(&self, data: &JournalFile) -> Result<()> {
-        let bytes = serde_json::to_vec(data)?;
+        let mut retained = data.clone();
+        let mut terminal = retained
+            .intents
+            .iter()
+            .filter(|(_, intent)| terminal(intent))
+            .map(|(key, intent)| (key.clone(), intent.updated_at))
+            .collect::<Vec<_>>();
+        if terminal.len() > 500 {
+            terminal.sort_by_key(|(_, updated_at)| *updated_at);
+            let remove = terminal.len() - 500;
+            for (key, _) in terminal.into_iter().take(remove) {
+                retained.intents.remove(&key);
+            }
+        }
+        let bytes = serde_json::to_vec(&retained)?;
         PrivateFile::new(&self.path).write_atomic(&bytes)
     }
 }

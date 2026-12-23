@@ -3,7 +3,11 @@ use crate::bridge::channel::im as bridge;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use time::OffsetDateTime;
-use workshop_channel::{gate_content, gate_target, markdown_card};
+use workshop_channel::{gate_content, gate_target, markdown_card, render_card_template};
+
+fn patch_card(message_id: String, card: Value) -> workshop_channel::DeliveryAction {
+    workshop_channel::DeliveryAction::PatchCard { message_id, card }
+}
 
 #[derive(Debug, Deserialize, Default)]
 pub struct DraftQuery {
@@ -13,8 +17,11 @@ pub struct DraftQuery {
 #[derive(Debug, Deserialize)]
 pub struct DraftInput {
     pub target: DraftTarget,
-    pub markdown: String,
+    pub markdown: Option<String>,
     pub title: Option<String>,
+    pub card_template: Option<String>,
+    pub template_data: Option<Value>,
+    pub overwrite_ingress: Option<IngressId>,
     pub author_label: Option<String>,
     pub author_group_id: Option<GroupId>,
     pub author_agent_id: Option<AgentId>,
@@ -24,6 +31,12 @@ pub struct DraftInput {
     pub user_access_token: Option<String>,
     pub identity_mode: Option<String>,
     pub allow_human_identity: Option<bool>,
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default)]
+    pub raw_text: bool,
+    #[serde(default)]
+    pub preserve_periods: Option<bool>,
 }
 #[derive(Debug, Deserialize, Default)]
 pub struct DiscardInput {
@@ -85,8 +98,10 @@ pub async fn create(
                 return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY, json!({"error":"draft blocked","code":"dedupe_cooldown","reason":"a recent draft was published"}).to_string()));
             }
             if existing.status == DraftStatus::Pending {
-                existing.markdown = input.markdown.clone();
+                existing.markdown = input.markdown.clone().unwrap_or_default();
                 existing.title = input.title.clone();
+                existing.card_template = input.card_template.clone();
+                existing.template_data = input.template_data.clone();
                 existing.gate_verdict = "merged".into();
                 existing.gate_reason = Some("merged with recent pending draft".into());
                 existing.updated_at = OffsetDateTime::now_utc();
@@ -95,7 +110,18 @@ pub async fn create(
             }
         }
     }
-    let decision = match gate_content(input.title.as_deref(), &input.markdown) {
+    let markdown = input.markdown.clone().unwrap_or_default();
+    if let Some(kind) = input.card_template.as_deref() {
+        render_card_template(
+            kind,
+            input
+                .template_data
+                .as_ref()
+                .ok_or_else(|| Failure(StatusCode::BAD_REQUEST, "template_data required".into()))?,
+        )
+        .map_err(|error| Failure(StatusCode::BAD_REQUEST, error.to_string()))?;
+    }
+    let decision = match gate_content(input.title.as_deref(), &markdown) {
         GateDecision::Allow => gate_target(&input.target),
         value => value,
     };
@@ -117,7 +143,13 @@ pub async fn create(
         dedupe_key: input.dedupe_key,
         target: input.target,
         title: input.title,
-        markdown: input.markdown,
+        markdown,
+        footer: input.footer,
+        raw_text: input.raw_text,
+        preserve_periods: input.preserve_periods,
+        card_template: input.card_template,
+        template_data: input.template_data,
+        overwrite_ingress: input.overwrite_ingress,
         gate_verdict: "allow".into(),
         gate_reason: None,
         delivery_id: None,
@@ -205,6 +237,18 @@ pub async fn publish(
             .unwrap_or_else(|| "secretary_envoy".into())
     };
     drop(db);
+    let card = if let Some(kind) = draft.card_template.as_deref() {
+        render_card_template(
+            kind,
+            draft
+                .template_data
+                .as_ref()
+                .ok_or(StatusCode::BAD_REQUEST)?,
+        )
+        .map_err(|error| Failure(StatusCode::BAD_REQUEST, error.to_string()))?
+    } else {
+        markdown_card(draft.title.as_deref(), &draft.markdown)
+    };
     let action = match draft.target.clone() {
         DraftTarget::SendMessage {
             receive_id_type,
@@ -213,7 +257,7 @@ pub async fn publish(
             receive_id_type,
             receive_id,
             msg_type: "interactive".into(),
-            content: markdown_card(draft.title.as_deref(), &draft.markdown).to_string(),
+            content: card.to_string(),
         },
         DraftTarget::ReplyMessage {
             message_id,
@@ -221,7 +265,7 @@ pub async fn publish(
         } => workshop_channel::DeliveryAction::ReplyMessage {
             message_id,
             msg_type: "interactive".into(),
-            content: markdown_card(None, &draft.markdown).to_string(),
+            content: card.to_string(),
             reply_in_thread,
         },
     };
@@ -230,7 +274,52 @@ pub async fn publish(
         draft.id,
         draft.updated_at.unix_timestamp_nanos()
     );
+    let (action, live_message) = if let Some(ingress_id) = draft.overwrite_ingress {
+        let status = app.db.lock().await;
+        let live = workshop_store::channel::live::get_live_status(&status, ingress_id)?;
+        drop(status);
+        if let Some(live) = live.filter(|live| !live.closed && live.channel_id == channel.id) {
+            (
+                patch_card(live.message_id.clone(), card.clone()),
+                Some((ingress_id, live.message_id)),
+            )
+        } else {
+            (action, None)
+        }
+    } else {
+        (action, None)
+    };
+    let meta_db = app.db.lock().await;
+    let (actor_meta, elapsed) = resolve_footer_meta(
+        &mode,
+        &meta_db,
+        draft.author_agent_id,
+        draft.overwrite_ingress,
+    );
+    drop(meta_db);
+    let action = prepare_outbound(
+        &channel,
+        action,
+        actor_meta,
+        elapsed,
+        draft.footer.as_deref(),
+        draft.raw_text,
+        draft.preserve_periods,
+    );
     let intent = bridge::deliver(&app, &channel, key, action).await?;
+    if let Some((ingress_id, _)) = live_message
+        && matches!(
+            intent.outcome,
+            workshop_core::DeliveryOutcome::Applied { .. }
+        )
+    {
+        let db = app.db.lock().await;
+        let _ = workshop_store::channel::live::close_live_status(&db, ingress_id);
+        if let Some(event) = db.get_ingress(ingress_id)? {
+            drop(db);
+            crate::bridge::channel::ack::withdraw(&app, &channel, &event.external_id).await;
+        }
+    }
     let db = app.db.lock().await;
     draft.delivery_id = Some(intent.intent_id.clone());
     draft.safe_receipt = intent

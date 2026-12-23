@@ -33,6 +33,7 @@ async fn p71b_human_decision_hint_covers_prompt_and_steer_in_interact_and_snapsh
             target_group_id: child_gid,
             summary: "Policy".into(),
             body: "Old policy".into(),
+            source_ingress_id: None,
             material_ids: Vec::new(),
             trigger: DispatchTrigger::Immediate,
             deliver_after: None,

@@ -2,6 +2,11 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use std::fs;
 
+mod media;
+mod read;
+mod send;
+mod status;
+
 #[derive(Subcommand)]
 pub enum Im {
     Send {
@@ -27,8 +32,20 @@ pub enum Im {
         markdown_file: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long, value_parser = ["digest", "decision", "diagnosis", "status"])]
+        card_template: Option<String>,
+        #[arg(long)]
+        template_data: Option<String>,
+        #[arg(long)]
+        template_data_file: Option<String>,
         #[arg(long)]
         idempotency_key: Option<String>,
+        #[arg(long)]
+        footer: Option<String>,
+        #[arg(long)]
+        raw_text: bool,
+        #[arg(long)]
+        preserve_periods: Option<bool>,
     },
     Reply {
         #[command(flatten)]
@@ -47,10 +64,22 @@ pub enum Im {
         markdown_file: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long, value_parser = ["digest", "decision", "diagnosis", "status"])]
+        card_template: Option<String>,
+        #[arg(long)]
+        template_data: Option<String>,
+        #[arg(long)]
+        template_data_file: Option<String>,
         #[arg(long, alias = "in-thread", default_value_t = false)]
         reply_in_thread: bool,
         #[arg(long)]
         idempotency_key: Option<String>,
+        #[arg(long)]
+        footer: Option<String>,
+        #[arg(long)]
+        raw_text: bool,
+        #[arg(long)]
+        preserve_periods: Option<bool>,
     },
     Edit {
         #[command(flatten)]
@@ -139,8 +168,24 @@ pub enum Im {
         card: Option<String>,
         #[arg(long)]
         card_file: Option<String>,
+        #[arg(long, value_parser = ["digest", "decision", "diagnosis", "status"])]
+        card_template: Option<String>,
+        #[arg(long)]
+        template_data: Option<String>,
+        #[arg(long)]
+        template_data_file: Option<String>,
         #[arg(long)]
         idempotency_key: Option<String>,
+    },
+    Status {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        ingress: String,
+        #[arg(long)]
+        stage: String,
+        #[arg(long)]
+        detail: Option<String>,
     },
     Upload {
         #[command(flatten)]
@@ -258,6 +303,22 @@ fn markdown_body(
     }
     Ok(Some(("interactive".into(), card.to_string())))
 }
+fn template_body(
+    kind: &Option<String>,
+    data: &Option<String>,
+    file: &Option<String>,
+) -> Result<Option<(String, String)>> {
+    let Some(kind) = kind else { return Ok(None) };
+    let raw = data
+        .clone()
+        .or_else(|| file.as_ref().and_then(|path| fs::read_to_string(path).ok()))
+        .ok_or("--template-data or --template-data-file required")?;
+    let value: Value = serde_json::from_str(&raw)?;
+    Ok(Some((
+        "interactive".into(),
+        workshop_channel::render_card_template(kind, &value)?.to_string(),
+    )))
+}
 fn message_body(
     markdown: &Option<String>,
     file: &Option<String>,
@@ -265,217 +326,16 @@ fn message_body(
     text: &Option<String>,
     kind: &Option<String>,
     content: &Option<String>,
+    template: &Option<String>,
+    template_data: &Option<String>,
+    template_file: &Option<String>,
 ) -> Result<(String, String)> {
+    if let Some(pair) = template_body(template, template_data, template_file)? {
+        return Ok(pair);
+    }
     match markdown_body(markdown, file, title)? {
         Some(pair) => Ok(pair),
         None => body(text, kind, content),
     }
 }
-pub async fn execute(c: &Client, cmd: &Im) -> Result {
-    match cmd {
-        Im::Send {
-            target,
-            receive_id_type,
-            receive_id,
-            chat_id,
-            open_id,
-            text,
-            msg_type,
-            content,
-            markdown,
-            markdown_file,
-            title,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let (receive_id_type, receive_id) =
-                receive_target(chat_id, open_id, receive_id_type, receive_id)?;
-            let (mt, ct) = message_body(markdown, markdown_file, title, text, msg_type, content)?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"send_message","receive_id_type":receive_id_type,"receive_id":receive_id,"msg_type":mt,"content":ct}})).await
-        }
-        Im::Reply {
-            target,
-            message_id,
-            text,
-            msg_type,
-            content,
-            markdown,
-            markdown_file,
-            title,
-            reply_in_thread,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let (mt, ct) = message_body(markdown, markdown_file, title, text, msg_type, content)?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"reply_message","message_id":message_id,"msg_type":mt,"content":ct,"reply_in_thread":reply_in_thread}})).await
-        }
-        Im::Edit {
-            target,
-            message_id,
-            text,
-            msg_type,
-            content,
-            markdown,
-            markdown_file,
-            title,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let (mt, ct) = message_body(markdown, markdown_file, title, text, msg_type, content)?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"edit_message","message_id":message_id,"msg_type":mt,"content":ct}})).await
-        }
-        Im::React {
-            target,
-            message_id,
-            emoji_type,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"add_reaction","message_id":message_id,"emoji_type":emoji_type}})).await
-        }
-        Im::Unreact {
-            target,
-            message_id,
-            reaction_id,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"delete_reaction","message_id":message_id,"reaction_id":reaction_id}})).await
-        }
-        Im::Messages {
-            target,
-            container_type,
-            container_id,
-            page_token,
-            page_size,
-        } => {
-            let id = resolve_target(c, target).await?;
-            c.post(&format!("channels/{id}/im/read"),json!({"query":{"action":"list_messages","container_id_type":container_type,"container_id":container_id,"page_token":page_token,"page_size":page_size}})).await
-        }
-        Im::Message { target, message_id } => {
-            let id = resolve_target(c, target).await?;
-            c.post(
-                &format!("channels/{id}/im/read"),
-                json!({"query":{"action":"get_message","message_id":message_id}}),
-            )
-            .await
-        }
-        Im::Chats {
-            target,
-            page_token,
-            page_size,
-        } => {
-            let id = resolve_target(c, target).await?;
-            c.post(
-                &format!("channels/{id}/im/read"),
-                json!({"query":{"action":"list_chats","page_token":page_token,"page_size":page_size}}),
-            )
-            .await
-        }
-        Im::Download {
-            target,
-            message_id,
-            file_key,
-            resource_type,
-            out,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let v=c.post(&format!("channels/{id}/im/read"),json!({"query":{"action":"download_resource","message_id":message_id,"file_key":file_key,"resource_type":resource_type}})).await?;
-            if let Some(path) = out {
-                let data = v["data"]["data_base64"].as_str().ok_or("missing data")?;
-                write_download(path, data)?;
-            }
-            Ok(v)
-        }
-        Im::PatchCard {
-            target,
-            message_id,
-            card,
-            card_file,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let raw = card
-                .clone()
-                .or_else(|| card_file.as_ref().and_then(|p| fs::read_to_string(p).ok()))
-                .ok_or("--card or --card-file required")?;
-            let value: Value = serde_json::from_str(&raw)?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"patch_card","message_id":message_id,"card":value}})).await
-        }
-        Im::Upload {
-            target,
-            kind,
-            file,
-            content_type,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let data = B64.encode(fs::read(file)?);
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"upload_media","kind":kind,"file_name":file,"content_type":content_type.clone().unwrap_or_else(||"application/octet-stream".into()),"data_base64":data}})).await
-        }
-        Im::Intent {
-            target,
-            idempotency_key,
-        } => {
-            let id = resolve_target(c, target).await?;
-            c.get(&format!("channels/{id}/intents/{idempotency_key}"))
-                .await
-        }
-        Im::Reconcile {
-            target,
-            intent_id,
-            action,
-            external_id,
-            code,
-            reason,
-        } => {
-            let id = resolve_target(c, target).await?;
-            let resolution = reconcile_body(action, external_id, code, reason)?;
-            c.post(
-                &format!("channels/{id}/intents/{intent_id}/reconcile"),
-                json!({"resolution":resolution}),
-            )
-            .await
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn markdown_builds_card_without_text_fallback() {
-        let (kind, raw) = message_body(
-            &Some("**Hello**".into()),
-            &None,
-            &Some("Update".into()),
-            &None,
-            &None,
-            &None,
-        )
-        .unwrap();
-        assert_eq!(kind, "interactive");
-        let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed["schema"], "2.0");
-        assert_eq!(parsed["header"]["title"]["content"], "Update");
-        assert!(parsed["body"].get("header").is_none());
-        assert_eq!(parsed["body"]["elements"][0]["content"], "**Hello**");
-    }
-
-    #[test]
-    fn markdown_omits_blank_title() {
-        let (_, raw) = message_body(
-            &Some("text".into()),
-            &None,
-            &Some("  ".into()),
-            &None,
-            &None,
-            &None,
-        )
-        .unwrap();
-        let parsed: Value = serde_json::from_str(&raw).unwrap();
-        assert!(parsed.get("header").is_none());
-        assert!(parsed["body"].get("header").is_none());
-    }
-}
+pub use send::execute;
