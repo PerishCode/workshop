@@ -152,6 +152,7 @@ pub fn router(app: App) -> Router {
         .route("/groups/{id}/turns", get(group::pulse::turns))
         .route("/groups/{id}/turns/{tid}", get(group::pulse::turn))
         .route("/groups/{id}/agents", get(agent::list).post(agent::spawn))
+        .route("/groups/{id}/agents/prune", post(agent::prune::endpoint))
         .route("/groups/{id}/agents/{agent}/tags", patch(agent::tags))
         .route("/groups/{id}/agents/{aid}", patch(agent::rename::rename))
         .route("/groups/{id}/agents/{agent}/prompt", post(agent::prompt))

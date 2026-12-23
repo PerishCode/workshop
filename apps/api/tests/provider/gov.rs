@@ -293,3 +293,101 @@ async fn secretary_zero_token_l1_governance() {
     let cancel_l1 = format!("groups/{l1_id}/agents/{l1_worker_id}/cancel");
     assert_eq!(as_post(&env, &sec_tok, &cancel_l1, json!({})).await, 403);
 }
+
+#[tokio::test]
+async fn finished_leaf_lifecycle_regression() {
+    let env = setup_env();
+    let g = group(&env, "Leaf lifecycle").await;
+    let gid = text(&g, "/group/id");
+    let worker = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name":"Worker","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let worker_id = text(&worker, "/agent/id");
+    let task = env
+        .post(
+            &format!("groups/{gid}/tasks"),
+            json!({"kind":"implement","assignee_agent_id":worker_id,"title":"leaf","summary":"x"}),
+            201,
+        )
+        .await;
+    let tid = text(&task, "/task/id");
+    step(&env, &gid, &tid, json!({"action":"submit"}), 200).await;
+    let agents = env
+        .send(env.client.get(format!("{}/groups/{gid}", env.api)), 200)
+        .await;
+    assert!(
+        agents["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == worker_id && a["retired_at"].is_null())
+    );
+    step(
+        &env,
+        &gid,
+        &tid,
+        json!({"action":"verify","settle":true,"keep_agent":true}),
+        200,
+    )
+    .await;
+    let dry = env
+        .post(
+            &format!("groups/{gid}/agents/prune"),
+            json!({"dry_run":true,"idle_mins":1}),
+            200,
+        )
+        .await;
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["pruned"].as_array().unwrap().len(), 0);
+    let pruned = env
+        .post(
+            &format!("groups/{gid}/agents/prune"),
+            json!({"dry_run":false,"idle_mins":0}),
+            200,
+        )
+        .await;
+    assert_eq!(pruned["pruned"].as_array().unwrap().len(), 1);
+    let leader = text(&g, "/leader/id");
+    let secretary = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name":"Deputy","harness":"codex","model":"gpt-5","tags":["secretary:deputy"]}),
+            201,
+        )
+        .await;
+    let persistent = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name":"Standing","harness":"codex","model":"gpt-5","tags":["persistent"]}),
+            201,
+        )
+        .await;
+    let result = env
+        .post(
+            &format!("groups/{gid}/agents/prune"),
+            json!({"dry_run":false,"idle_mins":0}),
+            200,
+        )
+        .await;
+    assert_eq!(result["pruned"].as_array().unwrap().len(), 0);
+    let current = env
+        .send(env.client.get(format!("{}/groups/{gid}", env.api)), 200)
+        .await;
+    for id in [
+        leader,
+        text(&secretary, "/agent/id"),
+        text(&persistent, "/agent/id"),
+    ] {
+        assert!(
+            current["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["id"] == id && a["retired_at"].is_null())
+        );
+    }
+}

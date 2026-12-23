@@ -51,7 +51,14 @@ let query = $state("");
 let retiredopen = $state(false);
 telemetryscope(() => ({ surface: "rail", group_id: active ?? null }));
 
-function agentnode(row: Group, item: Agent, inagent: boolean, globalmins: number, retired: boolean): Treenode {
+function agentnode(
+  row: Group,
+  item: Agent,
+  inagent: boolean,
+  globalmins: number,
+  retired: boolean,
+  finished = false,
+): Treenode {
   const lead = isleader(item);
   const tags = usertags(item.tags);
   const domain = tags.find((tag) => tag.toLowerCase().startsWith("domain:") && tagsign(tag));
@@ -69,17 +76,36 @@ function agentnode(row: Group, item: Agent, inagent: boolean, globalmins: number
     signal,
     icon: harnessicon(item.harness),
     dot: true,
-    tone: info ? info.tone : tone(item.turn_state),
-    pulse: info ? info.pulse : pulse(item.turn_state),
+    tone: finished ? "neutral" : info ? info.tone : tone(item.turn_state),
+    pulse: finished ? false : info ? info.pulse : pulse(item.turn_state),
+    muted: finished,
+    badge: finished ? "finished" : undefined,
+    badgetone: finished ? "neutral" : undefined,
     title: info ? detail + " · " + info.title : detail,
     active: inagent && agent === item.id,
     onclick: () => inspect(row.id, item.id),
   };
 }
 
+function finishedgroup(row: Group, count: number, children: Treenode[]): Treenode {
+  return { id: "finished:" + row.id, label: "Finished (" + count + ")", expanded: false, children };
+}
+
 function groupnode(row: Group, nested = false, matchedids = new Set<string>()): Treenode {
   const detail = view(data, row);
   const agents = detail.agents.filter((item) => !item.retired_at);
+  const finished = agents.filter((item) => {
+    const tags = item.tags ?? [];
+    const tasks = detail.tasks.filter((task) => task.assignee_agent_id === item.id);
+    return (
+      !isleader(item) &&
+      !running(item.turn_state) &&
+      !tags.some((tag) => tag.startsWith("secretary:") || tag === "persistent" || tag === "standing") &&
+      tasks.length > 0 &&
+      tasks.every((task) => task.status === "settled" || task.status === "cancelled")
+    );
+  });
+  const working = agents.filter((item) => !finished.some((done) => done.id === item.id));
   const ingroup = (surface === "group" || surface === "project" || surface === "board") && active === row.id;
   const inagent = surface === "agent" && active === row.id;
   const retired = groupretired(row);
@@ -89,14 +115,23 @@ function groupnode(row: Group, nested = false, matchedids = new Set<string>()): 
   const childgroups = data.groups.filter((item) => item.parent_group_id === row.id && !groupretired(item));
   const childagents = childgroups.flatMap((item) => view(data, item).agents.filter((agent) => !agent.retired_at));
   const info = retired ? undefined : liveness(row, leader, [...agents, ...childagents], globalmins);
-  const children = agents.length ? agents.map((item) => agentnode(row, item, inagent, globalmins, retired)) : undefined;
+  const children = working.length
+    ? working.map((item) => agentnode(row, item, inagent, globalmins, retired))
+    : undefined;
+  const finishednodes = finished.map((item) => agentnode(row, item, inagent, globalmins, retired, true));
+  const settled = finished.length >= 2 ? [finishedgroup(row, finished.length, finishednodes)] : finishednodes;
+  const allchildren = [...(children ?? []), ...settled];
   const visiblechildren = childgroups
     .filter((item) => !searching || matchedids.has(item.id))
     .map((item) => groupnode(item, true, matchedids));
-  const merged = [...(children ?? []), ...visiblechildren];
+  const merged = [...allchildren, ...visiblechildren];
   const count = agents.length + (agents.length === 1 ? " agent" : " agents");
-  const livecount = agents.filter((item) => running(item.turn_state)).length;
-  const summary = agents.length ? count + (livecount ? " · " + livecount + " live" : "") : undefined;
+  const livecount = working.filter((item) => running(item.turn_state)).length;
+  const summary = agents.length
+    ? count +
+      (livecount ? " · " + livecount + " live" : "") +
+      (finished.length ? " · " + finished.length + " finished" : "")
+    : undefined;
   const groupsub = nested ? "sub-group" + (summary ? " · " + summary : "") : summary;
   const labels = row.labels ?? [];
   const labelicon = labels.map(tagsign).find((icon) => icon !== null) ?? undefined;

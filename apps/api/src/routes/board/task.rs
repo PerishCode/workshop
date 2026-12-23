@@ -1,12 +1,10 @@
 use super::*;
-
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Stepinput {
     Label(String),
     Full(Stepdetail),
 }
-
 #[derive(Deserialize)]
 struct Stepdetail {
     id: Option<String>,
@@ -14,7 +12,6 @@ struct Stepdetail {
     #[serde(default)]
     status: StepStatus,
 }
-
 #[derive(Deserialize)]
 pub struct Assignment {
     kind: TaskKind,
@@ -40,7 +37,6 @@ pub struct Assignment {
     #[serde(default)]
     wake: bool,
 }
-
 #[derive(Deserialize)]
 pub struct Stepupdate {
     id: String,
@@ -48,7 +44,6 @@ pub struct Stepupdate {
     #[serde(default)]
     label: Option<String>,
 }
-
 #[derive(Deserialize)]
 pub struct Progress {
     phase: Option<TaskPhase>,
@@ -62,12 +57,10 @@ pub struct Progress {
     #[serde(default)]
     step_updates: Vec<Stepupdate>,
 }
-
 fn clean_note(raw: String) -> Option<String> {
     let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
 }
-
 fn next_step_id(used: &mut std::collections::HashSet<String>, next: &mut usize) -> String {
     loop {
         let candidate = format!("s{}", *next);
@@ -77,7 +70,6 @@ fn next_step_id(used: &mut std::collections::HashSet<String>, next: &mut usize) 
         }
     }
 }
-
 fn to_task_step(
     item: Stepinput,
     used: &mut std::collections::HashSet<String>,
@@ -97,7 +89,6 @@ fn to_task_step(
     };
     Ok(TaskStep { id, label, status })
 }
-
 fn normalize_steps(raw: Vec<Stepinput>) -> Api<Vec<TaskStep>> {
     let mut used = std::collections::HashSet::new();
     for item in &raw {
@@ -112,7 +103,6 @@ fn normalize_steps(raw: Vec<Stepinput>) -> Api<Vec<TaskStep>> {
         .map(|item| to_task_step(item, &mut used, &mut next))
         .collect()
 }
-
 fn kind_slug(kind: TaskKind) -> &'static str {
     match kind {
         TaskKind::Implement => "implement",
@@ -122,14 +112,12 @@ fn kind_slug(kind: TaskKind) -> &'static str {
         TaskKind::Investigate => "investigate",
     }
 }
-
 pub(super) type Wakebundle = (
     Post,
     Vec<AgentId>,
     Vec<(MaterialId, String)>,
     Option<inbox::TaskNotice>,
 );
-
 fn task_wake(
     app: &App,
     db: &mut Store,
@@ -185,7 +173,6 @@ fn task_wake(
     };
     Ok((post, targets, materials, Some(notice)))
 }
-
 fn require_item(db: &Store, gid: GroupId, item_id: Option<ItemId>) -> Api<Option<Item>> {
     let Some(iid) = item_id else {
         return Ok(None);
@@ -196,7 +183,6 @@ fn require_item(db: &Store, gid: GroupId, item_id: Option<ItemId>) -> Api<Option
         .ok_or(StatusCode::BAD_REQUEST)?;
     Ok(Some(item))
 }
-
 pub async fn assign(
     State(app): State<App>,
     mode: Mode,
@@ -306,7 +292,6 @@ pub async fn assign(
     }
     Ok((StatusCode::CREATED, Json(json!({"task": task}))))
 }
-
 #[derive(Deserialize)]
 pub struct Transition {
     action: String,
@@ -317,8 +302,9 @@ pub struct Transition {
     #[serde(default)]
     settle: bool,
     notify: Option<String>,
+    #[serde(default)]
+    keep_agent: bool,
 }
-
 fn resolve_lease(db: &Store, id: GroupId, task: &Task, worker: Option<Lease>) -> Api<Lease> {
     if let Some(l) = worker {
         return Ok(l);
@@ -328,7 +314,6 @@ fn resolve_lease(db: &Store, id: GroupId, task: &Task, worker: Option<Lease>) ->
         .ok_or(StatusCode::CONFLICT)?;
     Ok(db.get_lease(lid)?.ok_or(StatusCode::CONFLICT)?)
 }
-
 pub async fn transition(
     State(app): State<App>,
     mode: Mode,
@@ -348,7 +333,7 @@ pub async fn transition(
         "cancel" => Cancelled,
         _ => return Err(StatusCode::BAD_REQUEST.into()),
     };
-    let (updated, wake, submitted, retired) = {
+    let (updated, wake, submitted, retired, settled_agent) = {
         let mut db = app.db.lock().await;
         let worker = mode.scope_or_parent_leader(&db, id)?;
         let task = db
@@ -399,16 +384,31 @@ pub async fn transition(
             None
         };
         let submitted = next == Submitted;
+        let settled_agent = if matches!(next, Settled | Cancelled) && !t.keep_agent {
+            Some(task.assignee_agent_id)
+        } else {
+            None
+        };
         let retired = if submitted {
             scout::auto_settle(&app, &mut db, id, &lease, &mut updated)?
         } else {
             None
         };
         app.emit(&db, Some(id), EventPayload::TaskChanged(updated.clone()))?;
-        (updated, wake, submitted, retired)
+        (updated, wake, submitted, retired, settled_agent)
     };
     if let Some((post, targets, materials, notice)) = wake {
         enqueue_wake(&app, id, &post, targets, materials, notice).await;
+    }
+    if let Some(aid) = settled_agent {
+        let _ = crate::routes::agent::prune::retire_finished(
+            &app,
+            id,
+            aid,
+            "auto-retired on task settlement",
+            true,
+        )
+        .await;
     }
     let auto_settled = retired.is_some();
     if let Some(scout_agent) = retired {
@@ -425,7 +425,6 @@ pub async fn transition(
     }
     Ok(Json(json!({"task": updated})))
 }
-
 fn apply_step_updates(steps: &mut [TaskStep], updates: Vec<Stepupdate>) -> Api<bool> {
     if updates.is_empty() {
         return Ok(false);
@@ -448,7 +447,6 @@ fn apply_step_updates(steps: &mut [TaskStep], updates: Vec<Stepupdate>) -> Api<b
     }
     Ok(true)
 }
-
 pub async fn progress(
     State(app): State<App>,
     mode: Mode,

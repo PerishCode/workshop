@@ -62,6 +62,8 @@ pub struct Transition {
 
     #[arg(long = "material", num_args = 1..)]
     pub material_ids: Option<Vec<Uuid>>,
+    #[arg(long)]
+    pub keep_agent: bool,
 }
 
 #[derive(Args)]

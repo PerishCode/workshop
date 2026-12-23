@@ -24,7 +24,7 @@ pub(crate) mod charter;
 pub mod hierarchy;
 pub mod hint;
 pub mod pulse;
-mod retire;
+pub(crate) mod retire;
 pub mod secretary;
 fn rfc3339(value: Clock) -> String {
     value

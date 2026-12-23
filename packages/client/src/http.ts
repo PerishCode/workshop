@@ -368,6 +368,9 @@ class Client {
     const query = params([["status", status]]);
     return this.request<{ agents: mod.Agent[] }>(`groups/${encode(id)}/agents${query}`);
   }
+  "pruneagents"(group: string, body: Record<string, unknown> = {}) {
+    return this.request<Record<string, unknown>>(`groups/${encode(group)}/agents/prune`, "POST", body);
+  }
   "spawnAgent"(id: string, body: req.Spawn) {
     return this.request<Bound>(`groups/${encode(id)}/agents`, "POST", body);
   }

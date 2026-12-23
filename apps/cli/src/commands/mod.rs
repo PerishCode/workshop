@@ -14,6 +14,73 @@ pub mod material;
 pub mod preset;
 pub mod project;
 pub mod task;
+pub(crate) struct StoppedCandidate {
+    group_id: String,
+    group_title: String,
+    agent_id: String,
+    name: String,
+    turn_state: Value,
+}
+impl StoppedCandidate {
+    fn to_json(&self) -> Value {
+        json!({
+            "group_id": self.group_id,
+            "group_title": self.group_title,
+            "agent_id": self.agent_id,
+            "name": self.name,
+            "turn_state": self.turn_state,
+        })
+    }
+}
+pub(crate) fn finished(agent: &Value, tasks: &[Value]) -> bool {
+    let tags = agent["tags"].as_array().cloned().unwrap_or_default();
+    let standing = tags.iter().any(|tag| {
+        tag.as_str().is_some_and(|tag| {
+            tag.starts_with("secretary:") || ["persistent", "standing"].contains(&tag)
+        })
+    });
+    let worker = tags.iter().any(|tag| tag.as_str() == Some("system:worker"));
+    let leader = tags.iter().any(|tag| tag.as_str() == Some("system:leader"));
+    if !worker
+        || leader
+        || standing
+        || matches!(agent["turn_state"].as_str(), Some("started" | "streaming"))
+    {
+        return false;
+    }
+    let id = agent["id"].as_str().unwrap_or_default();
+    let assigned = tasks
+        .iter()
+        .filter(|task| task["assignee_agent_id"].as_str() == Some(id));
+    let statuses: Vec<_> = assigned.map(|task| task["status"].as_str()).collect();
+    !statuses.is_empty()
+        && statuses
+            .iter()
+            .all(|status| matches!(status, Some("settled" | "cancelled")))
+}
+pub(crate) fn collect_candidates(
+    group_id: &str,
+    group_title: &str,
+    agents: &[Value],
+    tasks: &[Value],
+    out: &mut Vec<StoppedCandidate>,
+) {
+    for a in agents {
+        if !a["retired_at"].is_null() || !a["active_lease"].is_null() || finished(a, tasks) {
+            continue;
+        }
+        let Some(agent_id) = a["id"].as_str() else {
+            continue;
+        };
+        out.push(StoppedCandidate {
+            group_id: group_id.into(),
+            group_title: group_title.into(),
+            agent_id: agent_id.into(),
+            name: a["name"].as_str().unwrap_or_default().into(),
+            turn_state: a["turn_state"].clone(),
+        });
+    }
+}
 
 pub use agent::Agent;
 pub use board::{Board, Interact, Report, Signal};

@@ -34,9 +34,22 @@ let {
 } = $props();
 
 let retiring = $state<Agent | null>(null);
+let pruning = $state(false);
 let latest = $derived(detail.posts.at(-1)?.seq ?? 0);
 let locked = $derived(groupretired(detail.group));
 let activeagents = $derived(detail.agents.filter((row) => !row.retired_at));
+let finishedagents = $derived(
+  activeagents.filter((row) => {
+    const tasks = detail.tasks.filter((task) => task.assignee_agent_id === row.id);
+    return (
+      !isleader(row) &&
+      !active(row.turn_state) &&
+      !row.tags.some((tag) => tag.startsWith("secretary:") || tag === "persistent" || tag === "standing") &&
+      tasks.length > 0 &&
+      tasks.every((task) => task.status === "settled" || task.status === "cancelled")
+    );
+  }),
+);
 let retiredagents = $derived(detail.agents.filter((row) => !!row.retired_at));
 
 function cursorof(agentid: string) {
@@ -54,6 +67,34 @@ function unread(agentid: string) {
 
 {#snippet retiredaction()}
   <Button size="sm" kind="ghost" label={retired ? "Hide" : "Show"} onclick={() => (retired = !retired)} />
+{/snippet}
+
+{#snippet pruneaction()}
+  <Button
+    size="sm"
+    kind="ghost"
+    label={"Prune finished (" + finishedagents.length + ")"}
+    disabled={pruning}
+    onclick={async () => {
+      if (pruning) return;
+      pruning = true;
+      try {
+        await store.api?.pruneagents(detail.group.id, { "dry_run": false });
+        store.resync(latest);
+      } finally {
+        pruning = false;
+      }
+    }}
+  />
+{/snippet}
+
+{#snippet crewaction()}
+  <Line gap="0.4rem">
+    {@render spawnaction()}
+    {#if finishedagents.length}
+      {@render pruneaction()}
+    {/if}
+  </Line>
 {/snippet}
 
 {#snippet crewmeta(agent: Agent, ctx: string)}
@@ -150,7 +191,7 @@ function unread(agentid: string) {
   </Card>
 {/snippet}
 
-<Rule label="Active Crew" action={locked ? undefined : spawnaction} />
+<Rule label="Active Crew" action={locked ? undefined : crewaction} />
 {#each activeagents as agent (agent.id)}
   {@render crewcard(agent)}
 {:else}

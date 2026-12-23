@@ -33,6 +33,9 @@ async fn transition(c: &Client, tr: &Transition, action: &str, wake: bool, settl
     if settle {
         body["settle"] = json!(true);
     }
+    if tr.keep_agent {
+        body["keep_agent"] = json!(true);
+    }
     c.post(&path, body).await
 }
 
@@ -302,4 +305,44 @@ async fn send_progress(
         Value::Object(body),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn keep_agent_flags_parse() {
+        let parsed = crate::Cli::try_parse_from([
+            "workshop",
+            "task",
+            "settle",
+            "--group",
+            "00000000-0000-0000-0000-000000000001",
+            "--task",
+            "00000000-0000-0000-0000-000000000002",
+            "--keep-agent",
+        ])
+        .unwrap();
+        let crate::Action::Task(Task::Settle(value)) = parsed.cmd else {
+            panic!()
+        };
+        assert!(value.base.keep_agent);
+        let parsed = crate::Cli::try_parse_from([
+            "workshop",
+            "task",
+            "cancel",
+            "--group",
+            "00000000-0000-0000-0000-000000000001",
+            "--task",
+            "00000000-0000-0000-0000-000000000002",
+            "--keep-agent",
+        ])
+        .unwrap();
+        let crate::Action::Task(Task::Cancel(value)) = parsed.cmd else {
+            panic!()
+        };
+        assert!(value.keep_agent);
+    }
 }

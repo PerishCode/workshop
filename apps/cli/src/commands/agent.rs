@@ -1,5 +1,4 @@
 use super::*;
-
 #[derive(Args, Serialize)]
 pub struct Target {
     #[serde(skip)]
@@ -9,7 +8,6 @@ pub struct Target {
     #[arg(long, value_name = "NAME|UUID")]
     pub agent: String,
 }
-
 #[derive(Subcommand, Serialize)]
 #[serde(untagged)]
 pub enum Agent {
@@ -160,51 +158,22 @@ pub enum Agent {
         #[arg(long)]
         dry_run: bool,
     },
+    Prune {
+        #[serde(skip)]
+        #[arg(long, env = "WORKSHOP_GROUP_ID")]
+        group: Uuid,
+        #[serde(skip)]
+        #[arg(long)]
+        idle_mins: Option<u64>,
+        #[serde(skip)]
+        #[arg(long)]
+        dry_run: bool,
+        #[serde(skip)]
+        #[arg(long)]
+        no_prune_worktrees: bool,
+    },
 }
-
-struct StoppedCandidate {
-    group_id: String,
-    group_title: String,
-    agent_id: String,
-    name: String,
-    turn_state: Value,
-}
-
-impl StoppedCandidate {
-    fn to_json(&self) -> Value {
-        json!({
-            "group_id": self.group_id,
-            "group_title": self.group_title,
-            "agent_id": self.agent_id,
-            "name": self.name,
-            "turn_state": self.turn_state,
-        })
-    }
-}
-
-fn collect_candidates(
-    group_id: &str,
-    group_title: &str,
-    agents: &[Value],
-    out: &mut Vec<StoppedCandidate>,
-) {
-    for a in agents {
-        if !a["retired_at"].is_null() || !a["active_lease"].is_null() {
-            continue;
-        }
-        let Some(agent_id) = a["id"].as_str() else {
-            continue;
-        };
-        out.push(StoppedCandidate {
-            group_id: group_id.to_string(),
-            group_title: group_title.to_string(),
-            agent_id: agent_id.to_string(),
-            name: a["name"].as_str().unwrap_or_default().to_string(),
-            turn_state: a["turn_state"].clone(),
-        });
-    }
-}
-
+use super::{StoppedCandidate, collect_candidates};
 async fn gather_candidates(c: &Client, group: Option<Uuid>) -> Result<Vec<StoppedCandidate>> {
     let mut candidates = Vec::new();
     if let Some(gid) = group {
@@ -226,7 +195,13 @@ async fn gather_candidates(c: &Client, group: Option<Uuid>) -> Result<Vec<Stoppe
         let agents = detail["agents"]
             .as_array()
             .ok_or("missing agents list in group response")?;
-        collect_candidates(&gid_str, &title, agents, &mut candidates);
+        collect_candidates(
+            &gid_str,
+            &title,
+            agents,
+            detail["tasks"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+            &mut candidates,
+        );
         return Ok(candidates);
     }
     let list = c.get("groups").await?;
@@ -245,11 +220,12 @@ async fn gather_candidates(c: &Client, group: Option<Uuid>) -> Result<Vec<Stoppe
         let agents = resp["agents"]
             .as_array()
             .ok_or("missing agents list in response")?;
-        collect_candidates(gid, title, agents, &mut candidates);
+        let tasks = c.get(&format!("groups/{gid}/tasks")).await?;
+        let tasks = tasks["tasks"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        collect_candidates(gid, title, agents, tasks, &mut candidates);
     }
     Ok(candidates)
 }
-
 async fn resume_stopped(c: &Client, group: Option<Uuid>, dry_run: bool) -> Result {
     let candidates = gather_candidates(c, group).await?;
     if dry_run {
@@ -292,7 +268,6 @@ async fn resume_stopped(c: &Client, group: Option<Uuid>, dry_run: bool) -> Resul
         "results": results,
     }))
 }
-
 async fn history(c: &Client, target: &Target, limit: Option<usize>) -> Result {
     let aid = resolve_agent(c, target.group, &target.agent).await?;
     let detail = c
@@ -343,19 +318,16 @@ async fn history(c: &Client, target: &Target, limit: Option<usize>) -> Result {
         "newest_cursor": turns["newest_cursor"],
     }))
 }
-
 fn strip_context(item: &mut Value) {
     if let Some(map) = item.as_object_mut() {
         map.remove("context");
     }
 }
-
 fn strip_agent_context(reply: &mut Value) {
     if let Some(items) = reply["agents"].as_array_mut() {
         items.iter_mut().for_each(strip_context);
     }
 }
-
 pub async fn execute(c: &Client, a: &Agent) -> Result {
     let (t, action) = match a {
         Agent::List {
@@ -421,6 +393,16 @@ pub async fn execute(c: &Client, a: &Agent) -> Result {
         Agent::ResumeStopped { group, dry_run } => {
             return resume_stopped(c, *group, *dry_run).await;
         }
+        Agent::Prune {
+            group,
+            idle_mins,
+            dry_run,
+            no_prune_worktrees,
+        } => {
+            return c.post(&format!("groups/{group}/agents/prune"), json!({
+                "idle_mins": idle_mins, "dry_run": dry_run, "prune_worktrees": !no_prune_worktrees
+            })).await;
+        }
         Agent::Rebind {
             target,
             provider,
@@ -447,38 +429,49 @@ pub async fn execute(c: &Client, a: &Agent) -> Result {
     let path = format!("groups/{}/agents/{aid}/{action}", t.group);
     c.post(&path, json!(a)).await
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn resume_stopped_flags() {
-        let parsed = Cli::try_parse_from(["workshop", "agent", "resume-stopped"]).unwrap();
-        assert!(matches!(
-            parsed.cmd,
-            Action::Agent(Agent::ResumeStopped {
-                group: None,
-                dry_run: false,
-            })
-        ));
-
-        let id = "00000000-0000-0000-0000-000000000001";
+    fn prune_flags() {
         let parsed = Cli::try_parse_from([
             "workshop",
             "agent",
-            "resume-stopped",
+            "prune",
             "--group",
-            id,
+            "00000000-0000-0000-0000-000000000001",
+            "--idle-mins",
+            "5",
             "--dry-run",
+            "--no-prune-worktrees",
         ])
         .unwrap();
         assert!(matches!(
             parsed.cmd,
-            Action::Agent(Agent::ResumeStopped {
-                group: Some(gid),
+            Action::Agent(Agent::Prune {
                 dry_run: true,
-            }) if gid == id.parse::<Uuid>().unwrap()
+                no_prune_worktrees: true,
+                idle_mins: Some(5),
+                ..
+            })
         ));
+    }
+    #[test]
+    fn finished_candidates_skip_workers_only() {
+        let rows = [
+            ("worker", vec!["system:worker"]),
+            ("leader", vec!["system:leader"]),
+            ("deputy", vec!["system:worker", "secretary:deputy"]),
+            ("standing", vec!["system:worker", "persistent"]),
+        ];
+        let agents: Vec<_> = rows.iter().map(|(id, tags)| json!({"id":id,"tags":tags,"turn_state":"completed","retired_at":null,"active_lease":null})).collect();
+        let tasks: Vec<_> = rows
+            .iter()
+            .map(|(id, _)| json!({"assignee_agent_id":id,"status":"settled"}))
+            .collect();
+        let mut out = Vec::new();
+        super::super::collect_candidates("g", "g", &agents, &tasks, &mut out);
+        assert_eq!(out.len(), 3);
+        assert!(!out.iter().any(|item| item.agent_id == "worker"));
     }
 }

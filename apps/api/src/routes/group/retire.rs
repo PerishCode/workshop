@@ -27,7 +27,7 @@ fn clean_reason(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-enum PruneOutcome {
+pub(crate) enum PruneOutcome {
     Retired {
         head_sha: String,
         outcome: ws::FinishOutcome,
@@ -35,7 +35,7 @@ enum PruneOutcome {
     Retain(String),
 }
 
-fn try_prune(path: PathBuf, base_branch: String, is_integrated: bool) -> PruneOutcome {
+pub(crate) fn try_prune(path: PathBuf, base_branch: String, is_integrated: bool) -> PruneOutcome {
     if !path.exists() {
         return PruneOutcome::Retain("missing worktree directory".into());
     }

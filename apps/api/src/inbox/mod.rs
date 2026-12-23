@@ -12,6 +12,7 @@ mod hint;
 pub mod inspect;
 pub mod interact;
 mod retention;
+use crate::routes::agent::prune;
 pub mod secretary;
 mod stall;
 
@@ -459,12 +460,14 @@ pub async fn watch(app: App, mut stop: watch::Receiver<bool>) {
     let interact_step = interact::tick_interval();
     let retention_delay = retention::startup_delay();
     let retention_step = retention::tick_interval();
+    let lifecycle_step = Duration::from_secs(60);
     let now = tokio::time::Instant::now();
     let mut inbox_timer = tokio::time::interval_at(now + inbox_step, inbox_step);
     let mut hint_timer = tokio::time::interval_at(now + hint_step, hint_step);
     let mut inspect_timer = tokio::time::interval_at(now + inspect_step, inspect_step);
     let mut interact_timer = tokio::time::interval_at(now + interact_step, interact_step);
     let mut retention_timer = tokio::time::interval_at(now + retention_delay, retention_step);
+    let mut lifecycle_timer = tokio::time::interval_at(now + lifecycle_step, lifecycle_step);
     interact_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     inbox_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     hint_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -478,6 +481,7 @@ pub async fn watch(app: App, mut stop: watch::Receiver<bool>) {
             _ = inspect_timer.tick() => inspect::tick(&app).await,
             _ = interact_timer.tick() => interact::tick(&app).await,
             _ = retention_timer.tick() => retention::tick(&app).await,
+            _ = lifecycle_timer.tick() => prune::tick(&app).await,
         }
     }
 }
