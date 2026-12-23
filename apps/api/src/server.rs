@@ -101,6 +101,10 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
         app.clone(),
         finish.subscribe(),
     ));
+    let intake_watch = tokio::spawn(bridge::channel::ack::intake::watch(
+        app.clone(),
+        finish.subscribe(),
+    ));
     let channel_pump = channel_host.map(|host| {
         tokio::spawn(bridge::channel::pump::run(
             app.clone(),
@@ -153,6 +157,7 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
     let _ = timeout(Duration::from_secs(2), updater).await;
     let _ = timeout(Duration::from_secs(2), quota).await;
     let _ = timeout(Duration::from_secs(2), watchdog).await;
+    let _ = timeout(Duration::from_secs(2), intake_watch).await;
     if let Some(pump) = pump {
         let _ = timeout(Duration::from_secs(2), pump).await;
     }

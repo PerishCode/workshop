@@ -25,27 +25,35 @@ const NONCE_LEN: usize = 12;
 const ENC_DOMAIN: &[u8] = b"workshop-channel-vault-v1";
 
 #[derive(Clone, Serialize, Deserialize)]
-struct SealedEnvelope {
-    channel_id: ChannelId,
-    actor: ActorKind,
-    actor_slot: String,
-    generation: u64,
+pub(super) struct SealedEnvelope {
+    pub(super) channel_id: ChannelId,
+    pub(super) actor: ActorKind,
+    pub(super) actor_slot: String,
+    pub(super) generation: u64,
     #[serde(default)]
-    scopes: Vec<String>,
+    pub(super) scopes: Vec<String>,
     #[serde(default)]
-    hint: Option<String>,
+    pub(super) hint: Option<String>,
     #[serde(default)]
-    user_status: Option<UserGrantStatus>,
+    pub(super) user_status: Option<UserGrantStatus>,
     #[serde(default, with = "time::serde::rfc3339::option")]
-    expires_at: Option<OffsetDateTime>,
+    pub(super) expires_at: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
-    refresh_expires_at: Option<OffsetDateTime>,
+    pub(super) refresh_expires_at: Option<OffsetDateTime>,
     #[serde(default)]
-    last_error: Option<String>,
-    ciphertext: String,
-    nonce: String,
+    pub(super) expected_open_id: Option<String>,
+    #[serde(default)]
+    pub(super) bound_open_id: Option<String>,
+    #[serde(default)]
+    pub(super) token_stamp: Option<String>,
+    #[serde(default)]
+    pub(super) has_retained_return: bool,
+    #[serde(default)]
+    pub(super) last_error: Option<String>,
+    pub(super) ciphertext: String,
+    pub(super) nonce: String,
     #[serde(with = "time::serde::rfc3339")]
-    updated_at: OffsetDateTime,
+    pub(super) updated_at: OffsetDateTime,
 }
 
 #[derive(Clone)]
@@ -101,6 +109,10 @@ impl ChannelVault {
             user_status: None,
             expires_at: None,
             refresh_expires_at: None,
+            expected_open_id: None,
+            bound_open_id: None,
+            token_stamp: None,
+            has_retained_return: false,
             last_error: None,
             ciphertext,
             nonce,
@@ -126,10 +138,26 @@ impl ChannelVault {
         secret: &UserSecret,
     ) -> Result<UserTokenState> {
         let slot = validate_slot(actor_slot)?;
+        if secret.status == UserGrantStatus::Active {
+            super::oauth::verify_open_id(
+                secret.expected_open_id.as_deref(),
+                secret.bound_open_id.as_deref(),
+            )?;
+        }
+        let stamp = if secret.access_token.is_empty() {
+            secret.token_stamp.clone()
+        } else if let Some(ref existing) = secret.token_stamp {
+            super::oauth::verify_token_stamp(&secret.access_token, existing)?;
+            Some(existing.clone())
+        } else {
+            Some(super::oauth::token_stamp(&secret.access_token))
+        };
+        let mut stored = secret.clone();
+        stored.token_stamp = stamp.clone();
         let prev = self.read_envelope(channel_id, ActorKind::User, slot)?;
         let generation = prev.map_or(1, |e| e.generation + 1);
         let now = OffsetDateTime::now_utc();
-        let plain = Zeroizing::new(serde_json::to_vec(secret)?);
+        let plain = Zeroizing::new(serde_json::to_vec(&stored)?);
         let (ciphertext, nonce) =
             self.seal(channel_id, ActorKind::User, slot, generation, &plain)?;
         let envelope = SealedEnvelope {
@@ -137,28 +165,22 @@ impl ChannelVault {
             actor: ActorKind::User,
             actor_slot: slot.into(),
             generation,
-            scopes: secret.scopes.clone(),
-            hint: Some(mask_hint(&secret.access_token)),
-            user_status: Some(secret.status),
-            expires_at: secret.expires_at,
-            refresh_expires_at: secret.refresh_expires_at,
-            last_error: secret.last_error.clone(),
+            scopes: stored.scopes.clone(),
+            hint: (!stored.access_token.is_empty()).then(|| mask_hint(&stored.access_token)),
+            user_status: Some(stored.status),
+            expires_at: stored.expires_at,
+            refresh_expires_at: stored.refresh_expires_at,
+            expected_open_id: stored.expected_open_id.clone(),
+            bound_open_id: stored.bound_open_id.clone(),
+            token_stamp: stamp,
+            has_retained_return: stored.retained_return.is_some(),
+            last_error: stored.last_error.clone(),
             ciphertext,
             nonce,
             updated_at: now,
         };
         self.write_envelope(&envelope)?;
-        Ok(UserTokenState {
-            channel_id,
-            actor_slot: slot.into(),
-            generation,
-            status: secret.status,
-            scopes: secret.scopes.clone(),
-            expires_at: secret.expires_at,
-            refresh_expires_at: secret.refresh_expires_at,
-            last_error: secret.last_error.clone(),
-            updated_at: now,
-        })
+        Ok(super::oauth::user_state_from_env(&envelope))
     }
 
     pub fn actor_slot_info(
@@ -192,17 +214,7 @@ impl ChannelVault {
         let Some(env) = self.read_envelope(channel_id, ActorKind::User, slot)? else {
             return Ok(None);
         };
-        Ok(Some(UserTokenState {
-            channel_id: env.channel_id,
-            actor_slot: env.actor_slot,
-            generation: env.generation,
-            status: env.user_status.unwrap_or(UserGrantStatus::Disconnected),
-            scopes: env.scopes,
-            expires_at: env.expires_at,
-            refresh_expires_at: env.refresh_expires_at,
-            last_error: env.last_error,
-            updated_at: env.updated_at,
-        }))
+        Ok(Some(super::oauth::user_state_from_env(&env)))
     }
 
     pub fn delete_actor(
@@ -362,7 +374,7 @@ impl ChannelVault {
             .join(format!("{slot}.seal"))
     }
 
-    fn read_envelope(
+    pub(super) fn read_envelope(
         &self,
         id: ChannelId,
         actor: ActorKind,
@@ -403,7 +415,7 @@ impl ChannelVault {
         Ok(hmac::Key::new(hmac::HMAC_SHA256, tag.as_ref()))
     }
 
-    fn seal(
+    pub(super) fn seal(
         &self,
         id: ChannelId,
         actor: ActorKind,
@@ -427,7 +439,7 @@ impl ChannelVault {
         Ok((B64.encode(buf.as_slice()), B64.encode(nonce)))
     }
 
-    fn open(&self, env: &SealedEnvelope) -> Result<Zeroizing<Vec<u8>>> {
+    pub(super) fn open(&self, env: &SealedEnvelope) -> Result<Zeroizing<Vec<u8>>> {
         let key = self.derive_aead_key()?;
         let mut buf = Zeroizing::new(
             B64.decode(&env.ciphertext)

@@ -10,7 +10,7 @@ use workshop_core::HostRole;
 
 const IPC_DOMAIN: &[u8] = b"workshop-channel-ipc-v2";
 
-pub(crate) fn constant_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

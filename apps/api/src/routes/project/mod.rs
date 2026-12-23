@@ -3,6 +3,7 @@ use std::{collections::HashSet, path::PathBuf};
 
 mod checkout;
 mod item;
+pub mod people;
 
 pub use checkout::{checkouts, finish_checkout, open_checkout};
 pub use item::{create_item, delete_item, integrate_item, items, update_item, verify_item};

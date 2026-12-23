@@ -1,5 +1,6 @@
 mod channel;
 mod harness;
+mod intake;
 mod interact;
 mod org;
 mod policy;

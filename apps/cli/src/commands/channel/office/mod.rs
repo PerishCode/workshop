@@ -1,6 +1,38 @@
+mod api;
+mod docs;
+pub(crate) mod drive;
+mod wiki;
+mod workspace;
+
 use super::*;
+pub use api::{Api, execute as exec_api};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
-use std::{fs, path::Path};
+pub use docs::{Docs, execute as exec_docs};
+pub use drive::{Drive, execute as exec_drive};
+use std::fs;
+pub use wiki::{Wiki, execute as exec_wiki};
+pub use workspace::{
+    Approval, Bitable, Calendar, Contact, Sheets, Task, exec_approval, exec_bitable, exec_calendar,
+    exec_contact, exec_sheets, exec_task,
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Actor {
+    #[default]
+    #[value(name = "bot")]
+    Bot,
+    #[value(name = "user")]
+    User,
+}
+
+impl Actor {
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::Bot => "bot",
+            Self::User => "user",
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub enum Office {
@@ -156,7 +188,7 @@ pub enum Office {
     },
 }
 
-fn read_json_input(inline: Option<&str>, file: Option<&str>) -> Result<Value> {
+pub(crate) fn read_json_input(inline: Option<&str>, file: Option<&str>) -> Result<Value> {
     let raw = match (inline, file) {
         (Some(text), None) => text.to_string(),
         (None, Some(path)) if path == "-" => {
@@ -170,36 +202,46 @@ fn read_json_input(inline: Option<&str>, file: Option<&str>) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-fn upload_payload(
-    file: &str,
-    parent_node: &str,
-    media: bool,
-    parent_type: Option<&str>,
-    file_name: Option<&str>,
-) -> Result<Value> {
-    let bytes = fs::read(file)?;
-    let name = file_name
-        .map(str::to_owned)
-        .or_else(|| {
-            Path::new(file)
-                .file_name()
-                .and_then(|v| v.to_str())
-                .map(str::to_owned)
-        })
-        .ok_or("unable to derive file_name from --file")?;
-    let ptype = parent_type
-        .map(str::to_owned)
-        .unwrap_or_else(|| if media { "docx_image" } else { "explorer" }.into());
-    Ok(json!({
-        "action": "drive_upload",
-        "file_name": name,
-        "parent_type": ptype,
-        "parent_node": parent_node,
-        "data_base64": B64.encode(bytes),
-    }))
+pub(crate) async fn dispatch_office(
+    c: &Client,
+    target: &Target,
+    actor: Actor,
+    action: Value,
+    download_out: Option<&str>,
+) -> Result {
+    if let Some(path) = download_out {
+        drive::validate_download_path(path)?;
+    }
+    let id = resolve_optional(c, target).await?;
+    let body = json!({
+        "action": action,
+        "actor_kind": actor.wire(),
+    });
+    let resp = c.post(&format!("channels/{id}/office"), body).await?;
+    if let Some(path) = download_out {
+        let encoded = resp["data"]["data_base64"]
+            .as_str()
+            .ok_or("missing data_base64 in drive_download response")?;
+        fs::write(path, B64.decode(encoded)?)?;
+    }
+    Ok(resp)
 }
 
-fn build_action(cmd: &Office) -> Result<(&Target, Value, Option<&str>)> {
+pub async fn execute(c: &Client, cmd: &Office) -> Result {
+    let (target, payload, download_out) = legacy_action(cmd)?;
+    let id = resolve_optional(c, target).await?;
+    let resp = c.post(&format!("channels/{id}/office"), payload).await?;
+    if let Some(path) = download_out {
+        drive::validate_download_path(path)?;
+        let encoded = resp["data"]["data_base64"]
+            .as_str()
+            .ok_or("missing data_base64 in drive_download response")?;
+        fs::write(path, B64.decode(encoded)?)?;
+    }
+    Ok(resp)
+}
+
+fn legacy_action(cmd: &Office) -> Result<(&Target, Value, Option<&str>)> {
     match cmd {
         Office::DocGet {
             target,
@@ -242,27 +284,21 @@ fn build_action(cmd: &Office) -> Result<(&Target, Value, Option<&str>)> {
             block_id,
             children_json,
             index,
-        } => {
-            let children: Value = serde_json::from_str(children_json)?;
-            Ok((
-                target,
-                json!({"action": "doc_append_blocks", "document_id": document_id, "block_id": block_id, "children": children, "index": index}),
-                None,
-            ))
-        }
+        } => Ok((
+            target,
+            json!({"action": "doc_append_blocks", "document_id": document_id, "block_id": block_id, "children": serde_json::from_str::<Value>(children_json)?, "index": index}),
+            None,
+        )),
         Office::DocUpdate {
             target,
             document_id,
             block_id,
             payload_json,
-        } => {
-            let payload: Value = serde_json::from_str(payload_json)?;
-            Ok((
-                target,
-                json!({"action": "doc_update_block", "document_id": document_id, "block_id": block_id, "payload": payload}),
-                None,
-            ))
-        }
+        } => Ok((
+            target,
+            json!({"action": "doc_update_block", "document_id": document_id, "block_id": block_id, "payload": serde_json::from_str::<Value>(payload_json)?}),
+            None,
+        )),
         Office::WikiSpaces {
             target,
             page_size,
@@ -339,16 +375,17 @@ fn build_action(cmd: &Office) -> Result<(&Target, Value, Option<&str>)> {
             media,
             parent_type,
             file_name,
-        } => {
-            let body = upload_payload(
+        } => Ok((
+            target,
+            drive::upload_payload(
                 file,
                 parent_node,
                 *media,
                 parent_type.as_deref(),
                 file_name.as_deref(),
-            )?;
-            Ok((target, body, None))
-        }
+            )?,
+            None,
+        )),
         Office::DriveDownload {
             target,
             file_token,
@@ -368,17 +405,4 @@ fn build_action(cmd: &Office) -> Result<(&Target, Value, Option<&str>)> {
             None,
         )),
     }
-}
-
-pub async fn execute(c: &Client, cmd: &Office) -> Result {
-    let (target, payload, download_out) = build_action(cmd)?;
-    let id = resolve_optional(c, target).await?;
-    let resp = c.post(&format!("channels/{id}/office"), payload).await?;
-    if let Some(path) = download_out {
-        let encoded = resp["data"]["data_base64"]
-            .as_str()
-            .ok_or("missing data_base64 in drive_download response")?;
-        fs::write(path, B64.decode(encoded)?)?;
-    }
-    Ok(resp)
 }

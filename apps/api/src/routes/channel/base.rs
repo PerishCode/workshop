@@ -1,6 +1,6 @@
 mod admission;
 mod broker;
-mod callback;
+pub(crate) mod callback;
 mod draft;
 mod im;
 mod metrics;
@@ -314,6 +314,33 @@ pub fn router() -> Router<App> {
         .route("/channels/{id}/threads", get(metrics::threads))
         .route("/channels/{id}/threads/{chat_id}", get(metrics::thread))
         .route("/channels/{id}/callback", post(callback::callback))
+        .route("/channels/{id}/intakes", post(callback::intake::create))
+        .route("/channels/{id}/intakes/{iid}", get(callback::intake::show))
+        .route("/channels/intakes/{iid}", get(callback::intake::show_any))
+        .route(
+            "/channels/{id}/feishu/auth/status",
+            get(callback::auth::status),
+        )
+        .route(
+            "/channels/{id}/feishu/auth/login",
+            post(callback::auth::login),
+        )
+        .route(
+            "/channels/{id}/feishu/auth/poll",
+            post(callback::auth::poll),
+        )
+        .route(
+            "/channels/{id}/feishu/auth/refresh",
+            post(callback::auth::refresh),
+        )
+        .route(
+            "/channels/{id}/feishu/auth/recover",
+            post(callback::auth::recover),
+        )
+        .route(
+            "/channels/{id}/feishu/auth/revoke",
+            post(callback::auth::revoke),
+        )
         .route("/channels/{id}", get(show).patch(update))
         .route("/channels/{id}/onboard", post(onboard))
         .route("/channels/{id}/deliver", post(im::deliver))
@@ -331,6 +358,7 @@ pub fn router() -> Router<App> {
         .route("/channels/{id}/office", post(office::execute))
         .route("/channels/{id}/broker", post(broker::execute))
         .route("/channels/{id}/broker/rules", get(broker::rules))
+        .route("/channels/{id}/broker/audits", get(broker::audits))
         .route("/channels/{id}/intents/{key}", get(im::intent))
         .route(
             "/channels/{id}/intents/{intent_id}/reconcile",

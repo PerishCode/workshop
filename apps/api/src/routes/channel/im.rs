@@ -78,6 +78,12 @@ pub struct DeliverInput {
 #[derive(Deserialize)]
 pub struct ReadInput {
     pub query: ImReadQuery,
+    #[serde(default)]
+    pub actor_kind: Option<ActorKind>,
+    #[serde(default)]
+    pub identity_mode: Option<String>,
+    #[serde(default)]
+    pub user_access_token: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct ReconcileInput {
@@ -319,6 +325,16 @@ pub async fn read(
     Path(id): Path<ChannelId>,
     Json(req): Json<ReadInput>,
 ) -> Api {
+    let is_user = wants_user_identity(
+        req.user_access_token.is_some(),
+        req.identity_mode.as_deref(),
+        req.actor_kind,
+    );
+    let actor_kind = if is_user {
+        ActorKind::User
+    } else {
+        ActorKind::Bot
+    };
     let db = app.db.lock().await;
     reader(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -327,6 +343,6 @@ pub async fn read(
     }
     drop(db);
     Ok(Json(
-        json!({"data": bridge::read(&app, &c, req.query).await?}),
+        json!({"data": bridge::read_with_actor(&app, &c, req.query, actor_kind).await?}),
     ))
 }

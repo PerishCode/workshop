@@ -73,6 +73,8 @@ enum Action {
     Template(Template),
     #[command(subcommand)]
     Group(Group),
+    #[command(subcommand)]
+    People(commands::group::people::People),
     Org,
     Identity,
     #[command(subcommand)]
@@ -88,8 +90,12 @@ enum Action {
     Signal(Signal),
     #[command(subcommand)]
     Interact(Interact),
-    #[command(subcommand)]
-    Browser(Browser),
+    Browser {
+        #[arg(long, global = true)]
+        profile: Option<String>,
+        #[command(subcommand)]
+        command: Browser,
+    },
     Gui {
         #[arg(long)]
         platform: Option<String>,
@@ -243,8 +249,24 @@ async fn run(cli: &Cli) -> Result {
         Workspace(action) => workspace::execute(action),
         Publish(action) => publish::execute(action).await,
         Open { no_open } => open_browser(cli, *no_open),
-        Browser(commands::Browser::Setup { no_open }) => {
-            commands::browser::setup(&dir, &cli.api_url, *no_open)
+        Browser {
+            profile: None,
+            command: commands::Browser::Setup { no_open },
+        } => commands::browser::setup(&dir, &cli.api_url, *no_open),
+        Browser {
+            profile: None,
+            command: commands::Browser::Profile(profile),
+        } => commands::browser::profile(&dir, profile),
+        Browser {
+            profile: Some(name),
+            command,
+        } => {
+            commands::browser::preflight(&dir, name)?;
+            match command {
+                commands::Browser::Setup { no_open } => setup_browser(&dir, &cli.api_url, *no_open),
+                commands::Browser::Profile(profile) => commands::browser::profile(&dir, profile),
+                command => execute_browser(cli, &dir, command).await,
+            }
         }
         Dispatch(args) => project::execute_dispatch(&client::Client::new(cli, &dir)?, args).await,
         Settle(args) => project::execute_settle(&client::Client::new(cli, &dir)?, args).await,
@@ -255,6 +277,12 @@ async fn run(cli: &Cli) -> Result {
         }
         _ => commands::execute(&client::Client::new(cli, &dir)?, &cli.cmd).await,
     }
+}
+fn setup_browser(dir: &Path, url: &str, no_open: bool) -> Result {
+    commands::browser::setup(dir, url, no_open)
+}
+async fn execute_browser(cli: &Cli, dir: &Path, command: &commands::Browser) -> Result {
+    commands::browser::execute(&client::Client::new(cli, dir)?, command).await
 }
 fn open_browser(cli: &Cli, no_open: bool) -> Result {
     let url = cli.api_url.trim_end_matches('/');

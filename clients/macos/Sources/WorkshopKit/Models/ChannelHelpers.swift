@@ -93,7 +93,8 @@ public enum ChannelTimelineHelper {
     public static func filterThreads(
         _ threads: [ChannelThreadSummary],
         by filter: ChannelThreadFilter,
-        mutedChatIds: Set<String> = []
+        mutedChatIds: Set<String> = [],
+        timeline: [ChannelTimelineItem] = []
     ) -> [ChannelThreadSummary] {
         threads.filter { thread in
             switch filter {
@@ -101,6 +102,8 @@ public enum ChannelTimelineHelper {
             case .risk: thread.hasRisk
             case .quarantined: thread.isQuarantined || thread.isMuted || mutedChatIds.contains(thread.chatId)
             case .blocked: thread.isBlocked
+            case .user:
+                thread.hasUserActorValue || timeline.contains { $0.isOutbound && $0.effectiveActorKind == "user" }
             }
         }
     }

@@ -158,7 +158,7 @@ it("sorts, filters, formats raw JSON, folds patch cards and extracts envelope me
   expect(filterthreads(samplethreads, "risk").map((row) => row.chat_id)).toEqual(["oc_risk", "oc_muted"]);
   expect(filterthreads(samplethreads, "muted").map((row) => row.chat_id)).toEqual(["oc_muted"]);
   expect(filterthreads(samplethreads, "blocked").map((row) => row.chat_id)).toEqual(["oc_risk"]);
-  expect(filtercounts(samplethreads)).toEqual({ all: 3, risk: 2, muted: 1, blocked: 1 });
+  expect(filtercounts(samplethreads)).toEqual({ all: 3, user: 0, risk: 2, muted: 1, blocked: 1 });
 
   expect(prettyraw('{"a":1}')).toEqual({ text: '{\n  "a": 1\n}', parsed: true, truncated: false });
   expect(prettyraw(null)).toEqual({ text: "No raw payload recorded.", parsed: false, truncated: false });

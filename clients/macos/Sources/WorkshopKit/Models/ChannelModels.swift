@@ -18,6 +18,7 @@ public enum ChannelThreadFilter: String, CaseIterable, Identifiable, Sendable {
     case risk
     case quarantined
     case blocked
+    case user
 
     public var id: String { rawValue }
     public var label: String {
@@ -26,6 +27,7 @@ public enum ChannelThreadFilter: String, CaseIterable, Identifiable, Sendable {
         case .risk: "Risk"
         case .quarantined: "Quarantined"
         case .blocked: "Blocked"
+        case .user: "User"
         }
     }
 }

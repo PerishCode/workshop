@@ -63,6 +63,14 @@ impl Client {
         )
         .await
     }
+    pub async fn put(&self, path: &str, data: Value) -> Result {
+        self.send(
+            self.http
+                .put(format!("{}/api/v1/{path}", self.base))
+                .json(&data),
+        )
+        .await
+    }
     pub async fn delete(&self, path: &str) -> Result {
         self.send(self.http.delete(format!("{}/api/v1/{path}", self.base)))
             .await

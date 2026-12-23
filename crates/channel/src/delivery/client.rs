@@ -4,7 +4,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
-use workshop_core::{CapabilityScope, CredentialHandle, HostRole};
+use workshop_core::{ActorKind, CapabilityScope, CredentialHandle, HostRole};
+use zeroize::Zeroizing;
 
 const DEFAULT_API_BASE: &str = "https://open.feishu.cn";
 
@@ -137,27 +138,34 @@ impl FeishuDelivery {
     }
 
     pub async fn send(&self, command: &DeliveryCommand) -> Result<TransportResult> {
-        let secret = self.vault.resolve_bot(
-            HostRole::Delivery,
-            &command.credential,
-            CapabilityScope::Delivery,
-        )?;
         let base = command
             .api_base
             .as_deref()
             .unwrap_or(DEFAULT_API_BASE)
             .trim_end_matches('/');
+        let token = self.resolve_token(base, &command.credential).await?;
+        self.dispatch_http(base, &token, &command.action).await
+    }
+
+    async fn resolve_token(
+        &self,
+        base: &str,
+        handle: &CredentialHandle,
+    ) -> Result<Zeroizing<String>> {
+        if handle.actor == ActorKind::User {
+            let role = HostRole::Delivery;
+            let scope = CapabilityScope::UserWrite;
+            let secret = self.vault.resolve_user(role, handle, scope)?;
+            return Ok(Zeroizing::new(secret.access_token.clone()));
+        }
+        let secret =
+            self.vault
+                .resolve_bot(HostRole::Delivery, handle, CapabilityScope::Delivery)?;
         let token = self
             .tokens
-            .get_or_refresh(
-                command.credential.channel_id,
-                command.credential.generation,
-                base,
-                &secret,
-            )
+            .get_or_refresh(handle.channel_id, handle.generation, base, &secret)
             .await?;
-        drop(secret);
-        self.dispatch_http(base, &token, &command.action).await
+        Ok(token)
     }
 
     async fn dispatch_http(

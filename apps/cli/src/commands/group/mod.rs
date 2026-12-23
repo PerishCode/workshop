@@ -2,6 +2,7 @@ use super::*;
 pub mod charter;
 pub mod org;
 pub mod page;
+pub mod people;
 pub mod preferences;
 pub mod secretary;
 pub mod snapshot;

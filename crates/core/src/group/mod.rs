@@ -8,6 +8,8 @@ pub mod guard;
 pub use guard::*;
 pub mod identity;
 pub use identity::*;
+pub mod people;
+pub use people::*;
 
 pub const SYSTEM_PREFIX: &str = "system:";
 pub const SYSTEM_LEADER: &str = "system:leader";

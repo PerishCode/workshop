@@ -5,8 +5,8 @@ use crate::channel::live::LiveStatus;
 use std::collections::{HashMap, HashSet};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use workshop_core::{
-    ChannelChat, ChannelDelivery, ChannelDraft, ChannelIdentity, ChannelSecuritySeverity,
-    DraftTarget, IngressEvent, IngressId,
+    ActorKind, ChannelChat, ChannelDelivery, ChannelDraft, ChannelIdentity,
+    ChannelSecuritySeverity, DraftTarget, IngressEvent, IngressId, Person, PersonProfileSummary,
 };
 
 struct Maps {
@@ -16,6 +16,7 @@ struct Maps {
     live_by_ingress: HashMap<IngressId, LiveStatus>,
     chats: HashMap<String, ChannelChat>,
     identities: HashMap<String, String>,
+    people: HashMap<String, PersonProfileSummary>,
 }
 
 fn build_maps(
@@ -23,6 +24,7 @@ fn build_maps(
     lives: Vec<LiveStatus>,
     chats: Vec<ChannelChat>,
     identities: Vec<ChannelIdentity>,
+    people: Vec<Person>,
 ) -> Maps {
     let mut by_ext = HashMap::with_capacity(ingress.len());
     let mut by_id = HashMap::with_capacity(ingress.len());
@@ -42,6 +44,16 @@ fn build_maps(
         .into_iter()
         .filter_map(|i| i.display_name.map(|name| (i.open_id, name)))
         .collect();
+    let people = people
+        .into_iter()
+        .flat_map(|person| {
+            let profile = PersonProfileSummary::from(&person);
+            [person.feishu_open_id, person.feishu_p2p_chat_id]
+                .into_iter()
+                .flatten()
+                .map(move |key| (key, profile.clone()))
+        })
+        .collect();
     Maps {
         by_ext,
         by_id,
@@ -49,6 +61,7 @@ fn build_maps(
         live_by_ingress,
         chats: chat_map,
         identities: id_map,
+        people,
     }
 }
 
@@ -126,6 +139,15 @@ fn delivery_text(dlv: &ChannelDelivery) -> String {
         .unwrap_or_else(|| "[outbound]".into())
 }
 
+fn delivery_actor(dlv: &ChannelDelivery) -> (ActorKind, Option<String>) {
+    let kind = match dlv.data.get("actor_kind").and_then(|v| v.as_str()) {
+        Some("user") => ActorKind::User,
+        _ => ActorKind::Bot,
+    };
+    let delegated_by = str_field(&dlv.data, "delegated_by");
+    (kind, delegated_by)
+}
+
 fn status_wire<T: serde::Serialize>(value: T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -188,4 +210,178 @@ fn bump_severity(current: &mut Option<ChannelSecuritySeverity>, severity: Channe
         Some(existing) => existing.max(severity),
         None => severity,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Store;
+    use time::OffsetDateTime;
+    use workshop_core::*;
+
+    fn mk_channel() -> Channel {
+        let now = OffsetDateTime::now_utc();
+        Channel {
+            id: ChannelId::new(),
+            name: "thread-test".into(),
+            kind: ChannelKind::Feishu,
+            mode: ChannelMode::IngressAndDelivery,
+            status: ChannelStatus::Connected,
+            delivery_policy: DeliveryPolicy::SecretaryOnly,
+            preserve_periods: false,
+            footer_mode: FooterMode::Auto,
+            app_id: Some("app_mock".into()),
+            bot_open_id: Some("ou_bot".into()),
+            admin_open_id: Some("ou_admin".into()),
+            has_credentials: true,
+            credential_hint: None,
+            last_event_at: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            retired_at: None,
+            alert_agent_id: None,
+        }
+    }
+
+    fn mk_delivery(channel_id: ChannelId, key: &str, data: serde_json::Value) -> ChannelDelivery {
+        let now = OffsetDateTime::now_utc();
+        ChannelDelivery {
+            id: DeliveryId::new(),
+            channel_id,
+            idempotency_key: key.into(),
+            status: DeliveryStatus::Applied,
+            delivery_kind: DeliveryKind::Message,
+            data,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn thread_actor_attribution_and_filters_match_wire_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().join("state")).unwrap();
+        let ch = mk_channel();
+        db.save_channel(&ch).unwrap();
+        let now = OffsetDateTime::now_utc();
+        db.record_ingress(&IngressEvent {
+            id: IngressId::new(),
+            channel_id: ch.id,
+            external_id: "om_in_1".into(),
+            chat_id: "oc_user_chat".into(),
+            chat_type: "group".into(),
+            root_id: None,
+            parent_id: None,
+            anchor_key: "thread:oc_user_chat/om_in_1".into(),
+            sender_id: "ou_peer".into(),
+            sender_name: Some("Peer".into()),
+            sender_type: "user".into(),
+            mentions: Vec::new(),
+            mentioned_bot: true,
+            direct_bot_reply: false,
+            text: "hello".into(),
+            raw_event_type: "im.message.receive_v1".into(),
+            msg_type: Some("text".into()),
+            raw_payload_json: None,
+            risk_flags: Vec::new(),
+            matched_route_ids: Vec::new(),
+            status: IngressStatus::Recorded,
+            disposition_reason: None,
+            ack_reaction_id: None,
+            live_message_id: None,
+            live_stages: Vec::new(),
+            matched_rule_id: None,
+            posted_group_ids: Vec::new(),
+            created_at: now,
+        })
+        .unwrap();
+        db.create_channel_delivery(&mk_delivery(
+            ch.id,
+            "k-legacy",
+            serde_json::json!({"kind": "send_message", "chat_id": "oc_bot_chat", "rendered_text": "legacy bot"}),
+        ))
+        .unwrap();
+        db.create_channel_delivery(&mk_delivery(
+            ch.id,
+            "k-user",
+            serde_json::json!({
+                "kind": "send_message",
+                "chat_id": "oc_user_chat",
+                "rendered_text": "as user",
+                "actor_kind": "user",
+                "delegated_by": "Operator"
+            }),
+        ))
+        .unwrap();
+        let all = db.list_channel_threads(ch.id, None, 20, None).unwrap();
+        assert_eq!(all.threads.len(), 2);
+        let user_row = all
+            .threads
+            .iter()
+            .find(|t| t.chat_id == "oc_user_chat")
+            .unwrap();
+        assert!(user_row.has_user_actor);
+        assert_eq!(user_row.user_actor_count, 1);
+        let bot_row = all
+            .threads
+            .iter()
+            .find(|t| t.chat_id == "oc_bot_chat")
+            .unwrap();
+        assert!(!bot_row.has_user_actor);
+        assert_eq!(bot_row.user_actor_count, 0);
+
+        let only_user = db
+            .list_channel_threads_for_actor(ch.id, None, Some(ActorKind::User), 20, None)
+            .unwrap();
+        assert_eq!(only_user.threads.len(), 1);
+        assert_eq!(only_user.threads[0].chat_id, "oc_user_chat");
+
+        let only_bot = db
+            .list_channel_threads_for_actor(ch.id, None, Some(ActorKind::Bot), 20, None)
+            .unwrap();
+        assert_eq!(only_bot.threads.len(), 1);
+        assert_eq!(only_bot.threads[0].chat_id, "oc_bot_chat");
+
+        let tl = db
+            .get_channel_thread_timeline(ch.id, "oc_user_chat", None, 20, None, false, false)
+            .unwrap();
+        let val = serde_json::to_value(&tl).unwrap();
+        let items = val["items"].as_array().unwrap();
+        let inbound = items.iter().find(|i| i["kind"] == "inbound").unwrap();
+        assert!(inbound["actor_kind"].is_null());
+        assert!(inbound["delegated_by"].is_null());
+        let outbound = items.iter().find(|i| i["kind"] == "outbound").unwrap();
+        assert_eq!(outbound["actor_kind"], "user");
+        assert_eq!(outbound["delegated_by"], "Operator");
+
+        let tl_user = db
+            .get_channel_thread_timeline_for_actor(
+                ch.id,
+                "oc_user_chat",
+                None,
+                Some(ActorKind::User),
+                20,
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(tl_user.items.len(), 1);
+        let tl_bot_legacy = db
+            .get_channel_thread_timeline_for_actor(
+                ch.id,
+                "oc_bot_chat",
+                None,
+                Some(ActorKind::Bot),
+                20,
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(tl_bot_legacy.items.len(), 1);
+        let legacy_val = serde_json::to_value(&tl_bot_legacy.items[0]).unwrap();
+        assert_eq!(legacy_val["actor_kind"], "bot");
+        assert!(legacy_val["delegated_by"].is_null());
+    }
 }

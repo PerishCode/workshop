@@ -206,20 +206,28 @@ pub use admission::{
 pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verify_peer_uid};
 pub use card::{
     AlertCard, ButtonStyle, CallbackSignature, CardOption, CardTemplate, FeishuCard,
-    ParsedCardAction, alert_fingerprint, append_card_footer, assert_non_secret_schema,
-    build_auto_footer, build_custom_card, build_interaction_card, flatten_message, flatten_value,
-    markdown_card, notation_footer, parse_alert, parse_card_callback, plain_with_footer,
-    preview_summary, render_card_template, sanitize_card_markdown, strip_trailing_cjk_periods,
+    INTAKE_CANCEL_LABEL, INTAKE_CANCELLED_BANNER, INTAKE_EXPIRED_BANNER, INTAKE_SUBMIT_LABEL,
+    INTAKE_SUBMITTED_BANNER, INTAKE_TTL_DEFAULT, INTAKE_TTL_MAX, INTAKE_TTL_MIN, IntakeOp,
+    ParsedCardAction, ParsedIntakeAction, alert_fingerprint, append_card_footer,
+    assert_non_secret_schema, build_auto_footer, build_cancelled_card, build_custom_card,
+    build_expired_card, build_intake_card, build_interaction_card, build_submitted_card,
+    flatten_message, flatten_value, format_deadline, intake_json_schema, is_valid_field_key,
+    markdown_card, notation_footer, parse_alert, parse_card_callback, parse_field_spec,
+    parse_intake_callback, plain_with_footer, preview_summary, render_card_template,
+    render_intake_template, sanitize_card_markdown, sha256_full_digest, sha256_short_tag,
+    strip_trailing_cjk_periods, validate_field_specs, validate_public_key,
     verify_and_parse_callback, verify_feishu_signature,
 };
 pub use client::{ChannelClient, DeliveryClient};
 pub use delivery::cage::{has_credential, risk::RiskReport, risk::scan_inbound};
 pub use delivery::{
-    BrokerConfig, BrokerPolicy, CapabilityBroker, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW,
-    DeliveryAction, DeliveryCommand, DeliveryEngine, DeliveryJournal, DeliveryTransport,
-    FeishuCredentials, FeishuDelivery, ImReadCommand, ImReadQuery, MAX_BROKER_RESPONSE_BYTES,
-    MAX_DRIVE_BYTES, MediaKind, OfficeClient, OfficeCommand, ReconcileAction, TenantTokenCache,
-    TransportResult, default_broker_rules,
+    BrokerActorCtx, BrokerConfig, BrokerPolicy, CapabilityBroker, DEFAULT_RATE_LIMIT,
+    DEFAULT_RATE_WINDOW, DeliveryAction, DeliveryCommand, DeliveryEngine, DeliveryJournal,
+    DeliveryTransport, FeishuCredentials, FeishuDelivery, ImReadCommand, ImReadQuery,
+    MAX_BROKER_RESPONSE_BYTES, MAX_DRIVE_BYTES, MAX_RESOURCE_BYTES, MediaKind, OfficeClient,
+    OfficeCommand, ReconcileAction, TenantTokenCache, TransportResult, apply_sender_names,
+    default_broker_rules, resolve_user_token, validate_download_path, validate_download_target,
+    validate_upload, verified_user_token, verify_download_bytes,
 };
 pub use driver::{
     ClientConfig, FeishuEvent, FragmentBuffer, Frame, Header, parse_event, run as run_driver,
@@ -229,8 +237,11 @@ pub use host::{
     serve_delivery_host_with, serve_host, serve_ingress_host, serve_ingress_host_with,
 };
 pub use vault::{
-    BotSecret, ChannelVault, KeyProvider, MachineKeyProvider, MemoryKeyProvider, PrivateFile,
-    UserSecret, ensure_private_dir, verify_private_mode,
+    BotSecret, ChannelVault, DevicePollResult, FeishuOAuthClient, KeyProvider, MachineKeyProvider,
+    MemoryKeyProvider, OFFLINE_ACCESS_SCOPE, ParsedGrant, PrivateFile, UserSecret,
+    ensure_not_active_overwrite, ensure_offline_access, ensure_private_dir, normalize_scopes,
+    parse_grant_payload, require_offline_access, token_stamp, verify_open_id, verify_private_mode,
+    verify_token_stamp,
 };
 
 pub fn ready() -> bool {

@@ -77,6 +77,7 @@ enum ChannelsPresentation {
             case .risk: thread.hasRisk
             case .quarantined: thread.isQuarantined || thread.isMuted
             case .blocked: thread.isBlocked
+            case .user: thread.hasUserActorValue
             }
         }
     }

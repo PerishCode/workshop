@@ -53,7 +53,19 @@ async fn handle(app: &App, item: HostEnvelope) -> Api<()> {
             error,
         } => status_changed(app, channel_id, status, error).await,
         HostEvent::Ingress(raw) => ingress(app, raw).await,
-        HostEvent::CardAction { .. } => Ok(()),
+        HostEvent::CardAction {
+            channel_id,
+            callback_id,
+            payload,
+        } => {
+            routes::channel::callback::intake::handle_ws_action(
+                app,
+                channel_id,
+                callback_id,
+                payload,
+            )
+            .await
+        }
     }
 }
 async fn status_changed(

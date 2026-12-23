@@ -10,8 +10,9 @@ import type {
   Json,
 } from "@workshop/client";
 import type { Channeltone } from "./metrics";
+import { actorkind, isuserthread } from "./pane/status";
 
-export type Threadfilter = "all" | "risk" | "muted" | "blocked";
+export type Threadfilter = "all" | "user" | "risk" | "muted" | "blocked";
 export type Viewmode = "rendered" | "raw";
 
 export interface Rawview {
@@ -34,6 +35,7 @@ export interface Envelopeentry {
 
 export const filteroptions: Array<{ label: string; value: Threadfilter }> = [
   { label: "All", value: "all" },
+  { label: "User", value: "user" },
   { label: "Risk & Blocked", value: "risk" },
   { label: "Quarantined / Muted", value: "muted" },
   { label: "Blocked", value: "blocked" },
@@ -110,17 +112,23 @@ export function sortthreads(threads: Channelthread[]): Channelthread[] {
   });
 }
 
-export function filterthreads(threads: Channelthread[], filter: Threadfilter): Channelthread[] {
+export function filterthreads(
+  threads: Channelthread[],
+  filter: Threadfilter,
+  userchats?: ReadonlySet<string>,
+): Channelthread[] {
   const sorted = sortthreads(threads);
+  if (filter === "user") return sorted.filter((thread) => isuserthread(thread, userchats));
   if (filter === "risk") return sorted.filter(isriskthread);
   if (filter === "muted") return sorted.filter(ismutedthread);
   if (filter === "blocked") return sorted.filter(isblockedthread);
   return sorted;
 }
 
-export function filtercounts(threads: Channelthread[]): Record<Threadfilter, number> {
+export function filtercounts(threads: Channelthread[], userchats?: ReadonlySet<string>): Record<Threadfilter, number> {
   return {
     all: threads.length,
+    user: threads.filter((thread) => isuserthread(thread, userchats)).length,
     risk: threads.filter(isriskthread).length,
     muted: threads.filter(ismutedthread).length,
     blocked: threads.filter(isblockedthread).length,
@@ -222,11 +230,8 @@ export function foldtimeline(
       const ref =
         byingress.get(item.id) ?? (item.source_ingress_id ? byingress.get(item.source_ingress_id) : undefined);
       if (!ref || item.dispatch_group_id) return item;
-      return {
-        ...item,
-        dispatch_group_id: ref.target_group_id,
-        dispatch_group_title: ref.target_group_title ?? ref.summary ?? undefined,
-      };
+      const title = ref.target_group_title ?? ref.summary ?? undefined;
+      return { ...item, dispatch_group_id: ref.target_group_id, dispatch_group_title: title };
     })
     .sort((left, right) => itemtime(left).localeCompare(itemtime(right)));
 
@@ -238,12 +243,7 @@ export function foldtimeline(
       const index = slots.get(group)!;
       const current = out[index];
       const history = [...current.history, item];
-      out[index] = {
-        key: current.key,
-        item,
-        history,
-        stages: history.length,
-      };
+      out[index] = { key: current.key, item, history, stages: history.length };
       continue;
     }
     const prev = out.at(-1);
@@ -287,6 +287,8 @@ export function rawenvelope(item: Channelthreaditem): Envelopeentry[] {
     ["Sender ID", item.sender_id],
     ["Sender Name", item.sender_name],
     ["Actor Agent", item.actor_agent_id],
+    ["Actor Kind", item.kind === "outbound" ? actorkind(item) : item.actor_kind],
+    ["Delegated By", item.delegated_by],
     ["Message Type", item.msg_type],
     ["Payload Kind", item.payload_kind],
     ["Disposition", item.disposition],

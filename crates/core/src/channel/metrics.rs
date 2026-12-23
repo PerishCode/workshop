@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ChannelId, IngressStatus};
+use crate::{ChannelId, IngressStatus, PersonProfileSummary};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -123,6 +123,8 @@ pub struct ThreadSummary {
     pub message_count: u64,
     pub inbound_count: u64,
     pub outbound_count: u64,
+    pub has_user_actor: bool,
+    pub user_actor_count: u64,
     pub risk_count: u64,
     pub security_event_count: u64,
     pub max_risk_severity: Option<ChannelSecuritySeverity>,
@@ -134,6 +136,8 @@ pub struct ThreadSummary {
     pub chat_name: Option<String>,
     pub peer_name: Option<String>,
     pub peer_open_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_profile: Option<PersonProfileSummary>,
     pub active_live_stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_status: Option<ThreadLiveStatus>,
@@ -160,9 +164,13 @@ pub enum ThreadItem {
         disposition_reason: Option<String>,
         risk_flags: Vec<String>,
         mentioned_bot: bool,
+        actor_kind: Option<ActorKind>,
+        delegated_by: Option<String>,
         active_live_status: Option<ActiveLiveStatus>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         live_status: Option<ThreadLiveStatus>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_profile: Option<PersonProfileSummary>,
     },
     Outbound {
         id: String,
@@ -173,6 +181,8 @@ pub enum ThreadItem {
         thread_id: Option<String>,
         external_id: Option<String>,
         sender: String,
+        actor_kind: Option<ActorKind>,
+        delegated_by: Option<String>,
         msg_type: Option<String>,
         rendered_text: String,
         raw_payload_json: Option<String>,
@@ -183,6 +193,8 @@ pub enum ThreadItem {
         delivery_kind: DeliveryKind,
         live_stages_count: Option<u32>,
         live_stages: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sealed_secrets: Option<Vec<SealedSecretSummary>>,
     },
     Security {
         id: String,
@@ -198,6 +210,8 @@ pub enum ThreadItem {
         raw_payload_json: Option<String>,
         risk_flags: Vec<String>,
         source_ref: Option<String>,
+        actor_kind: Option<ActorKind>,
+        delegated_by: Option<String>,
     },
 }
 

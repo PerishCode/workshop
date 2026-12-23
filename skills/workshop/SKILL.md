@@ -25,9 +25,13 @@ Generic Workshop platform workflows for Workbench orchestration, isolated Git wo
 
 When a new action comes up mid-task, read its guide before acting and follow its scope and authorization rules.
 
-For channel message presentation, use [Card v2 templates](references/channel/cards.md).
+For channel message presentation, use [Card v2 templates](references/channel/cards.md). For Feishu Docs/Wiki/Drive/Workspace commands and broker audits, use [Feishu office CLI](references/channel/feishu.md).
+
+For managed browser profiles, use [browser profiles](references/browser.md).
 
 For decision-card budgets, material attachments, deferral, and scope guards, use [Human decisions](references/delivery/decisions.md).
+
+For the collaborator directory CLI, use [People](references/people.md).
 
 ## Escalation policy
 

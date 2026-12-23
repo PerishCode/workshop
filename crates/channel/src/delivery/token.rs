@@ -1,12 +1,16 @@
-use crate::{ChannelError, Result, vault::BotSecret};
+use crate::{
+    ChannelError, Result,
+    vault::{BotSecret, ChannelVault},
+};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
+use time::OffsetDateTime;
 use tokio::sync::Mutex;
-use workshop_core::ChannelId;
+use workshop_core::{CapabilityScope, ChannelId, CredentialHandle, HostRole};
 use zeroize::Zeroizing;
 
 const REFRESH_MARGIN: Duration = Duration::from_secs(120);
@@ -113,4 +117,14 @@ impl TenantTokenCache {
             expires_at: Instant::now() + ttl,
         })
     }
+}
+
+pub fn verified_user_token(
+    vault: &ChannelVault,
+    handle: &CredentialHandle,
+    required_scope: CapabilityScope,
+) -> Result<Zeroizing<String>> {
+    let secret = vault.resolve_user(HostRole::Delivery, handle, required_scope)?;
+    vault.verify_active_user(&secret, OffsetDateTime::now_utc())?;
+    Ok(Zeroizing::new(secret.access_token.clone()))
 }

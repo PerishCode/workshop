@@ -8,20 +8,16 @@ use std::{
 };
 use time::OffsetDateTime;
 use workshop_channel::{
-    BotSecret, BrokerPolicy, CapabilityBroker, ChannelError, ChannelVault, FeishuCredentials,
-    OfficeClient, TenantTokenCache, build_http_client,
+    BotSecret, BrokerActorCtx, BrokerPolicy, CapabilityBroker, ChannelError, ChannelVault,
+    FeishuCredentials, OfficeClient, TenantTokenCache, build_http_client,
 };
 use workshop_core::{
-    BrokerAudit, BrokerRequest, BrokerResponse, BrokerRule, Channel, CredentialHandle,
-    OfficeAction, normalize_broker_path, redact_channel_text,
+    ActorKind, BrokerAudit, BrokerRequest, BrokerResponse, BrokerRule, CapabilityScope, Channel,
+    CredentialHandle, HARD_BLOCKED_PREFIXES, OfficeAction, normalize_broker_path,
+    redact_channel_text,
 };
 
-pub(crate) const HARD_BLOCKED: &[&str] = &[
-    "/open-apis/auth",
-    "/open-apis/authen",
-    "/open-apis/security_and_compliance",
-    "/open-apis/application",
-];
+pub(crate) const HARD_BLOCKED: &[&str] = HARD_BLOCKED_PREFIXES;
 
 struct Runtime {
     office: OfficeClient,
@@ -82,6 +78,20 @@ async fn delivery_handle(app: &App, channel: &Channel) -> Api<CredentialHandle> 
     vault::ensure_delivery_handle(&app.config.dir, channel.id, &bot)
 }
 
+fn issue_user_handle(
+    dir: &Path,
+    channel: &Channel,
+    scope: CapabilityScope,
+) -> Option<CredentialHandle> {
+    let v = ChannelVault::from_state_dir(dir);
+    let slot = ActorKind::User.default_slot();
+    v.actor_slot_info(channel.id, ActorKind::User, slot)
+        .ok()
+        .flatten()?;
+    v.issue_handle(channel.id, ActorKind::User, slot, scope, 300)
+        .ok()
+}
+
 fn api_base() -> Option<String> {
     std::env::var("WORKSHOP_FEISHU_API_BASE")
         .ok()
@@ -89,12 +99,20 @@ fn api_base() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-async fn credentials(app: &App, channel: &Channel) -> Api<FeishuCredentials> {
+async fn credentials(
+    app: &App,
+    channel: &Channel,
+    user_handle: Option<CredentialHandle>,
+) -> Api<FeishuCredentials> {
     let handle = delivery_handle(app, channel).await?;
-    Ok(match api_base() {
+    let mut creds = match api_base() {
         Some(base) => FeishuCredentials::with_api_base(handle, base),
         None => FeishuCredentials::new(handle),
-    })
+    };
+    if let Some(uh) = user_handle {
+        creds = creds.with_user_handle(uh);
+    }
+    Ok(creds)
 }
 
 fn is_client_protocol(msg: &str) -> bool {
@@ -148,10 +166,24 @@ pub(crate) async fn execute_office(
     app: &App,
     channel: &Channel,
     action: &OfficeAction,
+    actor: ActorKind,
 ) -> Api<serde_json::Value> {
     let rt = runtime(&app.config.dir)?;
-    let creds = credentials(app, channel).await?;
-    rt.office.execute(&creds, action).await.map_err(map_error)
+    let user_handle = if actor == ActorKind::User {
+        let scope = if action.is_write() {
+            CapabilityScope::UserWrite
+        } else {
+            CapabilityScope::UserRead
+        };
+        issue_user_handle(&app.config.dir, channel, scope)
+    } else {
+        None
+    };
+    let creds = credentials(app, channel, user_handle).await?;
+    rt.office
+        .execute_as(&creds, action, actor)
+        .await
+        .map_err(map_error)
 }
 
 pub(crate) async fn execute_broker(
@@ -159,37 +191,61 @@ pub(crate) async fn execute_broker(
     channel: &Channel,
     req: &BrokerRequest,
     policy: &BrokerPolicy,
+    actor: ActorKind,
+    delegated_by: Option<String>,
 ) -> Api<(BrokerResponse, BrokerAudit)> {
     let rt = runtime(&app.config.dir)?;
-    let creds = credentials(app, channel).await?;
-    let response = rt
-        .broker
-        .execute(&creds, req, policy)
-        .await
-        .map_err(map_error)?;
-    let audit = rt
-        .broker
-        .audits_for(channel.id)
-        .await
-        .into_iter()
-        .rev()
-        .find(|item| item.receipt_id == response.receipt_id)
-        .unwrap_or_else(|| fallback_audit(channel, req, &response));
+    let is_write = req.method.is_write();
+    let user_handle = if actor == ActorKind::User {
+        let scope = if is_write {
+            CapabilityScope::UserWrite
+        } else {
+            CapabilityScope::UserRead
+        };
+        issue_user_handle(&app.config.dir, channel, scope)
+    } else {
+        None
+    };
+    let creds = credentials(app, channel, user_handle.clone()).await?;
+    let ctx = BrokerActorCtx {
+        actor,
+        user_handle,
+        delegated_by: delegated_by.clone(),
+    };
+    let (res, audit_opt) = rt.broker.execute_audited(&creds, req, policy, &ctx).await;
+    if let Some(ref audit) = audit_opt {
+        let db = app.db.lock().await;
+        let _ = db.record_broker_audit(audit);
+    }
+    let response = res.map_err(map_error)?;
+    let audit =
+        audit_opt.unwrap_or_else(|| fallback_audit(channel, req, &response, actor, delegated_by));
     Ok((response, audit))
 }
 
-fn fallback_audit(channel: &Channel, req: &BrokerRequest, resp: &BrokerResponse) -> BrokerAudit {
+fn fallback_audit(
+    channel: &Channel,
+    req: &BrokerRequest,
+    resp: &BrokerResponse,
+    actor_kind: ActorKind,
+    delegated_by: Option<String>,
+) -> BrokerAudit {
     let path = normalize_broker_path(&req.path).unwrap_or_else(|_| req.path.clone());
     BrokerAudit {
         receipt_id: resp.receipt_id.clone(),
         channel_id: channel.id,
+        actor_kind,
+        delegated_by,
         method: req.method,
         path,
         domain: resp.domain.clone(),
         scope: resp.scope.clone(),
         is_write: resp.is_write,
+        allowed: true,
         status: Some(resp.status),
         error: None,
+        error_code: None,
+        duration_ms: 0,
         at: OffsetDateTime::now_utc(),
     }
 }

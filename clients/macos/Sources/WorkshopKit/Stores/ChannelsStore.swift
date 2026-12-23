@@ -47,7 +47,7 @@ public final class ChannelsStore {
     }
 
     public var filteredThreads: [ChannelThreadSummary] {
-        ChannelTimelineHelper.filterThreads(threads, by: filter, mutedChatIds: mutedChatIds)
+        ChannelTimelineHelper.filterThreads(threads, by: filter, mutedChatIds: mutedChatIds, timeline: timeline)
     }
 
     public var foldedTimeline: [FoldedTimelineEntry] {

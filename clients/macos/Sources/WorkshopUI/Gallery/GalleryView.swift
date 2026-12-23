@@ -66,13 +66,25 @@ public struct GalleryView: View {
     }
 
     private var sectionPicker: some View {
-        Picker("Section", selection: $section) {
-            ForEach(Section.allCases) { item in
-                Text(item.rawValue).tag(item)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        HStack(spacing: WorkshopTokens.Spacing.xs) { ForEach(Section.allCases) { sectionButton($0) } }
+    }
+
+    private func sectionButton(_ item: Section) -> some View {
+        Button(item.rawValue) { section = item }
+            .buttonStyle(.borderedProminent)
+            .tint(section == item ? Color.accentColor : Color.secondary)
+            .uiAnchor(
+                id: "gallery.section.\(item.rawValue.lowercased())",
+                role: "tab",
+                label: item.rawValue,
+                onAction: { action, _ in handleSectionAction(action, for: item) }
+            )
+    }
+
+    private func handleSectionAction(_ action: String, for item: Section) -> Bool {
+        guard action == "select" || action == "activate" || action == "click" else { return false }
+        section = item
+        return true
     }
 
     private var tokensSection: some View {
@@ -191,16 +203,23 @@ public struct GalleryView: View {
     private var channelsSection: some View {
         galleryGroup("Channels Live Progress & Security") {
             HStack(spacing: WorkshopTokens.Spacing.sm) {
+                ActorAttributionBadgeView(isUser: true, delegatedBy: "Chief Secretary")
+                ActorAttributionBadgeView(isUser: false)
                 LiveProgressBadgeView(label: "Syncing timeline", eta: "2m", elapsed: "14s")
                 CompactBadge("Quarantined", tone: .warning)
                 CompactBadge("Blocked", tone: .danger)
                 Spacer(minLength: 0)
             }
+            CollaboratorProfileBadgeView(role: "Reviewer", pronoun: "they/them")
+            SealedSecretCapsuleView(
+                key: "api_token", sha256Prefix: "8f3a9c12", expiresAt: "2026-12-23T18:30:00Z", burned: false)
+            SealedSecretCapsuleView(
+                key: "api_token", sha256Prefix: "8f3a9c12", expiresAt: "2026-12-23T18:30:00Z", burned: true)
             SecurityAlertCardView(
                 summary: "Outbound payload flagged for policy review before delivery.",
                 severity: "high",
                 rule: "outbound-guard",
-                code: "SEC-204"
+                code: "user_identity_write_non_delegable"
             ) { lastAction = "Raw JSON" }
         }
     }

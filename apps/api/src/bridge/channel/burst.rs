@@ -86,6 +86,27 @@ async fn flush_events(
         .map(|e| e.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    if let Some(person) = db.get_person_by_channel(
+        Some(&event.sender_id),
+        (event.chat_type == "p2p").then_some(event.chat_id.as_str()),
+    )? {
+        if event
+            .sender_name
+            .as_deref()
+            .is_none_or(|name| name.trim().is_empty())
+        {
+            event.sender_name = Some(person.name.clone());
+        }
+        let profile = format!(
+            "{} | {} | {} | {} | {}",
+            person.handle,
+            person.pronoun.unwrap_or_default(),
+            person.role.unwrap_or_default(),
+            person.domains.join(","),
+            person.collaboration_scope.unwrap_or_default()
+        );
+        event.text = format!("[profile: {profile}]\n{}", event.text);
+    }
     let limit = route.context_limit.unwrap_or(15);
     let context = db
         .recent_buffer(

@@ -335,7 +335,13 @@ pub async fn event(State(app): State<App>, mode: Mode, Path(id): Path<IngressId>
     let db = app.db.lock().await;
     reader(&mode, &db)?;
     let e = db.get_ingress(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(json!({"event":e})))
+    let profile = db
+        .get_person_by_channel(
+            Some(&e.sender_id),
+            (e.chat_type == "p2p").then_some(e.chat_id.as_str()),
+        )?
+        .map(|person| PersonProfileSummary::from(&person));
+    Ok(Json(json!({"event":e, "sender_profile": profile})))
 }
 
 #[derive(Deserialize)]

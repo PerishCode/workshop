@@ -50,6 +50,7 @@ public struct ChannelsItemRowView: View {
             headerRow
             flagRow
             contentBody
+            sealedSecrets
             footerRow
             if stagesExpanded && !item.liveStages.isEmpty {
                 stageHistory
@@ -79,6 +80,12 @@ public struct ChannelsItemRowView: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(item.isSecurity ? Color.red : Color.primary)
         Text("· \(item.authorLabel)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        if let profile = item.senderProfile {
+            CollaboratorProfileBadgeView(role: profile.role, pronoun: profile.pronoun)
+        }
+        if item.isOutbound {
+            ActorAttributionBadgeView(isUser: item.effectiveActorKind == "user", delegatedBy: item.delegatedBy)
+        }
         if let live = item.liveStatus, live.isActive, let title = live.title {
             LiveProgressBadgeView(
                 label: title,
@@ -136,6 +143,22 @@ public struct ChannelsItemRowView: View {
         } else {
             StreamingMarkdownView(markdown: item.displayText)
         }
+    }
+
+    @ViewBuilder
+    private var sealedSecrets: some View {
+        if let badges = item.sealedSecrets {
+            ForEach(badges) { sealedBadge($0) }
+        }
+    }
+
+    private func sealedBadge(_ badge: SealedSecretBadge) -> some View {
+        SealedSecretCapsuleView(
+            key: badge.key,
+            sha256Prefix: badge.sha256Prefix,
+            expiresAt: badge.expiresAt,
+            burned: badge.burned
+        )
     }
 
     @ViewBuilder

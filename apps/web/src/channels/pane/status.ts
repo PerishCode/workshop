@@ -1,4 +1,29 @@
-import type { Channellivestatus, Channelthread, Channelthreaditem, Json } from "@workshop/client";
+import type {
+  Actorkind,
+  Channellivestatus,
+  Channelthread,
+  Channelthreaditem,
+  Json,
+  Personprofile,
+  Sealedsecret,
+} from "@workshop/client";
+
+export const nondelegablecode = "user_identity_write_non_delegable";
+
+export function actorkind(item: Pick<Channelthreaditem, "actor_kind">): Actorkind {
+  return item.actor_kind === "user" ? "user" : "bot";
+}
+
+export function delegatedby(item: Pick<Channelthreaditem, "delegated_by">): string | null {
+  const value = item.delegated_by?.trim();
+  return value || null;
+}
+
+export function isuserthread(thread: Channelthread, userchats?: ReadonlySet<string>): boolean {
+  return (
+    Boolean(thread.has_user_actor) || (thread.user_actor_count ?? 0) > 0 || Boolean(userchats?.has(thread.chat_id))
+  );
+}
 
 export interface Livebadge {
   text: string;
@@ -86,4 +111,45 @@ export function securityrule(source: Rulesource): string | null {
     if (trimmed && rulepattern.test(trimmed)) return trimmed;
   }
   return null;
+}
+
+export function profilepill(profile?: Personprofile | null): string | null {
+  if (!profile) return null;
+  const parts = [profile.role?.trim(), profile.pronoun?.trim()].filter((part): part is string => Boolean(part));
+  return parts.length ? parts.join(" · ") : null;
+}
+
+export function profiletitle(profile?: Personprofile | null): string | null {
+  if (!profile) return null;
+  const parts: string[] = [];
+  const handle = profile.handle?.trim();
+  if (handle) parts.push(handle.startsWith("@") ? handle : `@${handle}`);
+  const domains = (profile.domains ?? []).map((item) => item.trim()).filter(Boolean);
+  if (domains.length) parts.push(`domains: ${domains.join(", ")}`);
+  const scope = profile.collaboration_scope?.trim();
+  if (scope) parts.push(`scope: ${scope}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+export function secretexpiry(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso.trim() || "unknown";
+  const date = new Date(parsed);
+  const hours = String(date.getUTCHours()).padStart(2, "0");
+  const mins = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${hours}:${mins}`;
+}
+
+export function secretlabel(badge: Sealedsecret): string {
+  const tail = badge.burned ? "burned" : `expires ${secretexpiry(badge.expires_at)}`;
+  return `SEALED ONE-TIME SECRET · ${badge.key} · sha256:${badge.sha256_prefix}… · ${tail}`;
+}
+
+export function secrettone(badge: Sealedsecret): "neutral" | "warn" {
+  return badge.burned ? "neutral" : "warn";
+}
+
+export function secrettitle(badge: Sealedsecret): string {
+  const state = badge.burned ? "burned" : `active until ${badge.expires_at}`;
+  return `${badge.key} (sha256:${badge.sha256_prefix}) · ${state}`;
 }

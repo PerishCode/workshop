@@ -4,7 +4,19 @@ import { Button, Card, Console, Fold, Line, Note, Prose, Segment, Stack, Tag, Te
 import { datetime } from "../../lib/format";
 import * as mirror from "../mirror";
 import type { Foldedentry, Viewmode } from "../mirror";
-import { livelabel, livestatus, securityrule } from "./status";
+import {
+  actorkind,
+  delegatedby,
+  livelabel,
+  livestatus,
+  nondelegablecode,
+  profilepill,
+  profiletitle,
+  secretlabel,
+  secrettitle,
+  secrettone,
+  securityrule,
+} from "./status";
 
 let {
   entries = [],
@@ -33,7 +45,7 @@ function modefor(id: string): Viewmode {
 }
 
 function markfor(item: Channelthreaditem) {
-  if (item.kind === "outbound") return "accent" as const;
+  if (item.kind === "outbound") return actorkind(item) === "user" ? ("warn" as const) : ("accent" as const);
   return mirror.severitytone(item.risk_flags?.[0]?.split(":")[0]);
 }
 </script>
@@ -74,7 +86,18 @@ function markfor(item: Channelthreaditem) {
   </Fold>
 {/snippet}
 
+{#snippet secretcapsules(item: Channelthreaditem)}
+  {#if item.sealed_secrets?.length}
+    <Line flow="fold" gap="0.3rem">
+      {#each item.sealed_secrets as badge, index (`${index}:${badge.key}:${badge.sha256_prefix}`)}
+        <Tag mono tone={secrettone(badge)} dot={!badge.burned} title={secrettitle(badge)}>{secretlabel(badge)}</Tag>
+      {/each}
+    </Line>
+  {/if}
+{/snippet}
+
 {#snippet entrybody(entry: Foldedentry)}
+  {@render secretcapsules(entry.item)}
   {#if modefor(entry.item.id) === "raw"}
     {@render rawblock(entry.item)}
   {:else}
@@ -82,6 +105,13 @@ function markfor(item: Channelthreaditem) {
   {/if}
   {#if entry.stages > 1}
     {@render stagefold(entry)}
+  {/if}
+{/snippet}
+
+{#snippet securitycode(code?: string | null)}
+  {#if code}
+    {@const high = code === nondelegablecode}
+    <Tag tone={high ? "danger" : "warn"} mono={high}>{code}</Tag>
   {/if}
 {/snippet}
 
@@ -94,9 +124,7 @@ function markfor(item: Channelthreaditem) {
       {#if rule}
         <Tag tone="danger" mono>{`rule: ${rule}`}</Tag>
       {/if}
-      {#if item.code}
-        <Tag tone="warn">{item.code}</Tag>
-      {/if}
+      {@render securitycode(item.code)}
       {#if item.source_ref}
         <Text kind="mono">{item.source_ref}</Text>
       {/if}
@@ -134,9 +162,27 @@ function markfor(item: Channelthreaditem) {
   </Card>
 {/snippet}
 
+{#snippet actorbadge(item: Channelthreaditem)}
+  {#if item.kind === "outbound"}
+    {@const kind = actorkind(item)}
+    {@const principal = delegatedby(item)}
+    {#if kind === "user"}
+      <Tag tone="warn" dot title={principal ? `Delegated by ${principal}` : "Principal delegated user actor"}>
+        Actor: User (Principal Delegated)
+      </Tag>
+      {#if principal}
+        <Text kind="muted">{principal}</Text>
+      {/if}
+    {:else}
+      <Tag tone="neutral">Bot</Tag>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet messagetags(item: Channelthreaditem)}
   <Line flow="fold" gap="0.3rem">
     <Tag tone={item.kind === "outbound" ? "accent" : "ok"}>{item.kind}</Tag>
+    {@render actorbadge(item)}
     {#if item.source}
       <Tag tone="neutral">{item.source}</Tag>
     {/if}
@@ -159,8 +205,12 @@ function markfor(item: Channelthreaditem) {
 {#snippet senderhead(item: Channelthreaditem)}
   {#if item.kind === "inbound"}
     {@const live = livestatus(item)}
+    {@const pill = profilepill(item.sender_profile)}
     <Line flow="fold" gap="0.3rem">
       <Text kind="label">{mirror.senderlabel(item)}</Text>
+      {#if pill}
+        <Tag tone="neutral" title={profiletitle(item.sender_profile) ?? undefined}>{pill}</Tag>
+      {/if}
       {#if item.sender_id && item.sender_id !== mirror.senderlabel(item)}
         <Text kind="muted">{item.sender_id}</Text>
       {/if}

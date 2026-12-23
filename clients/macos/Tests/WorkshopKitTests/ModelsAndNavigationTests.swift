@@ -4,6 +4,22 @@ import Testing
 @testable import WorkshopKit
 
 struct ModelsAndNavigationTests {
+    @Test func channelActorFieldsDecodeAndFallback() throws {
+        let user = try makeDecoder().decode(
+            ChannelTimelineItem.self,
+            from: Data(#"{"id":"i","kind":"outbound","actor_kind":"user","delegated_by":"Synthetic Principal"}"#.utf8))
+        #expect(user.effectiveActorKind == "user")
+        #expect(user.delegatedBy == "Synthetic Principal")
+        let bot = try makeDecoder().decode(ChannelTimelineItem.self, from: Data(#"{"id":"b","kind":"outbound"}"#.utf8))
+        #expect(bot.effectiveActorKind == "bot")
+    }
+
+    @Test func userThreadFilterMatchesActorSummary() throws {
+        let summary = try makeDecoder().decode(
+            ChannelThreadSummary.self, from: Data(#"{"chat_id":"chat","has_user_actor":true}"#.utf8))
+        #expect(ChannelTimelineHelper.filterThreads([summary], by: .user).count == 1)
+    }
+
     @Test func daemonEndpointDefaultsAndUrls() {
         let endpoint = DaemonEndpoint()
         #expect(endpoint.base.absoluteString == "https://workshop.perish/api/v1")
@@ -104,4 +120,34 @@ struct ModelsAndNavigationTests {
         let data = try JSONEncoder().encode(anchor)
         #expect(String(decoding: data, as: UTF8.self).contains("board"))
     }
+}
+
+@Test func collaboratorProfilesAndSealedSecretsDecode() throws {
+    let data = Data(
+        #"{"chat_id":"alice","peer_profile":{"handle":"alice","name":"Alice","pronoun":"they/them","role":"Reviewer","domains":["api"],"collaboration_scope":"workspace"}}"#
+            .utf8)
+    let thread = try makeDecoder().decode(ChannelThreadSummary.self, from: data)
+    #expect(thread.peerProfile?.handle == "alice")
+    let itemData = Data(
+        #"{"id":"item","kind":"inbound","sender_profile":{"handle":"bob","name":"Bob"},"sealed_secrets":[{"key":"api_token","sha256_prefix":"8f3a9c12","expires_at":"2026-12-23T18:30:00Z","burned":false}]}"#
+            .utf8)
+    let item = try makeDecoder().decode(ChannelTimelineItem.self, from: itemData)
+    #expect(item.senderProfile?.handle == "bob")
+    #expect(item.sealedSecrets?.first?.expiryLabel == "expires 18:30")
+}
+
+@Test func burnedSecretFormatting() {
+    let active = SealedSecretBadge(
+        key: "api_token", sha256Prefix: "8f3a9c12", expiresAt: "2026-12-23T18:30:00Z", burned: false)
+    let burned = SealedSecretBadge(
+        key: "api_token", sha256Prefix: "8f3a9c12", expiresAt: "2026-12-23T18:30:00Z", burned: true)
+    let nonIso = SealedSecretBadge(
+        key: "api_token", sha256Prefix: "abcd1234", expiresAt: "soon in next cycle", burned: false)
+    #expect(burned.expiryLabel == "burned")
+    #expect(active.id != burned.id)
+    #expect(nonIso.expiryLabel == "expires soon in next cycle")
+    let sparse = PersonProfileSummary(handle: "alice", name: "Alice", domains: [], collaborationScope: "  ")
+    #expect(sparse.normalizedDomains.isEmpty)
+    #expect(sparse.normalizedScope == nil)
+    #expect(sparse.tooltipSummary == "alice")
 }

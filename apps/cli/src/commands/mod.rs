@@ -206,6 +206,7 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
         Action::Provider(p) => preset::provider::execute(c, p).await,
         Action::Template(t) => preset::template::execute(c, t).await,
         Action::Group(g) => group::execute(c, g).await,
+        Action::People(p) => group::people::execute(c, p).await,
         Action::Charter(cmd) => group::charter::execute_charter(c, cmd).await,
         Action::Secretary(s) => group::secretary::execute(c, s).await,
         Action::Agent(a) => agent::execute(c, a).await,
@@ -213,7 +214,7 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
         Action::Report(r) => board::execute_report(c, r).await,
         Action::Interact(i) => board::interact::execute(c, i).await,
         Action::Signal(s) => board::execute_signal(c, s).await,
-        Action::Browser(b) => browser::execute(c, b).await,
+        Action::Browser { command, .. } => browser::execute(c, command).await,
         Action::Gui {
             platform,
             session,

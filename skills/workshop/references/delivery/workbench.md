@@ -129,9 +129,10 @@ workshop channel draft list [<ch>] [--status <st>] [--limit <n>]
 workshop channel draft show|publish <ch> <draft-id>
 workshop channel draft discard <ch> <draft-id> [--reason "<why>"]
 workshop channel broker rules [--channel <ch>]
-workshop channel broker call [--channel <ch>] --method <GET|POST|PUT|PATCH|DELETE> --path <open-apis-path> [--query k=v]... [--body '<json>'|--body-file <path>] [--idempotency-key <key>] [--scope <scope>]...
+workshop channel broker audits [--channel <ch>] [--limit <n>]
+workshop channel broker call [--channel <ch>] --method <GET|POST|PUT|PATCH|DELETE> --path <open-apis-path> [--query k=v]... [--body '<json>'|--body-file <path>] [--idempotency-key <key>] [--scope <scope>]... [--as bot|user]
 
-Use Card v2 templates for structured channel updates. See [cards](../channel/cards.md).
+Use Card v2 templates for structured channel updates. See [cards](../channel/cards.md) and [Feishu office CLI](../channel/feishu.md).
 ```
 
 `<channel>` accepts positional `<NAME|UUID>` or `--channel <NAME|UUID>`; `ingress show` accepts positional `<INGRESS_ID>` or `--ingress <UUID>`. Routes default to `allow_wake: false` (default quarantine); only routes with `--allow-wake` wake agents after passing 0-token static rules, quota-floor shedding (`25%` default), and the 4-tier sliding-window circuit breaker. Outbound messages flow through the Draft Editorial Gate (`draft create` -> Chief Secretary `draft publish`); see [architecture](architecture.md).

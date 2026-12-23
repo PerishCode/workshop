@@ -3,21 +3,21 @@ use serde_json::Map;
 mod broker;
 mod circuit;
 mod draft;
+mod feishu;
 mod im;
 mod ingress;
 mod office;
 mod route;
 mod rule;
-mod threads;
 pub use broker::Broker;
 pub use circuit::Circuit;
-pub use draft::Draft;
+pub use draft::{Draft, intake::Intake};
+pub use feishu::Feishu;
 pub use im::Im;
-pub use ingress::Ingress;
+pub use ingress::{Ingress, Threads};
 pub use office::Office;
 pub use route::Route;
 pub use rule::Rule;
-pub use threads::Threads;
 #[derive(Args)]
 pub struct Target {
     #[arg(value_name = "CHANNEL", conflicts_with = "channel")]
@@ -199,9 +199,13 @@ pub enum Channel {
     #[command(subcommand)]
     Draft(Draft),
     #[command(subcommand)]
+    Intake(Intake),
+    #[command(subcommand)]
     Office(Office),
     #[command(subcommand)]
     Broker(Broker),
+    #[command(subcommand)]
+    Feishu(Feishu),
 }
 fn is_retired(item: &Value) -> bool {
     !item["retired_at"].is_null() || item["status"].as_str() == Some("retired")
@@ -402,7 +406,7 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
         Channel::Circuit(b) => circuit::execute(c, b).await,
         Channel::Rule(r) => rule::execute(c, r).await,
         Channel::Ingress(i) => ingress::execute(c, i).await,
-        Channel::Threads(t) => threads::execute(c, t).await,
+        Channel::Threads(t) => ingress::execute_threads(c, t).await,
         Channel::Update {
             target,
             mode,
@@ -444,14 +448,16 @@ pub async fn execute(c: &Client, cmd: &Channel) -> Result {
         }
         Channel::Im(i) => im::execute(c, i).await,
         Channel::Draft(i) => draft::execute(c, i).await,
+        Channel::Intake(i) => draft::intake::execute(c, i).await,
         Channel::Office(o) => office::execute(c, o).await,
         Channel::Broker(b) => broker::execute(c, b).await,
+        Channel::Feishu(f) => feishu::execute(c, f).await,
     }
 }
 #[cfg(test)]
 mod tests {
     use crate::Cli;
-    use clap::{CommandFactory, Parser};
+    use clap::CommandFactory;
     #[test]
     fn cli_command_tree_is_valid() {
         Cli::command().debug_assert();

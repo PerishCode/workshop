@@ -1,3 +1,6 @@
+pub mod auth;
+pub mod intake;
+mod submit;
 use super::*;
 use crate::bridge::channel::vault;
 use crate::inbox::interact::{receipt_wake, wake};
@@ -5,9 +8,10 @@ use axum::{
     body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use serde_json::Value;
-use workshop_channel::{CallbackSignature, verify_and_parse_callback};
+use workshop_channel::{CallbackSignature, verify_and_parse_callback, verify_feishu_signature};
 use workshop_core::{InteractionStatus, split_secrets, validate_payload};
 
 fn header(headers: &HeaderMap, names: &[&str]) -> Option<String> {
@@ -23,16 +27,8 @@ pub async fn callback(
     Path(channel_id): Path<ChannelId>,
     headers: HeaderMap,
     body: Bytes,
-) -> Api {
+) -> Api<Response> {
     let raw: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let nonce = raw
-        .pointer("/event/action/value/action_nonce")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            raw.pointer("/action/value/action_nonce")
-                .and_then(Value::as_str)
-        })
-        .ok_or(StatusCode::UNAUTHORIZED)?;
     let signature = CallbackSignature {
         timestamp: header(
             &headers,
@@ -59,6 +55,22 @@ pub async fn callback(
         .get("encrypt_key")
         .and_then(Value::as_str)
         .or_else(|| secret.get("verification_token").and_then(Value::as_str))
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    verify_feishu_signature(key, &signature, &body).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let is_intake = raw
+        .pointer("/event/action/value/intake_id")
+        .or_else(|| raw.pointer("/action/value/intake_id"))
+        .is_some();
+    if is_intake {
+        return intake::handle_http_action(&app, channel_id, &raw).await;
+    }
+    let nonce = raw
+        .pointer("/event/action/value/action_nonce")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            raw.pointer("/action/value/action_nonce")
+                .and_then(Value::as_str)
+        })
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let parsed = verify_and_parse_callback(&body, nonce, Some(key), Some(&signature))
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
@@ -105,5 +117,6 @@ pub async fn callback(
     wake(&app, receipt_wake(&item)).await;
     Ok(Json(
         json!({"schema":"2.0","status":"resolved","interaction_id":item.id,"payload":item.redacted_payload}),
-    ))
+    )
+    .into_response())
 }

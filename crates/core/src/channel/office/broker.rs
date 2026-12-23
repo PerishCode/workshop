@@ -1,158 +1,15 @@
-use crate::ChannelId;
+use crate::{ActorKind, ChannelId};
 use time::OffsetDateTime;
 
-const HARD_BLOCKED: &[&str] = &[
+pub const HARD_BLOCKED_PREFIXES: &[&str] = &[
     "/open-apis/auth",
     "/open-apis/authen",
-    "/open-apis/security_and_compliance",
     "/open-apis/application",
+    "/open-apis/security_and_compliance",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DriveDocRef {
-    pub doc_token: String,
-    pub doc_type: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum OfficeAction {
-    DocGet {
-        document_id: String,
-    },
-    DocRawContent {
-        document_id: String,
-    },
-    DocListBlocks {
-        document_id: String,
-        #[serde(default)]
-        page_size: Option<u32>,
-        #[serde(default)]
-        page_token: Option<String>,
-    },
-    DocCreate {
-        title: String,
-        #[serde(default)]
-        folder_token: Option<String>,
-    },
-    DocAppendBlocks {
-        document_id: String,
-        block_id: String,
-        children: serde_json::Value,
-        #[serde(default)]
-        index: Option<i32>,
-    },
-    DocUpdateBlock {
-        document_id: String,
-        block_id: String,
-        payload: serde_json::Value,
-    },
-    WikiListSpaces {
-        #[serde(default)]
-        page_size: Option<u32>,
-        #[serde(default)]
-        page_token: Option<String>,
-    },
-    WikiGetNode {
-        token: String,
-        #[serde(default)]
-        obj_type: Option<String>,
-    },
-    WikiListNodes {
-        space_id: String,
-        #[serde(default)]
-        parent_node_token: Option<String>,
-        #[serde(default)]
-        page_size: Option<u32>,
-        #[serde(default)]
-        page_token: Option<String>,
-    },
-    WikiCreateNode {
-        space_id: String,
-        obj_type: String,
-        node_type: String,
-        #[serde(default)]
-        parent_node_token: Option<String>,
-        #[serde(default)]
-        title: Option<String>,
-    },
-    DriveListFiles {
-        #[serde(default)]
-        folder_token: Option<String>,
-        #[serde(default)]
-        page_size: Option<u32>,
-        #[serde(default)]
-        page_token: Option<String>,
-    },
-    DriveFileMeta {
-        request_docs: Vec<DriveDocRef>,
-    },
-    DriveCreateFolder {
-        name: String,
-        folder_token: String,
-    },
-    DriveDownload {
-        file_token: String,
-    },
-    DriveUpload {
-        file_name: String,
-        parent_type: String,
-        parent_node: String,
-        data_base64: String,
-    },
-}
-
-impl OfficeAction {
-    pub fn is_write(&self) -> bool {
-        matches!(
-            self,
-            Self::DocCreate { .. }
-                | Self::DocAppendBlocks { .. }
-                | Self::DocUpdateBlock { .. }
-                | Self::WikiCreateNode { .. }
-                | Self::DriveCreateFolder { .. }
-                | Self::DriveUpload { .. }
-        )
-    }
-
-    pub fn scope(&self) -> &'static str {
-        match self {
-            Self::DocGet { .. } | Self::DocRawContent { .. } | Self::DocListBlocks { .. } => {
-                "docx:document:readonly"
-            }
-            Self::DocCreate { .. } | Self::DocAppendBlocks { .. } | Self::DocUpdateBlock { .. } => {
-                "docx:document"
-            }
-            Self::WikiListSpaces { .. } | Self::WikiGetNode { .. } | Self::WikiListNodes { .. } => {
-                "wiki:wiki:readonly"
-            }
-            Self::WikiCreateNode { .. } => "wiki:wiki",
-            Self::DriveListFiles { .. }
-            | Self::DriveFileMeta { .. }
-            | Self::DriveDownload { .. } => "drive:drive:readonly",
-            Self::DriveCreateFolder { .. } | Self::DriveUpload { .. } => "drive:drive",
-        }
-    }
-
-    pub fn kind_name(&self) -> &'static str {
-        match self {
-            Self::DocGet { .. } => "doc_get",
-            Self::DocRawContent { .. } => "doc_raw_content",
-            Self::DocListBlocks { .. } => "doc_list_blocks",
-            Self::DocCreate { .. } => "doc_create",
-            Self::DocAppendBlocks { .. } => "doc_append_blocks",
-            Self::DocUpdateBlock { .. } => "doc_update_block",
-            Self::WikiListSpaces { .. } => "wiki_list_spaces",
-            Self::WikiGetNode { .. } => "wiki_get_node",
-            Self::WikiListNodes { .. } => "wiki_list_nodes",
-            Self::WikiCreateNode { .. } => "wiki_create_node",
-            Self::DriveListFiles { .. } => "drive_list_files",
-            Self::DriveFileMeta { .. } => "drive_file_meta",
-            Self::DriveCreateFolder { .. } => "drive_create_folder",
-            Self::DriveDownload { .. } => "drive_download",
-            Self::DriveUpload { .. } => "drive_upload",
-        }
-    }
+fn default_bot() -> ActorKind {
+    ActorKind::Bot
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -238,13 +95,23 @@ pub struct BrokerResponse {
 pub struct BrokerAudit {
     pub receipt_id: String,
     pub channel_id: ChannelId,
+    #[serde(default = "default_bot")]
+    pub actor_kind: ActorKind,
+    #[serde(default)]
+    pub delegated_by: Option<String>,
     pub method: BrokerMethod,
     pub path: String,
     pub domain: String,
     pub scope: String,
     pub is_write: bool,
+    #[serde(default)]
+    pub allowed: bool,
     pub status: Option<u16>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
+    #[serde(default)]
+    pub duration_ms: u64,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
 }
@@ -371,7 +238,7 @@ pub fn normalize_broker_path(raw: &str) -> Result<String, String> {
 
 pub fn is_broker_hard_blocked(path: &str) -> bool {
     let l = path.to_ascii_lowercase();
-    HARD_BLOCKED
+    HARD_BLOCKED_PREFIXES
         .iter()
         .any(|p| l == *p || l.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
 }
@@ -444,43 +311,5 @@ pub fn evaluate_broker_request(
         scope: m.required_scope.clone(),
         is_write: m.is_write,
         normalized_path: path,
-    }
-}
-
-pub fn validate_office_segment(value: &str, label: &str) -> Result<(), String> {
-    let bad = |c: char| {
-        matches!(c, '/' | '\\' | '?' | '#' | '%' | '@') || c.is_whitespace() || c.is_control()
-    };
-    if value.is_empty() || value.len() > 256 || value.contains("..") || value.chars().any(bad) {
-        return Err(format!("invalid {label}"));
-    }
-    Ok(())
-}
-
-pub fn validate_office_file_name(value: &str, label: &str) -> Result<(), String> {
-    let bad = |c: char| matches!(c, '/' | '\\' | '"') || c.is_control();
-    if value.trim().is_empty()
-        || value.len() > 255
-        || value.contains("..")
-        || value.chars().any(bad)
-    {
-        return Err(format!("invalid {label}"));
-    }
-    Ok(())
-}
-
-pub fn redact_channel_text(raw: &str, secrets: &[&str]) -> String {
-    let mut text = raw.trim().to_string();
-    for secret in secrets.iter().filter(|s| !s.is_empty()) {
-        text = text.replace(secret, "[redacted]");
-    }
-    let low = text.to_ascii_lowercase();
-    if low.contains("authorization") || low.contains("bearer ") || low.contains("app_secret") {
-        text = "redacted upstream error".into();
-    }
-    if text.chars().count() > 240 {
-        format!("{}…", text.chars().take(240).collect::<String>())
-    } else {
-        text
     }
 }

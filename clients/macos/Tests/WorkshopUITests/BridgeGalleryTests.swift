@@ -4,6 +4,14 @@ import Testing
 
 @Suite
 struct BridgeGalleryTests {
+    @Test func actorBadgeLabelsAndSecurityRule() {
+        #expect(ActorAttributionBadgeView.userLabel == "Actor: User (Principal Delegated)")
+        #expect(ActorAttributionBadgeView.botLabel == "Bot")
+        #expect(
+            SecurityAlertCardView.formattedRuleBadge("user_identity_write_non_delegable")
+                == "rule: user_identity_write_non_delegable")
+    }
+
     @Test func mentionQueryAndReplacement() {
         let text = "Review @al"
         let model = MentionCompletionModel.current(in: text, cursor: text.count)

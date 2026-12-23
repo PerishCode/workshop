@@ -9,6 +9,7 @@ pub enum CardTemplate {
     Decision,
     Diagnosis,
     Status,
+    Intake,
 }
 
 impl std::str::FromStr for CardTemplate {
@@ -20,6 +21,7 @@ impl std::str::FromStr for CardTemplate {
             "decision" => Ok(Self::Decision),
             "diagnosis" => Ok(Self::Diagnosis),
             "status" => Ok(Self::Status),
+            "intake" => Ok(Self::Intake),
             _ => Err(ChannelError::Protocol(format!(
                 "unknown card template: {value}"
             ))),
@@ -33,6 +35,7 @@ pub fn render_card_template(kind: &str, data: &Value) -> Result<Value> {
         CardTemplate::Decision => decision(data),
         CardTemplate::Diagnosis => diagnosis(data),
         CardTemplate::Status => status(data),
+        CardTemplate::Intake => super::intake::render_intake_template(data),
     }?;
     if let Some(footer) = data
         .get("footer")

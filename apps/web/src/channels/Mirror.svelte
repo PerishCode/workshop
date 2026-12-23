@@ -15,7 +15,7 @@ import * as mirror from "./mirror";
 import type { Threadfilter, Viewmode } from "./mirror";
 import Inspector from "./pane/Inspector.svelte";
 import Timeline from "./pane/Timeline.svelte";
-import { livelabel, livestatus } from "./pane/status";
+import { actorkind, isuserthread, livelabel, livestatus, profilepill, profiletitle } from "./pane/status";
 import { loadrules, loadthread, loadthreads, togglethreadmute } from "./service";
 
 let {
@@ -62,6 +62,7 @@ let draweropen = $derived<boolean>(chosendrawer ?? initialopen);
 let selectedchat = $state("");
 let selecteditem = $state("");
 let showephemeral = $state(false);
+let seenuserchats = $state<Record<string, true>>({});
 let itemmodes = $state<Record<string, Viewmode>>({});
 let threadsdata = $state.raw<Channelthreadspage | null>(null);
 let pagedata = $state.raw<Channelthreadpage | null>(null);
@@ -84,10 +85,12 @@ let threadspage = $derived(
   threadsdata ?? initialthreads ?? (!store?.api && activeid ? mirror.demothreads(activeid) : null),
 );
 let allthreads = $derived(threadspage?.threads ?? []);
-let counts = $derived(mirror.filtercounts(allthreads));
-let visiblethreads = $derived(mirror.filterthreads(allthreads, filter));
 let activechat = $derived(
-  selectedchat || initialpage?.chat_id || visiblethreads[0]?.chat_id || allthreads[0]?.chat_id || "",
+  selectedchat ||
+    initialpage?.chat_id ||
+    (filter === "user" ? "" : mirror.filterthreads(allthreads, filter)[0]?.chat_id) ||
+    allthreads[0]?.chat_id ||
+    "",
 );
 let activethread = $derived(allthreads.find((row) => row.chat_id === activechat) ?? null);
 let muted = $derived(Boolean(activethread?.muted || (activechat && mirror.findmuterule(activerules, activechat))));
@@ -95,6 +98,14 @@ let muted = $derived(Boolean(activethread?.muted || (activechat && mirror.findmu
 let currentpage = $derived(
   pagedata ?? initialpage ?? (!store?.api && activeid && activechat ? mirror.demothread(activeid, activechat) : null),
 );
+let userchats = $derived.by(() => {
+  const next = new Set(Object.keys(seenuserchats));
+  const hasuser = (currentpage?.items ?? []).some((item) => item.kind === "outbound" && actorkind(item) === "user");
+  if (activechat && hasuser) next.add(activechat);
+  return next;
+});
+let counts = $derived(mirror.filtercounts(allthreads, userchats));
+let visiblethreads = $derived(mirror.filterthreads(allthreads, filter, userchats));
 let timeline = $derived(
   mirror.foldtimeline(
     currentpage?.items ?? [],
@@ -189,6 +200,9 @@ async function fetchthread(
   loadingpage = false;
   if (result.message) pagemsg = result.message;
   if (!result.page) return;
+  if (result.page.items.some((item) => item.kind === "outbound" && actorkind(item) === "user")) {
+    seenuserchats = { ...seenuserchats, [chat]: true };
+  }
   if (mode === "init" || !pagedata) {
     pagedata = result.page;
     return;
@@ -264,6 +278,9 @@ $effect(() => {
     {#if count !== undefined}
       <Tag>{count} msgs</Tag>
     {/if}
+    {#if isuserthread(thread, userchats)}
+      <Tag tone="warn" dot>{(thread.user_actor_count ?? 0) > 0 ? `${thread.user_actor_count} user` : "User"}</Tag>
+    {/if}
     {#if (thread.security_event_count ?? 0) > 0}
       <Tag tone="danger">{thread.security_event_count} blocked</Tag>
     {/if}
@@ -279,8 +296,20 @@ $effect(() => {
   </Line>
 {/snippet}
 
+{#snippet threadheading(thread: Channelthread, pill: string | null)}
+  {#if pill}
+    <Line flow="fold" gap="0.3rem">
+      <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
+      <Tag tone="neutral" title={profiletitle(thread.peer_profile) ?? undefined}>{pill}</Tag>
+    </Line>
+  {:else}
+    <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
+  {/if}
+{/snippet}
+
 {#snippet threadrow(thread: Channelthread)}
   {@const live = livestatus(thread)}
+  {@const pill = profilepill(thread.peer_profile)}
   <Card
     compact
     active={thread.chat_id === activechat}
@@ -289,7 +318,7 @@ $effect(() => {
     onclick={() => pickthread(thread)}
   >
     <Line flow="fold" justify="space-between" gap="0.3rem">
-      <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
+      {@render threadheading(thread, pill)}
       {#if live}
         <Tag tone="accent" dot pulse>{livelabel(live)}</Tag>
       {/if}
@@ -362,8 +391,12 @@ $effect(() => {
 {/snippet}
 
 {#snippet centertitle()}
+  {@const pill = profilepill(activethread?.peer_profile)}
   <Line flow="fold" gap="0.35rem">
     <Text kind="heading" as="span">{activethread ? mirror.threadtitle(activethread) : activechat || "Timeline"}</Text>
+    {#if pill}
+      <Tag tone="neutral" title={profiletitle(activethread?.peer_profile) ?? undefined}>{pill}</Tag>
+    {/if}
     {#if muted}
       <Tag tone="warn">Muted</Tag>
     {/if}
@@ -436,6 +469,9 @@ $effect(() => {
     {mutebusy}
     {envelope}
     {focusedraw}
+    peerprofile={activethread?.peer_profile ?? null}
+    senderprofile={focuseditem?.sender_profile ?? null}
+    sealedsecrets={focuseditem?.sealed_secrets ?? []}
     {showephemeral}
     {ontoggle}
     onmute={() => void togglemute()}

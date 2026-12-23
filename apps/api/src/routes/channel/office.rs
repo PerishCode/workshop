@@ -38,7 +38,9 @@ pub async fn execute(
     let is_write = action.is_write();
     let db = app.db.lock().await;
     check_user_write(&mode, &db, id, is_write && wants_user)?;
-    if is_write {
+    if action.is_permission_write() {
+        admin(&mode, &db)?;
+    } else if is_write {
         executive(&mode, &db)?;
     } else {
         reader(&mode, &db)?;
@@ -51,10 +53,16 @@ pub async fn execute(
         return Err(StatusCode::FORBIDDEN.into());
     }
     drop(db);
-    let data = bridge::execute_office(&app, &channel, &action).await?;
+    let actor = if wants_user {
+        ActorKind::User
+    } else {
+        ActorKind::Bot
+    };
+    let data = bridge::execute_office(&app, &channel, &action, actor).await?;
     Ok(Json(json!({
         "channel_id": id,
         "action": action.kind_name(),
+        "actor_kind": actor.as_str(),
         "data": data,
     })))
 }

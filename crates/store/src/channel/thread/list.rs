@@ -1,14 +1,14 @@
 use super::{
-    Maps, build_maps, bump_severity, delivery_chat, delivery_text, draft_chat, draft_intent_set,
-    draft_text, format_cursor, latest_stage_label, parse_cursor, to_thread_live_status,
-    truncate_preview,
+    Maps, build_maps, bump_severity, delivery_actor, delivery_chat, delivery_text, draft_chat,
+    draft_intent_set, draft_text, format_cursor, latest_stage_label, parse_cursor,
+    to_thread_live_status, truncate_preview,
 };
 use crate::{Result, Store, channel::live};
 use std::collections::{HashMap, HashSet};
 use time::OffsetDateTime;
 use workshop_core::{
-    ChannelDelivery, ChannelDraft, ChannelId, ChannelSecurityEvent, ChannelSecuritySeverity,
-    IngressEvent, ThreadPage, ThreadSummary,
+    ActorKind, ChannelDelivery, ChannelDraft, ChannelId, ChannelSecurityEvent,
+    ChannelSecuritySeverity, IngressEvent, ThreadPage, ThreadSummary,
 };
 
 struct Bucket {
@@ -18,6 +18,8 @@ struct Bucket {
     last_at: OffsetDateTime,
     inbound_count: u64,
     outbound_count: u64,
+    user_actor_count: u64,
+    bot_actor_count: u64,
     risk_count: u64,
     security_event_count: u64,
     max_risk_severity: Option<ChannelSecuritySeverity>,
@@ -38,6 +40,8 @@ impl Bucket {
             last_at: at,
             inbound_count: 0,
             outbound_count: 0,
+            user_actor_count: 0,
+            bot_actor_count: 0,
             risk_count: 0,
             security_event_count: 0,
             max_risk_severity: None,
@@ -121,6 +125,12 @@ fn push_delivery(buckets: &mut HashMap<String, Bucket>, dlv: &ChannelDelivery, m
         .entry(chat.clone())
         .or_insert_with(|| Bucket::new(chat, dlv.created_at));
     b.outbound_count += 1;
+    let (actor, _) = delivery_actor(dlv);
+    if actor == ActorKind::User {
+        b.user_actor_count += 1;
+    } else {
+        b.bot_actor_count += 1;
+    }
     let msg_type = super::str_field(&dlv.data, "msg_type");
     b.touch(
         dlv.created_at,
@@ -150,6 +160,7 @@ fn push_draft(
         .entry(chat.clone())
         .or_insert_with(|| Bucket::new(chat, draft.created_at));
     b.outbound_count += 1;
+    b.bot_actor_count += 1;
     let msg_type = if draft.raw_text {
         "text"
     } else {
@@ -231,6 +242,15 @@ fn to_summary(
             .then_some(b.inferred_peer_id)
             .flatten()
     });
+    let peer_profile = peer_open_id
+        .as_deref()
+        .and_then(|id| maps.people.get(id))
+        .or_else(|| {
+            (chat_type.as_deref() == Some("p2p"))
+                .then(|| maps.people.get(&b.chat_id))
+                .flatten()
+        })
+        .map(|profile| profile.clone());
     let peer_name = cached
         .and_then(|c| c.peer_name.clone())
         .or_else(|| {
@@ -238,7 +258,8 @@ fn to_summary(
                 .as_deref()
                 .and_then(|id| maps.identities.get(id).cloned())
         })
-        .or(b.inferred_peer_name);
+        .or(b.inferred_peer_name)
+        .or_else(|| peer_profile.as_ref().map(|profile| profile.name.clone()));
     let display_name = match chat_type.as_deref() {
         Some("p2p") => peer_name.clone(),
         Some("group") => chat_name.clone(),
@@ -254,6 +275,8 @@ fn to_summary(
         message_count: b.inbound_count + b.outbound_count,
         inbound_count: b.inbound_count,
         outbound_count: b.outbound_count,
+        has_user_actor: b.user_actor_count > 0,
+        user_actor_count: b.user_actor_count,
         risk_count: b.risk_count,
         security_event_count: b.security_event_count,
         max_risk_severity: b.max_risk_severity,
@@ -265,6 +288,7 @@ fn to_summary(
         chat_name,
         peer_name,
         peer_open_id,
+        peer_profile,
         active_live_stage,
         live_status,
     }
@@ -278,6 +302,17 @@ impl Store {
         limit: u32,
         cursor: Option<&str>,
     ) -> Result<ThreadPage> {
+        self.list_channel_threads_for_actor(channel, chat_id, None, limit, cursor)
+    }
+
+    pub fn list_channel_threads_for_actor(
+        &self,
+        channel: ChannelId,
+        chat_id: Option<&str>,
+        actor: Option<ActorKind>,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPage> {
         let filter_chat = chat_id.map(str::trim).filter(|s| !s.is_empty());
         let ingress = self.list_ingress_filtered(Some(channel), None, filter_chat, None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
@@ -285,7 +320,13 @@ impl Store {
         let live_map = latest_live_by_chat(&lives);
         let chats = self.list_channel_chats(channel)?;
         let identities = self.list_channel_identities(channel)?;
-        let maps = build_maps(&ingress, lives, chats, identities);
+        let maps = build_maps(
+            &ingress,
+            lives,
+            chats,
+            identities,
+            self.list_people(None, None, 1000)?,
+        );
         let deliveries = self.list_channel_deliveries(Some(channel))?;
         let intents = draft_intent_set(&deliveries);
         let drafts = self.list_channel_drafts(channel, None, 1000)?;
@@ -310,6 +351,7 @@ impl Store {
         let mut rows: Vec<ThreadSummary> = buckets
             .into_values()
             .filter(|b| filter_chat.is_none_or(|c| b.chat_id == c))
+            .filter(|b| matches_actor_bucket(b, actor))
             .map(|b| to_summary(b, &maps, &active_live, &live_map))
             .collect();
         rows.sort_by(|a, b| {
@@ -332,5 +374,13 @@ impl Store {
             next_cursor,
             has_more,
         })
+    }
+}
+
+fn matches_actor_bucket(bucket: &Bucket, actor: Option<ActorKind>) -> bool {
+    match actor {
+        None => true,
+        Some(ActorKind::User) => bucket.user_actor_count > 0,
+        Some(ActorKind::Bot) => bucket.bot_actor_count > 0,
     }
 }

@@ -106,6 +106,7 @@ pub enum UserGrantStatus {
     Expired,
     Revoked,
     RefreshFailed,
+    Uncertain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -134,9 +135,62 @@ pub struct UserTokenState {
     pub expires_at: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub refresh_expires_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub expected_open_id: Option<String>,
+    #[serde(default)]
+    pub bound_open_id: Option<String>,
+    #[serde(default)]
+    pub token_stamp: Option<String>,
+    #[serde(default)]
+    pub has_retained_return: bool,
     pub last_error: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeviceAuthStart {
+    pub session_id: String,
+    pub device_code_handle: String,
+    pub verification_uri: String,
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
+    pub user_code: String,
+    pub expires_in: u64,
+    pub interval: u64,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub expected_open_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FeishuAuthStatus {
+    pub channel_id: ChannelId,
+    pub has_bot_credentials: bool,
+    #[serde(default)]
+    pub bot_hint: Option<String>,
+    #[serde(default)]
+    pub bot_generation: Option<u64>,
+    pub user_status: UserGrantStatus,
+    #[serde(default)]
+    pub user_generation: Option<u64>,
+    #[serde(default)]
+    pub expected_open_id: Option<String>,
+    #[serde(default)]
+    pub bound_open_id: Option<String>,
+    #[serde(default)]
+    pub token_stamp: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub refresh_expires_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub has_retained_return: bool,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

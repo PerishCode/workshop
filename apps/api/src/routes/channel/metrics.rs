@@ -10,6 +10,7 @@ pub struct OverviewQuery {
 #[derive(Debug, Deserialize, Default)]
 pub struct ThreadsQuery {
     pub chat_id: Option<String>,
+    pub actor: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
 }
@@ -17,10 +18,23 @@ pub struct ThreadsQuery {
 #[derive(Debug, Deserialize, Default)]
 pub struct ThreadQuery {
     pub thread_id: Option<String>,
+    pub actor: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
     pub order: Option<String>,
     pub include_ephemeral: Option<bool>,
+}
+
+fn parse_actor(raw: Option<&str>) -> Api<Option<ActorKind>> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some("bot") => Ok(Some(ActorKind::Bot)),
+        Some("user") => Ok(Some(ActorKind::User)),
+        Some(_) => Err(Failure(
+            StatusCode::BAD_REQUEST,
+            "actor must be bot or user".into(),
+        )),
+    }
 }
 
 pub async fn overview(
@@ -49,6 +63,7 @@ pub async fn threads(
     Path(id): Path<ChannelId>,
     Query(query): Query<ThreadsQuery>,
 ) -> Api {
+    let actor = parse_actor(query.actor.as_deref())?;
     let db = app.db.lock().await;
     reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -67,9 +82,10 @@ pub async fn threads(
             "envoy_unscoped_threads",
         ));
     }
-    let page = db.list_channel_threads(
+    let page = db.list_channel_threads_for_actor(
         id,
         chat,
+        actor,
         query.limit.unwrap_or(50).min(200),
         query.cursor.as_deref(),
     )?;
@@ -98,13 +114,15 @@ pub async fn thread(
             ));
         }
     };
+    let actor = parse_actor(query.actor.as_deref())?;
     let db = app.db.lock().await;
     reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
-    let timeline = db.get_channel_thread_timeline(
+    let timeline = db.get_channel_thread_timeline_for_actor(
         id,
         chat,
         query.thread_id.as_deref(),
+        actor,
         query.limit.unwrap_or(100).min(500),
         query.cursor.as_deref(),
         desc,

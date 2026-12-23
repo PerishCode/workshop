@@ -256,3 +256,136 @@ it("posts structured element and global feedback anchors to secretary feedback e
     target_agent_id: "agt-atlas",
   });
 });
+
+it("preserves optional channel actor attribution and user filter summary fields", async () => {
+  const threads = {
+    channel_id: "ch-syn",
+    next_cursor: null,
+    has_more: false,
+    threads: [
+      {
+        chat_id: "chat-syn-1",
+        has_user_actor: true,
+        user_actor_count: 1,
+        message_count: 3,
+      },
+      {
+        chat_id: "chat-syn-2",
+        message_count: 1,
+      },
+    ],
+  };
+  const page = {
+    channel_id: "ch-syn",
+    chat_id: "chat-syn-1",
+    next_cursor: null,
+    has_more: false,
+    security_events: [
+      {
+        id: "sec-syn-1",
+        channel_id: "ch-syn",
+        chat_id: "chat-syn-1",
+        severity: "critical",
+        event_kind: "policy_block",
+        code: "user_identity_write_non_delegable",
+        detail_json: '{"rule":"delegation_scope"}',
+        created_at: "2026-12-23T06:00:00Z",
+      },
+    ],
+    items: [
+      {
+        id: "out-syn-user",
+        kind: "outbound",
+        actor_kind: "user",
+        delegated_by: "principal-alpha",
+        rendered_text: "delegated reply",
+      },
+      {
+        id: "out-syn-bot",
+        kind: "outbound",
+        rendered_text: "default bot reply",
+      },
+    ],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(Response.json(threads)).mockResolvedValueOnce(Response.json(page)),
+  );
+  const list = await client.listChannelThreads("ch-syn", { limit: 10 });
+  expect(list.threads[0].has_user_actor).toBe(true);
+  expect(list.threads[0].user_actor_count).toBe(1);
+  expect(list.threads[1].has_user_actor).toBeUndefined();
+  const detail = await client.getChannelThread("ch-syn", "chat-syn-1", { limit: 10 });
+  expect(detail.items[0].actor_kind).toBe("user");
+  expect(detail.items[0].delegated_by).toBe("principal-alpha");
+  expect(detail.items[1].actor_kind).toBeUndefined();
+  expect(detail.security_events[0].code).toBe("user_identity_write_non_delegable");
+});
+
+it("preserves optional collaborator profile tags and sealed secret badges", async () => {
+  const peer = {
+    handle: "alice",
+    name: "Alice",
+    pronoun: "she/her",
+    role: "platform",
+    domains: ["infra", "security"],
+    collaboration_scope: "on-call review",
+  };
+  const sender = {
+    handle: "bob",
+    name: "Bob",
+    pronoun: "they/them",
+    role: "reviewer",
+    domains: ["release"],
+  };
+  const threads = {
+    channel_id: "ch-syn",
+    next_cursor: null,
+    has_more: false,
+    threads: [
+      { chat_id: "chat-alpha", message_count: 2, peer_profile: peer },
+      { chat_id: "chat-beta", message_count: 1 },
+    ],
+  };
+  const secrets = [
+    { key: "api_token", sha256_prefix: "8f3a9c12", expires_at: "2026-12-23T14:30:00Z", burned: false },
+    { key: "deploy_key", sha256_prefix: "1b2c3d4e", expires_at: "2026-12-23T10:00:00Z", burned: true },
+  ];
+  const page = {
+    channel_id: "ch-syn",
+    chat_id: "chat-alpha",
+    next_cursor: null,
+    has_more: false,
+    security_events: [],
+    items: [
+      {
+        id: "in-syn-secret",
+        kind: "inbound",
+        sender_name: "Bob",
+        sender_profile: sender,
+        sealed_secrets: secrets,
+        rendered_text: "Token attached via sealed channel",
+      },
+      {
+        id: "in-syn-plain",
+        kind: "inbound",
+        sender_name: "Alice",
+        rendered_text: "Plain message",
+      },
+    ],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(Response.json(threads)).mockResolvedValueOnce(Response.json(page)),
+  );
+  const list = await client.listChannelThreads("ch-syn", { limit: 10 });
+  expect(list.threads[0].peer_profile).toEqual(peer);
+  expect(list.threads[1].peer_profile).toBeUndefined();
+  const detail = await client.getChannelThread("ch-syn", "chat-alpha", { limit: 10 });
+  expect(detail.items[0].sender_profile).toEqual(sender);
+  expect(detail.items[0].sealed_secrets).toHaveLength(2);
+  expect(detail.items[0].sealed_secrets?.[0].burned).toBe(false);
+  expect(detail.items[0].sealed_secrets?.[1].burned).toBe(true);
+  expect(detail.items[1].sender_profile).toBeUndefined();
+  expect(detail.items[1].sealed_secrets).toBeUndefined();
+});

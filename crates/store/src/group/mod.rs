@@ -492,6 +492,8 @@ fn read_counter(db: &rusqlite::Connection, agent: &str) -> Result<String> {
 
 mod charter;
 mod inspect;
+pub mod intake;
 mod interact;
+mod people;
 mod secretary;
 pub(crate) mod template;

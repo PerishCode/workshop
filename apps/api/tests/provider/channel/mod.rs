@@ -10,8 +10,10 @@ use workshop_channel::{
     RawIngress, SessionAuth,
 };
 use workshop_core::{ChannelId, HostRole};
+mod auth;
 mod callback;
 mod clean;
+mod feishuim;
 mod glass;
 mod live;
 mod liveness;

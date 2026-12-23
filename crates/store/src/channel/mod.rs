@@ -1,4 +1,5 @@
 mod admission;
+pub mod broker;
 pub mod buffer;
 pub mod draft;
 pub mod identity;

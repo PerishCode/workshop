@@ -254,6 +254,23 @@ export interface Rulepatch {
 export type Threadorder = "asc" | "desc";
 export type Threaditemkind = "inbound" | "outbound" | "security";
 export type Outboundsource = "delivery" | "draft";
+export type Actorkind = "bot" | "user";
+
+export interface Personprofile {
+  handle: string;
+  name: string;
+  pronoun?: string | null;
+  role?: string | null;
+  domains?: string[];
+  "collaboration_scope"?: string | null;
+}
+
+export interface Sealedsecret {
+  key: string;
+  "sha256_prefix": string;
+  "expires_at": string;
+  burned: boolean;
+}
 
 export interface Channellivestatus {
   closed?: boolean;
@@ -273,6 +290,7 @@ export interface Channelthread {
   "chat_name"?: string | null;
   "peer_name"?: string | null;
   "peer_open_id"?: string | null;
+  "peer_profile"?: Personprofile | null;
   "active_live_stage"?: string | null;
   "live_status"?: Channellivestatus | null;
   "sender_name"?: string | null;
@@ -281,6 +299,8 @@ export interface Channelthread {
   "message_count"?: number;
   "inbound_count"?: number;
   "outbound_count"?: number;
+  "has_user_actor"?: boolean;
+  "user_actor_count"?: number;
   "risk_count"?: number;
   "security_event_count"?: number;
   "live_open"?: boolean;
@@ -319,11 +339,15 @@ export interface Channelthreaditem {
   sender?: string | null;
   "sender_id"?: string | null;
   "sender_name"?: string | null;
+  "sender_profile"?: Personprofile | null;
+  "sealed_secrets"?: Sealedsecret[];
   "active_live_status"?: Channellivestatus | null;
   "live_status"?: Channellivestatus | null;
   "sender_type"?: string | null;
   "chat_name"?: string | null;
   "actor_agent_id"?: string | null;
+  "actor_kind"?: Actorkind | null;
+  "delegated_by"?: string | null;
   "msg_type"?: string | null;
   "payload_kind"?: string | null;
   disposition?: string | null;
@@ -422,6 +446,7 @@ export interface Ingressevent {
   "anchor_key"?: string | null;
   "sender_id"?: string | null;
   "sender_name"?: string | null;
+  "sender_profile"?: Personprofile | null;
   "chat_name"?: string | null;
   "msg_type"?: string | null;
   text?: string | null;

@@ -128,6 +128,7 @@ public struct ChannelsThreadsFeatureView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, WorkshopTokens.Spacing.xs)
         .contentShape(Rectangle())
+        .help(thread.peerProfile?.tooltipSummary ?? "")
     }
 
     private func threadHeader(_ thread: ChannelThreadSummary) -> some View {
@@ -138,6 +139,9 @@ public struct ChannelsThreadsFeatureView: View {
             Text(thread.displayTitle)
                 .font(.callout.weight(.medium))
                 .lineLimit(1)
+            if let profile = thread.peerProfile {
+                CollaboratorProfileBadgeView(role: profile.role, pronoun: profile.pronoun)
+            }
             Spacer(minLength: WorkshopTokens.Spacing.xs)
             if let count = thread.messageCount {
                 CompactBadge("\(count)", tone: .neutral)

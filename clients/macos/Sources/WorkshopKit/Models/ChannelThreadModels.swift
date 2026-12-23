@@ -1,5 +1,82 @@
 import Foundation
 
+public struct PersonProfileSummary: Codable, Sendable, Equatable {
+    public let handle: String
+    public let name: String
+    public let pronoun: String?
+    public let role: String?
+    public let domains: [String]?
+    public let collaborationScope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case handle, name, pronoun, role, domains
+        case collaborationScope
+    }
+
+    public init(
+        handle: String, name: String, pronoun: String? = nil, role: String? = nil, domains: [String]? = nil,
+        collaborationScope: String? = nil
+    ) {
+        self.handle = handle
+        self.name = name
+        self.pronoun = pronoun
+        self.role = role
+        self.domains = domains
+        self.collaborationScope = collaborationScope
+    }
+
+    public var normalizedDomains: [String] {
+        (domains ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    public var normalizedScope: String? {
+        let trimmed = collaborationScope?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public var tooltipSummary: String {
+        var parts: [String] = []
+        let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanHandle.isEmpty { parts.append(cleanHandle) }
+        let domainList = normalizedDomains
+        if !domainList.isEmpty { parts.append(domainList.joined(separator: ", ")) }
+        if let scope = normalizedScope { parts.append(scope) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+public struct SealedSecretBadge: Codable, Sendable, Equatable, Identifiable {
+    public let key: String
+    public let sha256Prefix: String
+    public let expiresAt: String
+    public let burned: Bool
+    public var id: String { "\(key):\(sha256Prefix):\(expiresAt):\(burned)" }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case sha256Prefix
+        case expiresAt
+        case burned
+    }
+
+    public init(key: String, sha256Prefix: String, expiresAt: String, burned: Bool) {
+        self.key = key
+        self.sha256Prefix = sha256Prefix
+        self.expiresAt = expiresAt
+        self.burned = burned
+    }
+
+    public var expiryLabel: String {
+        if burned { return "burned" }
+        let value = expiresAt
+        if value.count >= 16, value[value.index(value.startIndex, offsetBy: 10)] == "T" {
+            let start = value.index(value.startIndex, offsetBy: 11)
+            return "expires \(value[start...].prefix(5))"
+        }
+        return "expires \(value)"
+    }
+}
+
 public struct ChannelLiveStatus: Codable, Sendable, Equatable {
     public let closed: Bool?
     public let stage: String?
@@ -53,6 +130,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var chatName: String?
     public var peerName: String?
     public var peerOpenId: String?
+    public var peerProfile: PersonProfileSummary?
     public var activeLiveStage: String?
     public var liveStatus: ChannelLiveStatus?
     public var senderName: String?
@@ -67,6 +145,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var highestSeverity: String?
     public var muted: Bool?
     public var quarantined: Bool?
+    public var hasUserActor: Bool?
+    public var userActorCount: Int?
 
     enum CodingKeys: String, CodingKey {
         case chatId
@@ -76,6 +156,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         case chatName
         case peerName
         case peerOpenId
+        case peerProfile
         case activeLiveStage
         case liveStatus
         case senderName
@@ -98,6 +179,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         case severity
         case muted
         case quarantined
+        case hasUserActor
+        case userActorCount
     }
 
     public init(
@@ -108,6 +191,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         chatName: String? = nil,
         peerName: String? = nil,
         peerOpenId: String? = nil,
+        peerProfile: PersonProfileSummary? = nil,
         activeLiveStage: String? = nil,
         liveStatus: ChannelLiveStatus? = nil,
         senderName: String? = nil,
@@ -121,7 +205,9 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         openLiveCount: Int? = nil,
         highestSeverity: String? = nil,
         muted: Bool? = nil,
-        quarantined: Bool? = nil
+        quarantined: Bool? = nil,
+        hasUserActor: Bool? = nil,
+        userActorCount: Int? = nil
     ) {
         self.chatId = chatId
         self.threadId = threadId
@@ -130,6 +216,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         self.chatName = chatName
         self.peerName = peerName
         self.peerOpenId = peerOpenId
+        self.peerProfile = peerProfile
         self.activeLiveStage = activeLiveStage
         self.liveStatus = liveStatus
         self.senderName = senderName
@@ -144,6 +231,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         self.highestSeverity = highestSeverity
         self.muted = muted
         self.quarantined = quarantined
+        self.hasUserActor = hasUserActor
+        self.userActorCount = userActorCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -155,6 +244,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         chatName = try c.decodeIfPresent(String.self, forKey: .chatName)
         peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
         peerOpenId = try c.decodeIfPresent(String.self, forKey: .peerOpenId)
+        peerProfile = try c.decodeIfPresent(PersonProfileSummary.self, forKey: .peerProfile)
         activeLiveStage = try c.decodeIfPresent(String.self, forKey: .activeLiveStage)
         liveStatus = try? c.decodeIfPresent(ChannelLiveStatus.self, forKey: .liveStatus)
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
@@ -182,6 +272,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         highestSeverity = hiSev ?? maxSev ?? sev
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted)
         quarantined = try c.decodeIfPresent(Bool.self, forKey: .quarantined)
+        hasUserActor = try c.decodeIfPresent(Bool.self, forKey: .hasUserActor)
+        userActorCount = try c.decodeIfPresent(Int.self, forKey: .userActorCount)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -193,6 +285,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(chatName, forKey: .chatName)
         try c.encodeIfPresent(peerName, forKey: .peerName)
         try c.encodeIfPresent(peerOpenId, forKey: .peerOpenId)
+        try c.encodeIfPresent(peerProfile, forKey: .peerProfile)
         try c.encodeIfPresent(activeLiveStage, forKey: .activeLiveStage)
         try c.encodeIfPresent(liveStatus, forKey: .liveStatus)
         try c.encodeIfPresent(senderName, forKey: .senderName)
@@ -207,6 +300,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(highestSeverity, forKey: .highestSeverity)
         try c.encodeIfPresent(muted, forKey: .muted)
         try c.encodeIfPresent(quarantined, forKey: .quarantined)
+        try c.encodeIfPresent(hasUserActor, forKey: .hasUserActor)
+        try c.encodeIfPresent(userActorCount, forKey: .userActorCount)
     }
 
     public var displayTitle: String {
@@ -227,6 +322,8 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         }
         return chatId
     }
+
+    public var hasUserActorValue: Bool { hasUserActor == true || (userActorCount ?? 0) > 0 }
 
     public var hasRisk: Bool {
         if (riskCount ?? 0) > 0 || (blockedCount ?? 0) > 0 { return true }

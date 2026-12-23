@@ -2,10 +2,13 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use std::fs;
 
+mod feishu;
 mod media;
 mod read;
 mod send;
 mod status;
+
+pub use feishu::{FeishuIm, execute as execute_feishu};
 
 #[derive(Subcommand)]
 pub enum Im {

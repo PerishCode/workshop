@@ -16,6 +16,7 @@ public struct ChannelsInspectorFeatureView: View {
 
     private var inspectorBody: some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.md) {
+            profileSection
             safetySection
             SplitDivider()
             selectedItemSection
@@ -29,6 +30,28 @@ public struct ChannelsInspectorFeatureView: View {
     private var selectedItem: ChannelTimelineItem? {
         guard let id = container.channels.selectedItemId else { return nil }
         return container.channels.timeline.first { $0.id == id }
+    }
+
+    @ViewBuilder
+    private var profileSection: some View {
+        if let profile = container.channels.selectedThread?.peerProfile {
+            profileCard(profile)
+        }
+    }
+
+    private func profileCard(_ profile: PersonProfileSummary) -> some View {
+        let domains = profile.normalizedDomains
+        let scope = profile.normalizedScope
+        return VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
+            Text("Collaborator").font(WorkshopTokens.Typography.headline)
+            Text("@\(profile.handle) · \(profile.name)").font(.callout)
+            CollaboratorProfileBadgeView(role: profile.role, pronoun: profile.pronoun)
+            if !domains.isEmpty {
+                Text(domains.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            }
+            if let scope { Text(scope).font(.caption).foregroundStyle(.secondary) }
+        }
+        .help(profile.tooltipSummary)
     }
 
     private var safetySection: some View {
@@ -148,9 +171,15 @@ public struct ChannelsInspectorFeatureView: View {
         let formatted = ChannelsPresentation.prettyJSON(item.rawPayloadJson)
         return VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
             rawHeader(formatted)
+            if let badges = item.sealedSecrets { ForEach(badges) { sealedBadge($0) } }
             CodeBlockView(language: "json", code: formatted)
                 .frame(minHeight: 160, maxHeight: 360)
         }
+    }
+
+    private func sealedBadge(_ badge: SealedSecretBadge) -> some View {
+        SealedSecretCapsuleView(
+            key: badge.key, sha256Prefix: badge.sha256Prefix, expiresAt: badge.expiresAt, burned: badge.burned)
     }
 
     private func rawHeader(_ formatted: String) -> some View {

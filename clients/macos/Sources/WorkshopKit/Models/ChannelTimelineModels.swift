@@ -9,6 +9,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var senderName: String?
     public var sender: String?
     public var senderId: String?
+    public var senderProfile: PersonProfileSummary?
+    public var sealedSecrets: [SealedSecretBadge]?
     public var severity: String?
     public var eventKind: String?
     public var code: String?
@@ -21,46 +23,22 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
     public var externalId: String?
     public var dispatchGroupId: String?
     public var deliveryKind: String?
+    public var actorKind: String?
+    public var delegatedBy: String?
     public var liveStagesCount: Int?
     public var liveStages: [String]
     public var activeLiveStatus: ActiveLiveStatus?
     public var liveStatus: ChannelLiveStatus?
     public var createdAt: String?
-
     enum CodingKeys: String, CodingKey {
-        case id
-        case kind
-        case type
-        case direction
-        case source
-        case msgType
-        case disposition
-        case status
-        case senderName
-        case sender
-        case senderId
-        case severity
-        case eventKind
-        case code
-        case summary
-        case sourceRef
-        case rawPayloadJson
-        case rawOutboundJson
-        case renderedText
-        case text
-        case riskFlags
-        case externalId
-        case externalMessageId
-        case dispatchGroupId
-        case deliveryKind
-        case liveStagesCount
-        case liveStages
-        case activeLiveStatus
-        case liveStatus
-        case createdAt
-        case at
+        case id, kind, type, direction, source, msgType, disposition, status
+        case senderName, sender, senderId, senderProfile, sealedSecrets
+        case severity, eventKind, code, summary, sourceRef
+        case rawPayloadJson, rawOutboundJson, renderedText, text
+        case riskFlags, externalId, externalMessageId, dispatchGroupId
+        case deliveryKind, actorKind, delegatedBy
+        case liveStagesCount, liveStages, activeLiveStatus, liveStatus, createdAt, at
     }
-
     public init(
         id: String,
         kind: String,
@@ -70,6 +48,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         senderName: String? = nil,
         sender: String? = nil,
         senderId: String? = nil,
+        senderProfile: PersonProfileSummary? = nil,
+        sealedSecrets: [SealedSecretBadge]? = nil,
         severity: String? = nil,
         eventKind: String? = nil,
         code: String? = nil,
@@ -82,6 +62,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         externalId: String? = nil,
         dispatchGroupId: String? = nil,
         deliveryKind: String? = nil,
+        actorKind: String? = nil,
+        delegatedBy: String? = nil,
         liveStagesCount: Int? = nil,
         liveStages: [String] = [],
         activeLiveStatus: ActiveLiveStatus? = nil,
@@ -96,6 +78,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.senderName = senderName
         self.sender = sender
         self.senderId = senderId
+        self.senderProfile = senderProfile
+        self.sealedSecrets = sealedSecrets
         self.severity = severity
         self.eventKind = eventKind
         self.code = code
@@ -108,13 +92,14 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         self.externalId = externalId
         self.dispatchGroupId = dispatchGroupId
         self.deliveryKind = deliveryKind
+        self.actorKind = actorKind
+        self.delegatedBy = delegatedBy
         self.liveStagesCount = liveStagesCount
         self.liveStages = liveStages
         self.activeLiveStatus = activeLiveStatus
         self.liveStatus = liveStatus
         self.createdAt = createdAt
     }
-
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -130,6 +115,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
         sender = try c.decodeIfPresent(String.self, forKey: .sender)
         senderId = try c.decodeIfPresent(String.self, forKey: .senderId)
+        senderProfile = try c.decodeIfPresent(PersonProfileSummary.self, forKey: .senderProfile)
+        sealedSecrets = try c.decodeIfPresent([SealedSecretBadge].self, forKey: .sealedSecrets)
         severity = try c.decodeIfPresent(String.self, forKey: .severity)
         eventKind = try c.decodeIfPresent(String.self, forKey: .eventKind)
         code = try c.decodeIfPresent(String.self, forKey: .code)
@@ -146,6 +133,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         externalId = ext ?? extMsg
         dispatchGroupId = try c.decodeIfPresent(String.self, forKey: .dispatchGroupId)
         deliveryKind = try c.decodeIfPresent(String.self, forKey: .deliveryKind)
+        actorKind = try c.decodeIfPresent(String.self, forKey: .actorKind)
+        delegatedBy = try c.decodeIfPresent(String.self, forKey: .delegatedBy)
         liveStagesCount = try c.decodeIfPresent(Int.self, forKey: .liveStagesCount)
         liveStages = (try? c.decodeIfPresent([String].self, forKey: .liveStages)) ?? []
         activeLiveStatus = try? c.decodeIfPresent(ActiveLiveStatus.self, forKey: .activeLiveStatus)
@@ -154,7 +143,6 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         let at = try c.decodeIfPresent(String.self, forKey: .at)
         createdAt = created ?? at
     }
-
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -165,6 +153,8 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(senderName, forKey: .senderName)
         try c.encodeIfPresent(sender, forKey: .sender)
         try c.encodeIfPresent(senderId, forKey: .senderId)
+        try c.encodeIfPresent(senderProfile, forKey: .senderProfile)
+        try c.encodeIfPresent(sealedSecrets, forKey: .sealedSecrets)
         try c.encodeIfPresent(severity, forKey: .severity)
         try c.encodeIfPresent(eventKind, forKey: .eventKind)
         try c.encodeIfPresent(code, forKey: .code)
@@ -176,26 +166,25 @@ public struct ChannelTimelineItem: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(externalId, forKey: .externalId)
         try c.encodeIfPresent(dispatchGroupId, forKey: .dispatchGroupId)
         try c.encodeIfPresent(deliveryKind, forKey: .deliveryKind)
+        try c.encodeIfPresent(actorKind, forKey: .actorKind)
+        try c.encodeIfPresent(delegatedBy, forKey: .delegatedBy)
         try c.encodeIfPresent(liveStagesCount, forKey: .liveStagesCount)
         if !liveStages.isEmpty { try c.encode(liveStages, forKey: .liveStages) }
         try c.encodeIfPresent(activeLiveStatus, forKey: .activeLiveStatus)
         try c.encodeIfPresent(liveStatus, forKey: .liveStatus)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
     }
-
     public var isSecurity: Bool { kind.lowercased() == "security" }
-
     public var securityRule: String? {
         guard isSecurity else { return nil }
         return ChannelJSON.rule(from: rawPayloadJson) ?? rule
     }
-
     public var effectiveLiveStatus: ChannelLiveStatus? {
         if let liveStatus, liveStatus.isActive || liveStatus.closed == true { return liveStatus }
         guard let legacy = activeLiveStatus, let stage = legacy.trimmedStage else { return nil }
         return ChannelLiveStatus(stage: stage, updatedAt: legacy.updatedAt)
     }
-
+    public var effectiveActorKind: String { actorKind?.lowercased() == "user" ? "user" : "bot" }
     public var isOutbound: Bool {
         ["outbound", "delivery", "patch_card", "live_status"].contains(kind.lowercased())
     }
@@ -241,16 +230,7 @@ public struct ChannelSecurityEvent: Codable, Sendable, Identifiable, Equatable {
     public var createdAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case id
-        case severity
-        case eventKind
-        case kind
-        case code
-        case summary
-        case sourceRef
-        case rawPayloadJson
-        case detailJson
-        case createdAt
+        case id, severity, eventKind, kind, code, summary, sourceRef, rawPayloadJson, detailJson, createdAt
     }
 
     public init(
@@ -382,15 +362,3 @@ public struct ChannelTimelinePage: Codable, Sendable {
 }
 
 public typealias ChannelThreadDetailResponse = ChannelTimelinePage
-
-public struct FoldedTimelineEntry: Identifiable, Sendable, Equatable {
-    public let id: String
-    public var primary: ChannelTimelineItem
-    public var stages: [ChannelTimelineItem]
-
-    public var isFolded: Bool { stages.count > 1 }
-    public var stageCount: Int { stages.count }
-    public var foldLabel: String? {
-        isFolded ? "Edited · \(stages.count) stages" : nil
-    }
-}

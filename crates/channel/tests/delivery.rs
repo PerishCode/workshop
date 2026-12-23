@@ -297,4 +297,132 @@ fn read_queries_validate_tagged_actions() {
         resource,
         workshop_channel::ImReadQuery::DownloadResource { .. }
     ));
+    let search_chats: workshop_channel::ImReadQuery = serde_json::from_value(
+        serde_json::json!({"action":"search_chats","query":"ops","page_size":10}),
+    )
+    .unwrap();
+    assert!(matches!(
+        search_chats,
+        workshop_channel::ImReadQuery::SearchChats { .. }
+    ));
+    let mget: workshop_channel::ImReadQuery = serde_json::from_value(
+        serde_json::json!({"action":"batch_get_messages","message_ids":["om_1","om_2"]}),
+    )
+    .unwrap();
+    assert!(matches!(
+        mget,
+        workshop_channel::ImReadQuery::BatchGetMessages { .. }
+    ));
+    let search_msgs: workshop_channel::ImReadQuery = serde_json::from_value(
+        serde_json::json!({"action":"search_messages","query":"deploy","chat_id":"oc_1"}),
+    )
+    .unwrap();
+    assert!(matches!(
+        search_msgs,
+        workshop_channel::ImReadQuery::SearchMessages { .. }
+    ));
+    let threads: workshop_channel::ImReadQuery =
+        serde_json::from_value(serde_json::json!({"action":"list_threads","container_id":"omt_1"}))
+            .unwrap();
+    assert!(matches!(
+        threads,
+        workshop_channel::ImReadQuery::ListThreads { .. }
+    ));
+}
+
+#[test]
+fn download_validation_blocks_traversal_and_verifies_sha256() {
+    assert!(workshop_channel::validate_download_path("../escape.bin").is_err());
+    assert!(workshop_channel::validate_download_path("nested/../../escape.bin").is_err());
+    assert!(workshop_channel::validate_download_path("/etc/passwd").is_err());
+    assert!(workshop_channel::validate_download_path("").is_err());
+    assert!(workshop_channel::validate_download_path("bad\0name").is_err());
+    assert_eq!(
+        workshop_channel::validate_download_path("downloads/file.bin").unwrap(),
+        std::path::PathBuf::from("downloads/file.bin")
+    );
+    assert_eq!(
+        workshop_channel::validate_download_target("/tmp/safe.bin", None, true).unwrap(),
+        std::path::PathBuf::from("/tmp/safe.bin")
+    );
+    let data = b"hello workshop";
+    let digest = workshop_channel::verify_download_bytes(data, None).unwrap();
+    assert_eq!(
+        workshop_channel::verify_download_bytes(data, Some(&digest.to_uppercase())).unwrap(),
+        digest
+    );
+    assert!(workshop_channel::verify_download_bytes(data, Some("deadbeef")).is_err());
+    let oversized = vec![0u8; workshop_channel::MAX_RESOURCE_BYTES + 1];
+    assert!(workshop_channel::verify_download_bytes(&oversized, None).is_err());
+}
+
+#[tokio::test]
+async fn batch_get_messages_resolves_sender_names_via_chat_members() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        for _ in 0..3 {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let body = if req.contains("/tenant_access_token/internal") {
+                r#"{"code":0,"tenant_access_token":"t-read-tok","expire":7200}"#
+            } else if req.contains("/messages/mget") {
+                r#"{"code":0,"data":{"items":[{"message_id":"om_1","chat_id":"oc_team","sender":{"id":"ou_alice","sender_type":"user"}}]}}"#
+            } else if req.contains("/chats/oc_team/members") {
+                r#"{"code":0,"data":{"items":[{"member_id":"ou_alice","name":"Alice Mock"}]}}"#
+            } else {
+                r#"{"code":0,"data":{}}"#
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        }
+    });
+    let dir = tempdir().unwrap();
+    let keys = Arc::new(MemoryKeyProvider::random().unwrap());
+    let vault = ChannelVault::with_provider(dir.path().join("vault"), keys);
+    let channel_id = ChannelId::new();
+    vault
+        .put_bot(
+            channel_id,
+            "bot",
+            &BotSecret {
+                app_id: "cli_mget".into(),
+                app_secret: "sec_mget_12345".into(),
+                encrypt_key: None,
+                verification_token: None,
+            },
+        )
+        .unwrap();
+    let reader = workshop_channel::delivery::ImReader::new(
+        vault.clone(),
+        TenantTokenCache::new(build_http_client().unwrap()),
+    );
+    let credential = vault
+        .issue_handle(
+            channel_id,
+            ActorKind::Bot,
+            "bot",
+            CapabilityScope::Delivery,
+            300,
+        )
+        .unwrap();
+    let result = reader
+        .execute(&workshop_channel::ImReadCommand {
+            credential,
+            api_base: Some(format!("http://{addr}")),
+            query: workshop_channel::ImReadQuery::BatchGetMessages {
+                message_ids: vec!["om_1".into()],
+                user_id_type: None,
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(result["data"]["items"][0]["sender_name"], "Alice Mock");
+    let _ = server.await;
 }

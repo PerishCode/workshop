@@ -57,6 +57,14 @@ pub struct UserSecret {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub refresh_expires_at: Option<OffsetDateTime>,
     #[serde(default)]
+    pub expected_open_id: Option<String>,
+    #[serde(default)]
+    pub bound_open_id: Option<String>,
+    #[serde(default)]
+    pub token_stamp: Option<String>,
+    #[serde(default)]
+    pub retained_return: Option<String>,
+    #[serde(default)]
     pub status: UserGrantStatus,
     #[serde(default)]
     pub last_error: Option<String>,
@@ -66,6 +74,9 @@ impl Drop for UserSecret {
     fn drop(&mut self) {
         self.access_token.zeroize();
         if let Some(ref mut v) = self.refresh_token {
+            v.zeroize();
+        }
+        if let Some(ref mut v) = self.retained_return {
             v.zeroize();
         }
     }
@@ -81,6 +92,10 @@ impl fmt::Debug for UserSecret {
                 &self.refresh_token.as_ref().map(|_| "[redacted]"),
             )
             .field("scopes", &self.scopes)
+            .field("expected_open_id", &self.expected_open_id)
+            .field("bound_open_id", &self.bound_open_id)
+            .field("token_stamp", &self.token_stamp)
+            .field("has_retained_return", &self.retained_return.is_some())
             .field("status", &self.status)
             .finish()
     }

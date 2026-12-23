@@ -1,6 +1,7 @@
+pub use super::profile::{Profile, preflight, profile};
 use crate::{Result, client::Client};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -11,6 +12,8 @@ use std::{io::Write, process::Stdio};
 
 #[derive(Subcommand)]
 pub enum Browser {
+    #[command(subcommand)]
+    Profile(Profile),
     Setup {
         #[arg(long, alias = "print")]
         no_open: bool,
@@ -66,6 +69,13 @@ pub enum Browser {
     },
 }
 
+#[derive(Args)]
+pub struct BrowserArgs {
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
+    #[command(subcommand)]
+    pub command: Browser,
+}
 fn payload(
     command: &str,
     tab: Option<i64>,
@@ -184,6 +194,7 @@ pub fn setup(dir: &Path, api_url: &str, no_open: bool) -> Result {
 
 pub async fn execute(c: &Client, b: &Browser) -> Result {
     match b {
+        Browser::Profile(_) => Err("browser profile commands must run locally".into()),
         Browser::Setup { .. } => Err("browser setup must run locally".into()),
         Browser::Status => c.get("browser/status").await,
         Browser::Tabs { timeout_ms } => {

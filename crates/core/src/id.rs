@@ -55,5 +55,7 @@ ids!(
     RouteId,
     IngressId,
     DeliveryId,
-    ProjectionId
+    ProjectionId,
+    IntakeId,
+    PersonId
 );
