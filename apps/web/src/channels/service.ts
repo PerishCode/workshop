@@ -8,8 +8,12 @@ import type {
   Channelthreadquery,
   Channelthreadspage,
   Channelthreadsquery,
+  Chatprofile,
+  Chatprofilepatch,
   Circuitmode,
   Dashboardwindow,
+  Personprofile,
+  Personupsert,
 } from "@workshop/client";
 import type { Store } from "../lib/store";
 import { demooverview, demorules, emptyoverview } from "./demo";
@@ -167,7 +171,14 @@ export async function loadthread(
   }
   try {
     const page = await store.api.getChannelThread(id, chat, query);
-    return { page, unavailable: false };
+    return {
+      page: {
+        ...page,
+        has_older: page.has_older ?? Boolean(page.prev_cursor),
+        retention_days: page.retention_days ?? 14,
+      },
+      unavailable: false,
+    };
   } catch (error) {
     if (isunavailable(error)) {
       return {
@@ -239,5 +250,71 @@ export async function setthreadtags(
   } catch (error) {
     store?.notify(`Thread tags could not be saved: ${error instanceof Error ? error.message : String(error)}`, true);
     return null;
+  }
+}
+
+export interface Profileresult<T> {
+  profile: T | null;
+  error?: string;
+}
+
+export async function savepersonprofile(
+  store: Store | undefined,
+  payload: Personupsert,
+): Promise<Profileresult<Personprofile>> {
+  const clean: Personupsert = { ...payload, trust: "verified" };
+  if (!store?.api) {
+    const profile: Personprofile = {
+      handle: clean.handle?.trim() || "contact",
+      name: clean.name?.trim() || clean.handle?.trim() || "Contact",
+      nickname: clean.clear_nickname ? null : (clean.nickname ?? null),
+      pronoun: clean.pronoun ?? null,
+      role: clean.role ?? null,
+      domains: clean.domains ?? [],
+      collaboration_scope: clean.collaboration_scope ?? null,
+      trust: "verified",
+      feishu_open_id: clean.feishu_open_id ?? null,
+      feishu_p2p_chat_id: clean.feishu_p2p_chat_id ?? null,
+    };
+    store?.notify("联系人档案已保存");
+    return { profile };
+  }
+  try {
+    const profile = await store.api.upsertPerson(clean);
+    store.notify("联系人档案已保存");
+    return { profile: { ...profile, trust: profile.trust ?? "verified" } };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    store.notify(`保存联系人档案失败：${message}`, true);
+    return { profile: null, error: message };
+  }
+}
+
+export async function savethreadprofile(
+  store: Store | undefined,
+  channelid: string,
+  chatid: string,
+  payload: Chatprofilepatch,
+): Promise<Profileresult<Chatprofile>> {
+  const clean: Chatprofilepatch = { ...payload, trust: "verified" };
+  if (!store?.api) {
+    const profile: Chatprofile = {
+      kind: clean.kind ?? null,
+      purpose: clean.purpose ?? null,
+      tags: clean.tags ?? [],
+      linked_group_id: clean.linked_group_id ?? null,
+      trust: "verified",
+    };
+    store?.notify("群聊档案已保存");
+    return { profile };
+  }
+  try {
+    const saved = await store.api.updateThreadProfile(channelid, chatid, clean);
+    store.notify("群聊档案已保存");
+    return { profile: { ...saved.chat_profile, trust: saved.chat_profile.trust ?? "verified" } };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    store.notify(`保存群聊档案失败：${message}`, true);
+    return { profile: null, error: message };
   }
 }

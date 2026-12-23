@@ -5,187 +5,201 @@ import WorkshopUI
 public struct ChannelsInspectorFeatureView: View {
     @Environment(WorkshopContainer.self) private var container
     @Environment(\.workshopCopyAction) private var copyToClipboard
-    @State private var technicalExpanded = false
+    @State private var name = ""
+    @State private var nickname = ""
+    @State private var pronoun = ""
+    @State private var role = ""
+    @State private var domains = ""
+    @State private var scope = ""
+    @State private var purpose = ""
+    @State private var tags = ""
+    @State private var linkedGroup = ""
+    @State private var kind: ChatKind = .project
 
     public init() {}
 
     public var body: some View {
-        ScrollView { inspectorBody }
-            .inspectorColumnWidth(min: 280, ideal: 340, max: 460)
-            .uiAnchor(id: "channels.inspector", role: "inspector", label: "Channel inspector")
-    }
-
-    private var inspectorBody: some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.md) {
-            profileSection
-            summarySection
-            controlsSection
-            technicalSection
-            if let error = container.channels.lastError { Text(error).font(.caption).foregroundStyle(.red) }
-        }
-        .padding(WorkshopTokens.Spacing.md)
-    }
-
-    private var selectedItem: ChannelTimelineItem? {
-        guard let id = container.channels.selectedItemId else { return nil }
-        return container.channels.timeline.first { $0.id == id }
-    }
-
-    @ViewBuilder
-    private var profileSection: some View {
-        if let profile = container.channels.selectedThread?.peerProfile { profileCard(profile) }
-    }
-
-    private func profileCard(_ profile: PersonProfileSummary) -> some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
-            Text("Collaborator").font(WorkshopTokens.Typography.headline)
-            Text("@\(profile.handle) · \(profile.name)").font(.callout)
-            CollaboratorProfileBadgeView(role: profile.role, pronoun: profile.pronoun)
-            if !profile.normalizedDomains.isEmpty {
-                Text(profile.normalizedDomains.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+        drawerBody
+            .onAppear { loadFields() }
+            .onChange(of: container.channels.selectedChatId) { _, _ in loadFields() }
+            .onChange(of: container.channels.isDrawerOpen) { _, open in
+                if open { loadFields() }
             }
-            if let scope = profile.normalizedScope { Text(scope).font(.caption).foregroundStyle(.secondary) }
-        }
-        .help(profile.tooltipSummary)
     }
 
-    @ViewBuilder
-    private var summarySection: some View {
-        if let item = selectedItem {
-            summaryCard(item)
+    @ViewBuilder private var drawerBody: some View {
+        if container.channels.isDrawerOpen {
+            ScrollView { content }
+                .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
+                .uiAnchor(id: "channels.inspector", role: "inspector", label: "Channel inspector")
         } else {
-            Text(ChannelsPresentation.emptySelectionHint).font(.caption).foregroundStyle(.secondary)
+            EmptyView()
         }
     }
 
-    private func summaryCard(_ item: ChannelTimelineItem) -> some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
-            Text("Message details").font(WorkshopTokens.Typography.headline)
-            summaryRow("Direction", ChannelsPresentation.directionLabel(item))
-            summaryRow("When", item.createdAt ?? "Time unavailable")
-            summaryRow("Outcome", ChannelsPresentation.deliveryLabel(item))
-            if let badges = item.sealedSecrets { ForEach(badges) { sealedBadge($0) } }
-            if let groupId = item.dispatchGroupId, !groupId.isEmpty { dispatchButton(groupId) }
-        }
-    }
-
-    private func summaryRow(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xxs) {
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.callout).textSelection(.enabled)
-        }
-    }
-
-    private var controlsSection: some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.sm) {
-            Text("Chat controls").font(WorkshopTokens.Typography.headline)
-            Toggle(isOn: muteBinding) { controlLabel("Mute this chat", subtitle: muteSubtitle, action: muteAction) }
-                .toggleStyle(.switch).disabled(container.channels.selectedChatId == nil)
-                .uiAnchor(id: "channels.mute", role: "toggle", label: "Mute this chat")
-            Toggle(isOn: pauseBinding) {
-                controlLabel("Emergency stop bot", subtitle: emergencySubtitle, action: emergencyAction)
+    private var content: some View {
+        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.md) {
+            if let thread = container.channels.selectedThread {
+                if thread.isGroup { groupProfile(thread) } else { personProfile(thread) }
             }
-            .toggleStyle(.switch)
-            .uiAnchor(id: "channels.killswitch", role: "toggle", label: "Emergency stop bot")
+            safety
+            if let itemId = container.channels.rawInspectItemId,
+                let item = container.channels.timeline.first(where: { $0.id == itemId })
+            {
+                rawPane(item)
+            }
+            if let error = container.channels.profileError { Text(error).font(.caption).foregroundStyle(.red) }
+        }.padding(WorkshopTokens.Spacing.md)
+    }
+
+    private func badge(_ trust: ProfileTrust?) -> some View {
+        Text(trust == .verified ? "已校准" : "自动推断").font(.caption2).foregroundStyle(.secondary)
+    }
+
+    private func personProfile(_ thread: ChannelThreadSummary) -> some View {
+        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
+            HStack {
+                Text("账号档案").font(WorkshopTokens.Typography.headline)
+                Spacer()
+                badge(thread.peerProfile?.trust)
+            }
+            field("姓名", text: $name)
+            field("昵称", text: $nickname)
+            field("代词", text: $pronoun)
+            field("主责", text: $role)
+            field("近期活跃领域", text: $domains)
+            field("协作备注", text: $scope)
+            Button("保存") { Task { await savePerson(thread) } }.buttonStyle(.bordered)
         }
     }
 
-    private func controlLabel(_ title: String, subtitle: String, action: String) -> some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xxs) {
-            Text(title).font(.callout)
-            Text(subtitle).font(.caption2).foregroundStyle(.secondary)
-            Text(action).font(.caption).foregroundStyle(.secondary)
+    private func splitCSV(_ raw: String) -> [String] {
+        raw.split { $0 == "," || $0 == "，" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func savePerson(_ thread: ChannelThreadSummary) async {
+        let nick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = PersonUpsertPayload(
+            handle: thread.peerProfile?.handle ?? thread.peerOpenId,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? thread.displayTitle,
+            nickname: nick.nilIfEmpty,
+            clearNickname: nick.isEmpty && thread.peerProfile?.nickname != nil,
+            pronoun: pronoun.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            role: role.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            domains: splitCSV(domains),
+            collaborationScope: scope.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            feishuOpenId: thread.peerOpenId,
+            feishuP2pChatId: thread.isGroup ? nil : thread.chatId
+        )
+        await container.channels.savePersonProfile(payload)
+    }
+
+    private func groupProfile(_ thread: ChannelThreadSummary) -> some View {
+        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
+            HStack {
+                Text("群聊档案").font(WorkshopTokens.Typography.headline)
+                Spacer()
+                badge(thread.chatProfile?.trust)
+            }
+            Picker("群类型", selection: $kind) { ForEach(ChatKind.allCases, id: \.self) { Text(kindLabel($0)).tag($0) } }
+            field("群用途", text: $purpose)
+            field("后台标签", text: $tags)
+            field("关联组", text: $linkedGroup)
+            Button("保存") { Task { await saveChat() } }.buttonStyle(.bordered)
         }
     }
 
-    private var muteSubtitle: String {
-        ChannelsPresentation.muteSubtitle(isMuted: container.channels.isSelectedThreadMuted)
+    private func saveChat() async {
+        let payload = ChatProfileUpdatePayload(
+            kind: kind,
+            purpose: purpose.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            tags: splitCSV(tags),
+            linkedGroupId: linkedGroup.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        )
+        await container.channels.saveChatProfile(payload)
     }
-    private var muteAction: String {
-        ChannelsPresentation.muteAction(isMuted: container.channels.isSelectedThreadMuted)
+
+    private func field(_ title: String, text: Binding<String>) -> some View {
+        TextField(title, text: text).textFieldStyle(.roundedBorder).font(.callout)
     }
-    private var emergencySubtitle: String {
-        ChannelsPresentation.emergencySubtitle(isPaused: container.channels.isPaused)
-    }
-    private var emergencyAction: String { ChannelsPresentation.emergencyAction(isPaused: container.channels.isPaused) }
 
     private var muteBinding: Binding<Bool> {
         Binding(
             get: { container.channels.isSelectedThreadMuted },
             set: { _ in Task { await container.channels.toggleMuteThread() } })
     }
-    private var pauseBinding: Binding<Bool> {
+
+    private var killSwitchBinding: Binding<Bool> {
         Binding(
             get: { container.channels.isPaused }, set: { _ in Task { await container.channels.toggleKillSwitch() } })
     }
-    private var ephemeralBinding: Binding<Bool> {
-        Binding(
-            get: { container.channels.showEphemeralStatus },
-            set: { _ in Task { await container.channels.toggleEphemeralStatus() } })
-    }
 
-    private var technicalSection: some View {
-        DisclosureGroup(isExpanded: $technicalExpanded) {
-            progressToggle
-            if let item = selectedItem {
-                technicalDetails(item)
-            } else {
-                Text(ChannelsPresentation.emptySelectionHint).font(.caption).foregroundStyle(.secondary)
-            }
-        } label: {
-            Text("Technical details (Raw JSON)").font(WorkshopTokens.Typography.headline)
-        }
-        .uiAnchor(id: "channels.technical", role: "button", label: "Technical details (Raw JSON)")
-    }
-
-    private var progressToggle: some View {
-        Toggle(isOn: ephemeralBinding) {
-            VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xxs) {
-                Text("Show progress cards").font(.callout)
-                Text("Include temporary 'in progress' status cards in the timeline").font(.caption2)
-            }
-        }
-        .toggleStyle(.switch)
-        .uiAnchor(id: "channels.ephemeralToggle", role: "toggle", label: "Show progress cards")
-    }
-
-    private func technicalDetails(_ item: ChannelTimelineItem) -> some View {
+    private var safety: some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
-            metaRow("ID", item.id)
-            metaRow("Kind", item.kind)
-            if let severity = item.severity { metaRow("Severity", severity) }
-            if let rule = item.rule { metaRow("Rule", rule) }
-            if let code = item.code { metaRow("Code", code) }
-            rawHeader(item)
+            Toggle("暂停此会话自动回复", isOn: muteBinding).uiAnchor(id: "channels.mute", role: "toggle", label: "暂停此会话自动回复")
+            Toggle("暂停通道外发", isOn: killSwitchBinding).uiAnchor(
+                id: "channels.killswitch", role: "toggle", label: "暂停通道外发")
         }
     }
 
-    private func rawHeader(_ item: ChannelTimelineItem) -> some View {
-        let formatted = ChannelsPresentation.prettyJSON(item.rawPayloadJson)
-        return VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
+    private func rawPane(_ item: ChannelTimelineItem) -> some View {
+        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
             HStack {
-                Text("Raw JSON").font(.callout)
+                Text("原始报文").font(WorkshopTokens.Typography.headline)
                 Spacer()
-                Button("Copy") { copyToClipboard?(formatted) }.buttonStyle(.bordered).controlSize(.mini)
+                copyButton(item)
             }
-            CodeBlockView(language: "json", code: formatted).frame(minHeight: 100, maxHeight: 280)
+            ScrollView {
+                rawText(item)
+            }.frame(maxHeight: 280)
         }
     }
 
-    private func metaRow(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xxs) {
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(WorkshopTokens.Typography.monoSmall).textSelection(.enabled)
+    private func rawText(_ item: ChannelTimelineItem) -> some View {
+        Text(ChannelsPresentation.prettyJSON(item.rawPayloadJson)).font(WorkshopTokens.Typography.monoSmall)
+            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func copyButton(_ item: ChannelTimelineItem) -> some View {
+        HStack(spacing: WorkshopTokens.Spacing.xs) {
+            Button("复制") { copyToClipboard?(ChannelsPresentation.prettyJSON(item.rawPayloadJson)) }.buttonStyle(
+                .bordered
+            ).controlSize(.mini)
+            Button("关闭") { container.channels.closeRaw() }.buttonStyle(.bordered).controlSize(.mini)
         }
     }
 
-    private func sealedBadge(_ badge: SealedSecretBadge) -> some View {
-        SealedSecretCapsuleView(
-            key: badge.key, sha256Prefix: badge.sha256Prefix, expiresAt: badge.expiresAt, burned: badge.burned)
+    private func loadFields() {
+        guard let thread = container.channels.selectedThread else {
+            name = ""
+            nickname = ""
+            pronoun = ""
+            role = ""
+            domains = ""
+            scope = ""
+            purpose = ""
+            tags = ""
+            linkedGroup = ""
+            kind = .project
+            return
+        }
+        name = thread.peerProfile?.name ?? thread.displayTitle
+        nickname = thread.peerProfile?.nickname ?? ""
+        pronoun = thread.peerProfile?.pronoun ?? ""
+        role = thread.peerProfile?.role ?? ""
+        domains = thread.peerProfile?.normalizedDomains.joined(separator: ", ") ?? ""
+        scope = thread.peerProfile?.collaborationScope ?? ""
+        kind = thread.chatProfile?.kind ?? .project
+        purpose = thread.chatProfile?.purpose ?? ""
+        tags = (thread.chatProfile?.tags ?? thread.tags).joined(separator: ", ")
+        linkedGroup = thread.chatProfile?.linkedGroupId ?? ""
     }
 
-    private func dispatchButton(_ groupId: String) -> some View {
-        Button("Open Specialist Group ↗") { container.channels.onOpenDispatchGroup?(groupId) }.buttonStyle(.bordered)
-            .controlSize(.small)
+    private func kindLabel(_ kind: ChatKind) -> String {
+        [ChatKind.project: "专项群", .review: "评审群", .alert: "告警群", .team: "团队群"][kind] ?? kind.rawValue
     }
 }
+
+extension String { fileprivate var nilIfEmpty: String? { isEmpty ? nil : self } }

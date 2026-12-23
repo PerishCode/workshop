@@ -103,7 +103,12 @@ async fn handle_event(app: &App, event: Event) {
         return;
     }
     if app.inbox.has_items(agent_id) {
-        tokio::spawn(async move { inbox::flush(&app, agent_id).await });
+        tokio::spawn(async move {
+            if bridge::compact::maybe_trigger_hard(&app, agent_id).await {
+                return;
+            }
+            inbox::flush(&app, agent_id).await;
+        });
     } else {
         tokio::spawn(async move {
             inbox::secretary::on_agent_idle(&app, agent_id).await;
@@ -230,6 +235,15 @@ fn retire_with_error(
     app.emit(db, Some(lease.group_id), EventPayload::LeaseChanged(ended))
 }
 
+fn log_turn_completed(turn: &Turn) {
+    let compacted = bridge::compact::is_compact_turn(turn);
+    let msg = format!(
+        "turn_completed agent_id={} turn_id={} ctx={} compacted={compacted}",
+        turn.agent_id, turn.id, turn.usage.context_used
+    );
+    log_line("compact", &msg);
+}
+
 fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Api<Turn> {
     let now = Clock::now_utc();
     let mut turn = match db.open_turn(lease.id)? {
@@ -343,6 +357,7 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
             let turn = record_turn(db, &agent, &lease, state)?;
             app.emit(db, group, EventPayload::AgentChanged(agent))?;
             if terminal(state) {
+                log_turn_completed(&turn);
                 let flush = matches!(state, TurnState::Completed | TurnState::Cancelled);
                 ready = Some((agent_id, flush));
             }

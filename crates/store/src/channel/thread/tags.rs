@@ -1,7 +1,6 @@
 use crate::{Result, Store};
-use rusqlite::params;
 use std::collections::HashSet;
-use workshop_core::{ChannelId, ThreadSummary};
+use workshop_core::{ChannelId, ProfileTrust, ThreadSummary};
 
 pub const MAX_CHAT_TAGS: usize = 16;
 pub const MAX_CHAT_TAG_CHARS: usize = 32;
@@ -30,11 +29,39 @@ pub fn normalize_chat_tags(tags: &[String]) -> std::result::Result<Vec<String>, 
     Ok(out)
 }
 
+fn matches_chat_profile(
+    profile: Option<&workshop_core::ChatProfileSummary>,
+    contains: impl Fn(&str) -> bool,
+) -> bool {
+    let Some(c) = profile else { return false };
+    c.purpose.as_deref().is_some_and(&contains)
+        || c.kind.map(|k| k.as_str()).is_some_and(&contains)
+        || c.tags.iter().any(|t| contains(t))
+}
+
+fn matches_peer_profile(
+    profile: Option<&workshop_core::PersonProfileSummary>,
+    contains: impl Fn(&str) -> bool,
+) -> bool {
+    let Some(p) = profile else { return false };
+    contains(&p.name)
+        || p.nickname.as_deref().is_some_and(&contains)
+        || contains(&p.handle)
+        || p.role.as_deref().is_some_and(&contains)
+        || p.domains.iter().any(|d| contains(d))
+}
+
 pub(super) fn matches_thread_filter(
     row: &ThreadSummary,
+    chat_type: Option<&str>,
     q: Option<&str>,
     tag: Option<&str>,
 ) -> bool {
+    if let Some(want) = chat_type.map(str::trim).filter(|s| !s.is_empty())
+        && row.chat_type.as_deref() != Some(want)
+    {
+        return false;
+    }
     if let Some(needle) = tag.map(str::trim).filter(|s| !s.is_empty()) {
         let needle = needle.to_lowercase();
         let in_tags = row.tags.iter().any(|t| t.to_lowercase() == needle);
@@ -53,9 +80,8 @@ pub(super) fn matches_thread_filter(
             || row.chat_name.as_deref().is_some_and(contains)
             || row.peer_name.as_deref().is_some_and(contains)
             || row.tags.iter().any(|t| contains(t))
-            || row.peer_profile.as_ref().is_some_and(|p| {
-                contains(&p.name) || contains(&p.handle) || p.domains.iter().any(|d| contains(d))
-            });
+            || matches_chat_profile(row.chat_profile.as_ref(), contains)
+            || matches_peer_profile(row.peer_profile.as_ref(), contains);
         if !hit {
             return false;
         }
@@ -70,15 +96,7 @@ impl Store {
         chat_id: &str,
         tags: &[String],
     ) -> Result<Vec<String>> {
-        let chat = chat_id.trim();
-        let normalized = normalize_chat_tags(tags).map_err(|_| crate::Error::Conflict)?;
-        let encoded = serde_json::to_string(&normalized)?;
-        self.0.execute(
-            "INSERT INTO channel_chats(channel_id,chat_id,tags_json) VALUES(?,?,?)
-             ON CONFLICT(channel_id,chat_id) DO UPDATE SET tags_json=excluded.tags_json",
-            params![channel_id.to_string(), chat, encoded],
-        )?;
-        Ok(normalized)
+        self.set_chat_tags_with_trust(channel_id, chat_id, tags, ProfileTrust::Verified)
     }
 }
 
@@ -131,6 +149,10 @@ mod tests {
             fetched_at: None,
             negative_until: None,
             tags: Vec::new(),
+            chat_kind: None,
+            purpose: None,
+            linked_group_id: None,
+            trust: ProfileTrust::Inferred,
         };
         db.upsert_channel_chat(&chat).unwrap();
         let updated = db
@@ -160,13 +182,16 @@ mod tests {
         .unwrap();
         ensure_chat_tags(&raw).unwrap();
         ensure_chat_tags(&raw).unwrap();
-        let has_col: bool = raw
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_chats') WHERE name='tags_json')",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(has_col);
+        let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_chats') WHERE name=?)";
+        for col in [
+            "tags_json",
+            "chat_kind",
+            "purpose",
+            "linked_group_id",
+            "trust",
+        ] {
+            let has_col: bool = raw.query_row(sql, [col], |r| r.get(0)).unwrap();
+            assert!(has_col, "missing {col}");
+        }
     }
 }

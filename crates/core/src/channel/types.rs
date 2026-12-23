@@ -246,6 +246,26 @@ pub struct ChannelChat {
     pub negative_until: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub chat_kind: Option<ChatKind>,
+    #[serde(default)]
+    pub purpose: Option<String>,
+    #[serde(default)]
+    pub linked_group_id: Option<GroupId>,
+    #[serde(default)]
+    pub trust: ProfileTrust,
+}
+impl ChannelChat {
+    pub fn profile_summary(&self) -> Option<ChatProfileSummary> {
+        let summary = ChatProfileSummary {
+            kind: self.chat_kind,
+            purpose: self.purpose.clone(),
+            tags: self.tags.clone(),
+            linked_group_id: self.linked_group_id,
+            trust: self.trust,
+        };
+        summary.has_metadata().then_some(summary)
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChannelProjection {

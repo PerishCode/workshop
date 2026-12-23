@@ -27,7 +27,7 @@ for line in sys.stdin:
 "#;
 
 const CODEX_MOCK: &str = r#"#!/usr/bin/env python3
-import json, os, pathlib, re, sys
+import json, os, pathlib, re, sys, time
 root = pathlib.Path(os.environ["MOCK_ROOT"])
 name = os.environ.get("WORKSHOP_AGENT_NAME", "")
 turn_no = 0
@@ -53,8 +53,16 @@ for line in sys.stdin:
         log_prompt(text)
         send(id=msg["id"], result={})
         send(method="turn/started", params={"threadId": thread, "turn": {"id": tid}})
+        delay = re.search(r"DELAY_MS:(\d+)", text)
+        if delay:
+            time.sleep(int(delay.group(1)) / 1000.0)
         match = re.search(r"CTX:(\d+)", text)
-        ctx = int(match.group(1)) if match else 120000
+        if match:
+            ctx = int(match.group(1))
+        elif text.lstrip().startswith("/compact"):
+            ctx = 30000
+        else:
+            ctx = 120000
         send(method="thread/tokenUsage/updated", params={
             "threadId": thread,
             "turnId": tid,
@@ -224,8 +232,24 @@ async fn agy_non_leaf_default_compact_is_120k_with_profile_override() {
     assert_eq!(items[0]["compact"].as_str(), Some("240K"), "{items:?}");
 }
 
+async fn wait_started(env: &Env, gid: &str, aid: &str) {
+    let url = format!("{}/groups/{gid}/turns?agent_id={aid}&limit=5", env.api);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let body = env.send(env.client.get(&url), 200).await;
+            let items = body["turns"].as_array().cloned().unwrap_or_default();
+            if items.iter().any(|t| t["state"] == "started") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
-async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
+async fn wave_idle_soft_compact_fires_with_peer_open_task_and_respects_gates() {
     let env = start_daemon(None);
     let idle = env
         .post(
@@ -241,9 +265,23 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
         .await;
     let ig = idle["group"]["id"].as_str().unwrap();
     let il = idle["leader"]["id"].as_str().unwrap();
+    let peer = env
+        .post(
+            &format!("groups/{ig}/agents"),
+            json!({"name": "Peer", "harness": "codex", "model": "gpt-6.2-sol"}),
+            201,
+        )
+        .await;
+    let pid = peer["agent"]["id"].as_str().unwrap();
+    env.post(
+        &format!("groups/{ig}/tasks"),
+        json!({"kind": "implement", "title": "peer task", "summary": "running", "assignee_agent_id": pid}),
+        201,
+    )
+    .await;
     env.post(
         &format!("groups/{ig}/agents/{il}/prompt"),
-        json!({"text": "finish wave CTX:120000"}),
+        json!({"text": "finish wave CTX:80000"}),
         200,
     )
     .await;
@@ -251,23 +289,10 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
     assert_eq!(turns.len(), 2);
     let compact = turns.last().unwrap();
     assert_eq!(compact["source_label"], "auto_compact");
-    assert_eq!(compact["source_ref"], "milestone_wave_idle");
+    assert_eq!(compact["source_ref"], "soft_wave_idle");
     assert!(compact["prompt"].as_str().unwrap().starts_with("/compact "));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let settled = wait_turns(&env, ig, il, 2).await;
-    assert_eq!(settled.len(), 2);
-    let prompts = wait_spawns(&env.root.join("codex_prompts.jsonl"), 2).await;
-    let idle_prompts: Vec<_> = prompts
-        .iter()
-        .filter(|p| p["name"].as_str() == Some("IdleLead"))
-        .collect();
-    assert_eq!(idle_prompts.len(), 2);
-    assert!(
-        idle_prompts[1]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("/compact ")
-    );
+    assert_eq!(wait_turns(&env, ig, il, 2).await.len(), 2);
     let telemetry = env
         .send(
             env.client.get(format!(
@@ -283,18 +308,13 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|c| { c["action"] == "auto_compact" && c["label"] == "milestone_wave_idle" })
+            .any(|c| c["action"] == "auto_compact" && c["label"] == "soft_wave_idle")
     );
 
     let low = env
         .post(
             "groups",
-            json!({
-                "title": "WaveLow",
-                "harness": "codex",
-                "model": "gpt-6.3-astra",
-                "leader_name": "LowLead"
-            }),
+            json!({"title": "WaveLow", "harness": "codex", "model": "gpt-6.3-astra", "leader_name": "LowLead"}),
             201,
         )
         .await;
@@ -302,7 +322,7 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
     let ll = low["leader"]["id"].as_str().unwrap();
     env.post(
         &format!("groups/{lg}/agents/{ll}/prompt"),
-        json!({"text": "borderline CTX:100000"}),
+        json!({"text": "below soft CTX:79999"}),
         200,
     )
     .await;
@@ -313,12 +333,7 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
     let busy = env
         .post(
             "groups",
-            json!({
-                "title": "WaveBusy",
-                "harness": "codex",
-                "model": "gpt-6.3-astra",
-                "leader_name": "BusyLead"
-            }),
+            json!({"title": "WaveBusy", "harness": "codex", "model": "gpt-6.3-astra", "leader_name": "BusyLead"}),
             201,
         )
         .await;
@@ -326,22 +341,95 @@ async fn wave_idle_milestone_compact_triggers_once_and_respects_gates() {
     let bl = busy["leader"]["id"].as_str().unwrap();
     env.post(
         &format!("groups/{bg}/tasks"),
-        json!({
-            "kind": "implement",
-            "title": "active task",
-            "summary": "still running",
-            "assignee_agent_id": bl
-        }),
+        json!({"kind": "implement", "title": "own task", "summary": "active", "assignee_agent_id": bl}),
         201,
     )
     .await;
     env.post(
         &format!("groups/{bg}/agents/{bl}/prompt"),
-        json!({"text": "still busy CTX:120000"}),
+        json!({"text": "own open CTX:95000"}),
         200,
     )
     .await;
     wait_turns(&env, bg, bl, 1).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(wait_turns(&env, bg, bl, 1).await.len(), 1);
+}
+
+#[tokio::test]
+async fn hard_ceiling_compact_runs_before_pending_inbox_and_respects_cooldown() {
+    let env = start_daemon(None);
+    let created = env
+        .post(
+            "groups",
+            json!({"title": "HardCompact", "harness": "codex", "model": "gpt-6.3-astra", "leader_name": "HardLead"}),
+            201,
+        )
+        .await;
+    let gid = created["group"]["id"].as_str().unwrap();
+    let lid = created["leader"]["id"].as_str().unwrap();
+    env.post(
+        &format!("groups/{gid}/tasks"),
+        json!({"kind": "implement", "title": "open leader task", "summary": "busy", "assignee_agent_id": lid}),
+        201,
+    )
+    .await;
+    env.post(
+        &format!("groups/{gid}/agents/{lid}/prompt"),
+        json!({"text": "work CTX:110000 DELAY_MS:300"}),
+        200,
+    )
+    .await;
+    wait_started(&env, gid, lid).await;
+    env.post(
+        &format!("groups/{gid}/posts"),
+        json!({"author_label": "Operator", "body": "queued followup CTX:150000", "mentions": ["HardLead"], "wake": true}),
+        201,
+    )
+    .await;
+    let turns = wait_turns(&env, gid, lid, 3).await;
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[1]["source_label"], "auto_compact");
+    assert_eq!(turns[1]["source_ref"], "hard_ceiling");
+    assert!(
+        turns[2]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("queued followup")
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(wait_turns(&env, gid, lid, 3).await.len(), 3);
+
+    let leaf = env
+        .post(
+            &format!("groups/{gid}/agents"),
+            json!({"name": "HardLeaf", "harness": "codex", "model": "gpt-6.2-sol"}),
+            201,
+        )
+        .await;
+    let wid = leaf["agent"]["id"].as_str().unwrap();
+    env.post(
+        &format!("groups/{gid}/agents/{wid}/prompt"),
+        json!({"text": "leaf work CTX:180000 DELAY_MS:300"}),
+        200,
+    )
+    .await;
+    wait_started(&env, gid, wid).await;
+    env.post(
+        &format!("groups/{gid}/posts"),
+        json!({"author_label": "Operator", "body": "leaf followup CTX:190000", "mentions": ["HardLeaf"], "wake": true}),
+        201,
+    )
+    .await;
+    let wturns = wait_turns(&env, gid, wid, 3).await;
+    assert_eq!(wturns.len(), 3);
+    assert_eq!(wturns[1]["source_ref"], "hard_ceiling");
+    assert!(
+        wturns[2]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("leaf followup")
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(wait_turns(&env, gid, wid, 3).await.len(), 3);
 }

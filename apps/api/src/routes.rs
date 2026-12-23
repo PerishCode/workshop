@@ -58,11 +58,15 @@ pub fn router(app: App) -> Router {
         .route("/quota/refresh", post(dashboard::refresh))
         .route("/quota/snapshots", get(dashboard::quota::history))
         .merge(dashboard::telemetry::router())
-        .route("/people", get(project::people::list))
+        .route(
+            "/people",
+            get(project::people::list).post(project::people::create),
+        )
         .route(
             "/people/{key}",
             get(project::people::show)
                 .put(project::people::put)
+                .patch(project::people::put)
                 .delete(project::people::remove),
         )
         .route("/templates", get(template::list).post(template::create))

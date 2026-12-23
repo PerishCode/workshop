@@ -1,9 +1,9 @@
 <script lang="ts">
 import type { Channelthreaditem, Group } from "@workshop/client";
-import { Button, Card, Console, Fold, Icon, Line, Note, Prose, Segment, Stack, Tag, Text } from "@workshop/components";
+import { Button, Card, Fold, Icon, Line, Prose, Stack, Tag, Text } from "@workshop/components";
 import { datetime } from "../../lib/format";
 import * as mirror from "../mirror";
-import type { Foldedentry, Viewmode } from "../mirror";
+import type { Foldedentry } from "../mirror";
 import {
   actorkind,
   delegatedby,
@@ -22,31 +22,25 @@ let {
   entries = [],
   groups = [],
   focusedid = "",
-  viewmode = "rendered",
-  itemmodes = {},
+  hasolder = false,
+  retentiondays = 14,
   showephemeral = false,
   onselect,
-  oninspect,
-  onmode,
+  oninspectraw,
   ontoggleephemeral,
   opengroup,
 }: {
   entries?: Foldedentry[];
   groups?: Group[];
   focusedid?: string;
-  viewmode?: Viewmode;
-  itemmodes?: Record<string, Viewmode>;
+  hasolder?: boolean;
+  retentiondays?: number;
   showephemeral?: boolean;
   onselect?: (id: string) => void;
-  oninspect?: (id: string) => void;
-  onmode?: (id: string, next: string) => void;
+  oninspectraw?: (id: string) => void;
   ontoggleephemeral?: () => void;
   opengroup?: (id: string) => void;
 } = $props();
-
-function modefor(id: string): Viewmode {
-  return itemmodes[id] ?? viewmode;
-}
 
 function markfor(item: Channelthreaditem) {
   if (item.kind === "outbound") return actorkind(item) === "user" ? ("warn" as const) : ("accent" as const);
@@ -68,17 +62,6 @@ function markfor(item: Channelthreaditem) {
     </Line>
     <Text kind="muted">{mirror.itemtext(stage)}</Text>
   </Stack>
-{/snippet}
-
-{#snippet rawblock(item: Channelthreaditem)}
-  {@const raw = mirror.itemraw(item)}
-  {#if !raw.parsed}
-    <Note tone="warn">Raw payload is unparseable or missing; showing unmodified text.</Note>
-  {/if}
-  {#if raw.truncated}
-    <Note tone="warn">Payload truncated at storage cap (64 KB).</Note>
-  {/if}
-  <Console output={raw.text} label="Raw JSON" compact />
 {/snippet}
 
 {#snippet stagefold(entry: Foldedentry)}
@@ -103,11 +86,7 @@ function markfor(item: Channelthreaditem) {
 
 {#snippet entrybody(entry: Foldedentry)}
   {@render secretcapsules(entry.item)}
-  {#if modefor(entry.item.id) === "raw"}
-    {@render rawblock(entry.item)}
-  {:else}
-    <Prose text={mirror.itemtext(entry.item)} />
-  {/if}
+  <Prose text={mirror.itemtext(entry.item)} />
   {#if entry.stages > 1}
     {@render stagefold(entry)}
   {/if}
@@ -135,14 +114,7 @@ function markfor(item: Channelthreaditem) {
         <Text kind="mono">{item.source_ref}</Text>
       {/if}
     </Line>
-    <Line flow="fold" gap="0.3rem">
-      <Segment
-        label={`Mode for ${item.id}`}
-        options={mirror.modeoptions}
-        bind:value={() => modefor(item.id), (next) => onmode?.(item.id, next)}
-      />
-      <Button size="sm" label="Inspect" onclick={() => oninspect?.(item.id)} />
-    </Line>
+    <Button size="sm" kind="ghost" label="查看原始报文" onclick={() => oninspectraw?.(item.id)} />
   </Line>
 {/snippet}
 
@@ -152,17 +124,14 @@ function markfor(item: Channelthreaditem) {
     tone="danger"
     mark="danger"
     active={focusedid === entry.item.id}
-    label={`Inspect security alert ${entry.item.id}`}
-    onclick={() => oninspect?.(entry.item.id)}
+    label={`查看安全告警 ${entry.item.event_kind ?? "alert"}`}
+    onclick={() => oninspectraw?.(entry.item.id)}
   >
     <Stack gap="0.35rem">
       {@render securitytop(entry.item)}
       <Text>{entry.item.summary ?? entry.item.excerpt_redacted ?? "Blocked by security policy."}</Text>
       {#if entry.item.excerpt_redacted}
         <Text kind="mono">{entry.item.excerpt_redacted}</Text>
-      {/if}
-      {#if modefor(entry.item.id) === "raw"}
-        <Console output={mirror.itemraw(entry.item).text} label="Security raw JSON" compact />
       {/if}
     </Stack>
   </Card>
@@ -255,9 +224,9 @@ function markfor(item: Channelthreaditem) {
       {@render livefold(item)}
       <Button
         size="sm"
-        kind="secondary"
-        label={modefor(item.id) === "raw" ? "Rendered" : "Raw"}
-        onclick={() => onmode?.(item.id, modefor(item.id) === "raw" ? "rendered" : "raw")}
+        kind="ghost"
+        label="查看原始报文"
+        onclick={(event) => (event.stopPropagation(), oninspectraw?.(item.id))}
       />
     </Line>
   </Line>
@@ -280,7 +249,7 @@ function markfor(item: Channelthreaditem) {
     compact
     active={focusedid === entry.item.id}
     mark={markfor(entry.item)}
-    label={`Select message ${entry.item.id}`}
+    label="选择消息"
     onclick={() => onselect?.(entry.item.id)}
   >
     <Stack gap="0.4rem">
@@ -292,6 +261,9 @@ function markfor(item: Channelthreaditem) {
 {/snippet}
 
 <Stack gap="0.5rem">
+  {#if !hasolder}
+    <Text kind="muted">已到顶 · 历史消息保留最近 {retentiondays} 天</Text>
+  {/if}
   {#if ontoggleephemeral}
     <Line flow="fold" justify="space-between" gap="0.4rem">
       <Text kind="muted">Include temporary 'in progress' status cards in the timeline</Text>

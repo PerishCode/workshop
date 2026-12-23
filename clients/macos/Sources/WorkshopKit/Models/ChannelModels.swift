@@ -177,3 +177,12 @@ public struct ChannelDispatchLink: Codable, Sendable, Identifiable, Equatable {
         self.createdAt = createdAt
     }
 }
+
+public enum ChannelPanel: String, CaseIterable, Identifiable, Sendable {
+    case direct
+    case group
+
+    public var id: String { rawValue }
+    public var chatType: String { self == .direct ? "p2p" : "group" }
+    public var label: String { self == .direct ? "账号" : "群聊" }
+}

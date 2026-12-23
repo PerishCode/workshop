@@ -7,31 +7,21 @@ import type {
   Channelthread,
   Channelthreadpage,
   Channelthreadspage,
+  Chatprofile,
+  Chatprofilepatch,
   Group,
+  Personprofile,
+  Personupsert,
 } from "@workshop/client";
-import {
-  Button,
-  Card,
-  Empty,
-  Field,
-  Icon,
-  Line,
-  Note,
-  Pane,
-  Segment,
-  Split,
-  Stack,
-  Tag,
-  Text,
-} from "@workshop/components";
+import { Button, Card, Empty, Line, Note, Pane, Split, Stack, Tag, Text, Thread } from "@workshop/components";
 import type { Store } from "../lib/store";
 import * as mirror from "./mirror";
-import type { Threadfilter, Viewmode } from "./mirror";
+import type { Chattype } from "./mirror";
 import Inspector from "./pane/Inspector.svelte";
 import Timeline from "./pane/Timeline.svelte";
 import Threadfilters from "./pane/Threadfilters.svelte";
-import { actorkind, isuserthread, livelabel, livestatus, profilepill, profiletitle } from "./pane/status";
-import { loadrules, loadthread, loadthreads, setthreadtags, togglethreadmute } from "./service";
+import { loadrules, loadthread, loadthreads, savepersonprofile, savethreadprofile, togglethreadmute } from "./service";
+
 let {
   store,
   channels = [],
@@ -41,9 +31,8 @@ let {
   initialchannel,
   initialthreads,
   initialpage,
-  initialfilter = "all",
-  initialmode = "rendered",
-  initialopen = true,
+  initialpanel = "p2p",
+  initialopen = false,
   refreshkey = 0,
   ontoggle,
   opengroup,
@@ -57,42 +46,40 @@ let {
   initialchannel?: string;
   initialthreads?: Channelthreadspage;
   initialpage?: Channelthreadpage;
-  initialfilter?: Threadfilter;
-  initialmode?: Viewmode;
+  initialpanel?: Chattype;
   initialopen?: boolean;
   refreshkey?: number;
   ontoggle?: (channel: Channelmetric) => void;
   opengroup?: (id: string) => void;
   onrules?: (channelid: string, rules: Channelrule[]) => void;
 } = $props();
+
 let channelid = $state("");
-let chosenfilter = $state<Threadfilter | null>(null);
-let chosenmode = $state<Viewmode | null>(null);
+let chosenpanel = $state<Chattype | null>(null);
 let chosendrawer = $state<boolean | null>(null);
-let filter = $derived<Threadfilter>(chosenfilter ?? initialfilter);
-let viewmode = $derived<Viewmode>(chosenmode ?? initialmode);
+let panel = $derived<Chattype>(chosenpanel ?? initialpanel);
 let draweropen = $derived<boolean>(chosendrawer ?? initialopen);
 let selectedchat = $state("");
 let selecteditem = $state("");
+let rawopen = $state(false);
 let showephemeral = $state(false);
-let seenuserchats = $state<Record<string, true>>({});
-let itemmodes = $state<Record<string, Viewmode>>({});
 let threadsdata = $state.raw<Channelthreadspage | null>(null);
 let pagedata = $state.raw<Channelthreadpage | null>(null);
 let localrules = $state<Record<string, Channelrule[]>>({});
 let loadinglist = $state(false);
 let loadingpage = $state(false);
 let mutebusy = $state(false);
+let profilesaving = $state(false);
+let profileerr = $state("");
 let listmsg = $state("");
 let pagemsg = $state("");
 let threadquery = $state("");
-let activetag = $state("");
-let newtag = $state("");
-let tagbusy = $state(false);
 let listseq = 0;
 let pageseq = 0;
-let activeid = $derived(channelid || initialchannel || channels[0]?.id || "");
-let activechannel = $derived(channels.find((row) => row.id === activeid) ?? channels[0]);
+
+let defaultchannel = $derived(channels.find((row) => (row.funnel?.ingress_total ?? 0) > 0) ?? channels[0]);
+let activeid = $derived(channelid || initialchannel || defaultchannel?.id || "");
+let activechannel = $derived(channels.find((row) => row.id === activeid) ?? defaultchannel);
 let paused = $derived(activechannel?.status === "paused");
 let activerules = $derived(localrules[activeid] ?? rulesmap[activeid] ?? []);
 let channeloptions = $derived(channels.map((row) => ({ value: row.id, label: row.name })));
@@ -100,26 +87,19 @@ let threadspage = $derived(
   threadsdata ?? initialthreads ?? (!store?.api && activeid ? mirror.demothreads(activeid) : null),
 );
 let allthreads = $derived(threadspage?.threads ?? []);
+let counts = $derived(mirror.panelcounts(allthreads));
+let visiblethreads = $derived(mirror.filterpanel(allthreads, panel, threadquery));
 let activechat = $derived(
-  selectedchat ||
-    initialpage?.chat_id ||
-    (filter === "user" ? "" : mirror.filterthreads(allthreads, filter)[0]?.chat_id) ||
-    allthreads[0]?.chat_id ||
-    "",
+  selectedchat || initialpage?.chat_id || visiblethreads[0]?.chat_id || allthreads[0]?.chat_id || "",
 );
 let activethread = $derived(allthreads.find((row) => row.chat_id === activechat) ?? null);
+let activekind = $derived<Chattype>(activethread ? mirror.threadchattype(activethread) : panel);
+let activetitle = $derived(activethread ? mirror.threadtitle(activethread) : activechat || "会话");
+let activenick = $derived(activethread ? mirror.threadnickname(activethread) : null);
 let muted = $derived(Boolean(activethread?.muted || (activechat && mirror.findmuterule(activerules, activechat))));
 let currentpage = $derived(
   pagedata ?? initialpage ?? (!store?.api && activeid && activechat ? mirror.demothread(activeid, activechat) : null),
 );
-let userchats = $derived.by(() => {
-  const next = new Set(Object.keys(seenuserchats));
-  const hasuser = (currentpage?.items ?? []).some((item) => item.kind === "outbound" && actorkind(item) === "user");
-  if (activechat && hasuser) next.add(activechat);
-  return next;
-});
-let counts = $derived(mirror.filtercounts(allthreads, userchats));
-let visiblethreads = $derived(mirror.filterthreads(allthreads, filter, userchats, threadquery, activetag));
 let timeline = $derived(
   mirror.foldtimeline(
     currentpage?.items ?? [],
@@ -130,28 +110,33 @@ let timeline = $derived(
 );
 let focusedentry = $derived(timeline.find((entry) => entry.item.id === selecteditem) ?? null);
 let focuseditem = $derived(focusedentry?.item ?? null);
-let activesender = $derived(
-  focuseditem?.sender_profile ?? timeline.find((entry) => entry.item.sender_profile)?.item.sender_profile ?? null,
-);
 let focusedraw = $derived(focuseditem ? mirror.itemraw(focuseditem) : null);
-let envelope = $derived(focuseditem ? mirror.rawenvelope(focuseditem) : []);
+
+function patchthread(chatid: string, patch: Partial<Channelthread>) {
+  const base = threadspage;
+  if (!base) return;
+  const threads = base.threads.map((row) => (row.chat_id === chatid ? { ...row, ...patch } : row));
+  threadsdata = { ...base, threads };
+}
+
 async function fetchthreads(id: string, cursor?: string, mode: "init" | "more" = "init") {
   if (!id) return;
   const ticket = ++listseq;
   loadinglist = true;
   listmsg = "";
+  const query = threadquery.trim();
   const result = await loadthreads(store, id, {
-    limit: 50,
+    limit: 40,
     cursor,
-    q: threadquery || undefined,
-    tag: activetag || undefined,
+    chat_type: query ? panel : undefined,
+    q: query || undefined,
   });
   if (ticket !== listseq) return;
   loadinglist = false;
   if (result.message) listmsg = result.message;
   const prev = threadsdata;
   const threads =
-    mode === "more" && prev ? mirror.mergethreads(prev.threads, result.page.threads) : result.page.threads;
+    prev && (mode === "more" || query) ? mirror.mergethreads(prev.threads, result.page.threads) : result.page.threads;
   threadsdata = { ...result.page, threads };
   if (store?.api && !(id in rulesmap) && !(id in localrules)) {
     const found = await loadrules(store, id);
@@ -161,41 +146,20 @@ async function fetchthreads(id: string, cursor?: string, mode: "init" | "more" =
     }
   }
 }
-async function updateTags(tags: string[]) {
-  if (!activethread || tagbusy) return;
-  const previous = activethread.tags ?? [];
-  const next = [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))];
-  if (next.join("\n") === previous.join("\n")) return;
-  tagbusy = true;
-  const saved = await setthreadtags(store, activeid, activethread.chat_id, next);
-  tagbusy = false;
-  const result = saved ?? previous;
-  if (!saved) return;
-  const updated = threadsdata?.threads.map((row) => (row.chat_id === activechat ? { ...row, tags: result } : row));
-  if (threadsdata && updated) threadsdata = { ...threadsdata, threads: updated };
-}
-function addtag() {
-  const value = newtag.trim();
-  if (!value) return;
-  newtag = "";
-  void updateTags([...(activethread?.tags ?? []), value]);
-}
-function removetag(tag: string) {
-  void updateTags((activethread?.tags ?? []).filter((value) => value !== tag));
-}
+
 $effect(() => {
-  const query = threadquery;
-  const tag = activetag;
+  void threadquery;
+  void panel;
   if (!activeid || initialthreads) return;
   const timer = setTimeout(() => void fetchthreads(activeid), 200);
   return () => clearTimeout(timer);
 });
+
 async function fetchthread(
   id: string,
   chat: string,
   threadid?: string,
   cursor?: string,
-  order: "asc" | "desc" = "asc",
   mode: "init" | "older" | "more" = "init",
 ) {
   if (!id || !chat) return;
@@ -205,17 +169,14 @@ async function fetchthread(
   const result = await loadthread(store, id, chat, {
     thread_id: threadid,
     limit: 50,
-    cursor,
-    order,
+    before: mode === "older" ? cursor : undefined,
+    after: mode === "more" ? cursor : undefined,
     include_ephemeral: showephemeral,
   });
   if (ticket !== pageseq) return;
   loadingpage = false;
   if (result.message) pagemsg = result.message;
   if (!result.page) return;
-  if (result.page.items.some((item) => item.kind === "outbound" && actorkind(item) === "user")) {
-    seenuserchats = { ...seenuserchats, [chat]: true };
-  }
   if (mode === "init" || !pagedata) {
     pagedata = result.page;
     return;
@@ -231,13 +192,17 @@ async function fetchthread(
     next_cursor: mode === "older" ? pagedata.next_cursor : result.page.next_cursor,
     prev_cursor: mode === "more" ? pagedata.prev_cursor : result.page.prev_cursor,
     has_more: mode === "older" ? pagedata.has_more : result.page.has_more,
+    has_older: result.page.has_older ?? Boolean(result.page.prev_cursor),
+    retention_days: result.page.retention_days ?? pagedata.retention_days ?? 14,
   };
 }
+
 function toggleephemeral() {
   showephemeral = !showephemeral;
   pagedata = null;
   if (activeid && activechat) void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined);
 }
+
 async function togglemute() {
   if (!activeid || !activechat || mutebusy) return;
   mutebusy = true;
@@ -246,127 +211,176 @@ async function togglemute() {
   if (!result) return;
   localrules = { ...localrules, [activeid]: result.rules };
   onrules?.(activeid, result.rules);
-  if (!threadsdata) return;
-  const updated = threadsdata.threads.map((row) =>
-    row.chat_id === activechat ? { ...row, muted: result.muted } : row,
-  );
-  threadsdata = { ...threadsdata, threads: updated };
+  patchthread(activechat, { muted: result.muted });
 }
+
+async function saveperson(payload: Personupsert) {
+  if (!activechat || profilesaving) return;
+  const prev = activethread?.peer_profile ?? currentpage?.peer_profile ?? null;
+  const prevname = activethread?.peer_name;
+  const optimistic: Personprofile = {
+    handle: payload.handle ?? prev?.handle ?? "contact",
+    name: payload.name ?? prev?.name ?? activetitle,
+    nickname: payload.clear_nickname ? null : (payload.nickname ?? null),
+    pronoun: payload.pronoun ?? null,
+    role: payload.role ?? null,
+    domains: payload.domains ?? [],
+    collaboration_scope: payload.collaboration_scope ?? null,
+    feishu_open_id: payload.feishu_open_id ?? prev?.feishu_open_id ?? null,
+    feishu_p2p_chat_id: payload.feishu_p2p_chat_id ?? prev?.feishu_p2p_chat_id ?? activechat,
+    trust: "verified",
+  };
+  profilesaving = true;
+  profileerr = "";
+  patchthread(activechat, { peer_profile: optimistic, peer_name: optimistic.name });
+  const result = await savepersonprofile(store, payload);
+  profilesaving = false;
+  if (!result.profile) {
+    patchthread(activechat, { peer_profile: prev, peer_name: prevname });
+    profileerr = result.error ?? "保存联系人档案失败。";
+    return;
+  }
+  patchthread(activechat, { peer_profile: result.profile, peer_name: result.profile.name });
+}
+
+async function savechat(payload: Chatprofilepatch) {
+  if (!activeid || !activechat || profilesaving) return;
+  const prev = activethread?.chat_profile ?? currentpage?.chat_profile ?? null;
+  const prevtags = activethread?.tags;
+  const optimistic: Chatprofile = {
+    kind: payload.kind ?? null,
+    purpose: payload.purpose ?? null,
+    tags: payload.tags ?? [],
+    linked_group_id: payload.linked_group_id ?? null,
+    trust: "verified",
+  };
+  profilesaving = true;
+  profileerr = "";
+  patchthread(activechat, { chat_profile: optimistic, tags: optimistic.tags });
+  const result = await savethreadprofile(store, activeid, activechat, payload);
+  profilesaving = false;
+  if (!result.profile) {
+    patchthread(activechat, { chat_profile: prev, tags: prevtags });
+    profileerr = result.error ?? "保存群聊档案失败。";
+    return;
+  }
+  patchthread(activechat, { chat_profile: result.profile, tags: result.profile.tags ?? [] });
+}
+
+function opendrawer(raw = false) {
+  rawopen = raw;
+  chosendrawer = true;
+}
+
+function inspectraw(id: string) {
+  selecteditem = id;
+  rawopen = true;
+  chosendrawer = true;
+}
+
+function selectchat(chatid: string) {
+  selectedchat = chatid;
+  selecteditem = "";
+  rawopen = false;
+  profileerr = "";
+  pagedata = null;
+}
+
 function loadbound(mode: "older" | "more") {
   const cursor = mode === "older" ? currentpage?.prev_cursor : currentpage?.next_cursor;
   if (!cursor) return;
-  const order = mode === "older" ? "desc" : "asc";
-  void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined, cursor, order, mode);
+  void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined, cursor, mode);
 }
+
 $effect(() => {
   void refreshkey;
   if (initialpage || !activeid || !activechat) return;
   void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined);
 });
 </script>
-{#snippet threadtags(thread: Channelthread)}
-  {@const count = thread.message_count ?? thread.msg_count}
-  <Line flow="fold" gap="0.25rem">
-    {#if count !== undefined}
-      <Tag>{count} msgs</Tag>
+
+{#snippet rowhead(title: string, nick: string | null)}
+  <Line gap="0.25rem">
+    <Text kind="heading" as="span" clamp>{title}</Text>
+    {#if nick}
+      <Text kind="muted" as="span" nowrap>· {nick}</Text>
     {/if}
-    {#if isuserthread(thread, userchats)}
-      <Tag tone="warn" dot>{(thread.user_actor_count ?? 0) > 0 ? `${thread.user_actor_count} user` : "User"}</Tag>
-    {/if}
-    {#if (thread.security_event_count ?? 0) > 0}
-      <Tag tone="danger">{thread.security_event_count} blocked</Tag>
-    {/if}
-    {#if thread.max_risk_severity && thread.max_risk_severity !== "none"}
-      <Tag tone={mirror.severitytone(thread.max_risk_severity)}>{thread.max_risk_severity}</Tag>
-    {/if}
-    {#if thread.quarantined}
-      <Tag tone="warn">Quarantined</Tag>
-    {/if}
-    {#if thread.muted}
-      <Tag tone="neutral">Muted</Tag>
-    {/if}
-    {#each thread.tags ?? [] as tag (tag)}
-      <Button
-        size="sm"
-        kind={activetag === tag ? "primary" : "secondary"}
-        label={`#${tag}`}
-        onclick={(event) => (event.stopPropagation(), (activetag = activetag === tag ? "" : tag))}
-      />
-    {/each}
   </Line>
 {/snippet}
-{#snippet threadheading(thread: Channelthread, pill: string | null)}
-  {#if pill}
-    <Line flow="fold" gap="0.3rem">
-      <Icon name={mirror.threadicon(thread)} size={15} />
-      <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
-      <Tag tone="neutral" title={profiletitle(thread.peer_profile) ?? undefined}>{pill}</Tag>
-    </Line>
-  {:else}
-    <Line flow="fold" gap="0.3rem">
-      <Icon name={mirror.threadicon(thread)} size={15} />
-      <Text kind="heading" as="span">{mirror.threadtitle(thread)}</Text>
-    </Line>
-  {/if}
+
+{#snippet rowtail(thread: Channelthread)}
+  {@const status = mirror.threadstatus(thread)}
+  {@const stamp = mirror.compacttime(thread.last_at)}
+  <Line gap="0.25rem" shrink={false}>
+    <Tag tone={status.tone} icon={status.icon} title={status.label} />
+    {#if stamp}
+      <Text kind="muted" as="span" nowrap>{stamp}</Text>
+    {/if}
+  </Line>
 {/snippet}
+
 {#snippet threadrow(thread: Channelthread)}
-  {@const live = livestatus(thread)}
-  {@const pill = profilepill(thread.peer_profile)}
+  {@const status = mirror.threadstatus(thread)}
+  {@const title = mirror.threadtitle(thread)}
+  {@const nick = mirror.threadnickname(thread)}
   <Card
     compact
     active={thread.chat_id === activechat}
-    mark={mirror.severitytone(thread.max_risk_severity)}
-    label={`Open thread ${mirror.threadtitle(thread)}`}
-    onclick={() => ((selectedchat = thread.chat_id), (selecteditem = ""), (pagedata = null))}
+    mark={status.tone}
+    label={`打开会话 ${title}`}
+    onclick={() => selectchat(thread.chat_id)}
   >
-    <Line flow="fold" justify="space-between" gap="0.3rem">
-      {@render threadheading(thread, pill)}
-      {#if live}
-        <Tag tone="accent" dot pulse>{livelabel(live)}</Tag>
-      {/if}
+    <Line justify="space-between" gap="0.4rem">
+      {@render rowhead(title, nick)}
+      {@render rowtail(thread)}
     </Line>
-    <Text kind="muted">{mirror.threadsubtitle(thread)}</Text>
-    {#if thread.last_preview}
-      <Text kind="muted">{thread.last_preview}</Text>
-    {/if}
-    {@render threadtags(thread)}
   </Card>
 {/snippet}
+
 {#snippet threadlist()}
-  <Stack gap="0.4rem">
+  <Stack gap="0.35rem">
     {#each visiblethreads as thread (`${thread.chat_id}::${thread.thread_id ?? ""}`)}
       {@render threadrow(thread)}
     {/each}
   </Stack>
 {/snippet}
+
+{#snippet sidehead()}
+  <Threadfilters
+    {channeloptions}
+    {activeid}
+    bind:query={threadquery}
+    {panel}
+    {counts}
+    onpanel={(next) => {
+      chosenpanel = next;
+      selectedchat = selecteditem = profileerr = "";
+      rawopen = false;
+      pagedata = null;
+    }}
+    onchannel={(next) => {
+      channelid = next;
+      selectedchat = selecteditem = profileerr = "";
+      rawopen = false;
+      threadsdata = pagedata = null;
+    }}
+  />
+{/snippet}
+
 {#snippet sidepane()}
-  <Pane label="Channel threads" skin="panel">
-    <Threadfilters
-      {channeloptions}
-      {activeid}
-      bind:query={threadquery}
-      bind:tag={activetag}
-      {filter}
-      {counts}
-      onfilter={(next) => (chosenfilter = next)}
-      onchannel={(next) => {
-        channelid = next;
-        selectedchat = selecteditem = activetag = "";
-        threadsdata = pagedata = null;
-      }}
-    />
+  <Pane label="会话列表" skin="panel" head={sidehead}>
     {#if listmsg}
       <Note tone="warn">{listmsg}</Note>
     {/if}
     {#if visiblethreads.length}
       {@render threadlist()}
     {:else}
-      <Empty icon="channel" title="No matching threads" hint="Try switching the filter pill or refreshing." />
+      <Empty icon="channel" title="暂无匹配会话" hint="请切换账号/群聊分组或调整搜索关键词。" />
     {/if}
     {#if threadspage?.has_more && threadspage.next_cursor}
       <Button
         size="sm"
-        label="Load more"
+        label="加载更多"
         busy={loadinglist}
         onclick={() => void fetchthreads(activeid, threadspage.next_cursor ?? undefined, "more")}
       />
@@ -374,118 +388,102 @@ $effect(() => {
     {#if threadspage?.prev_cursor}
       <Button
         size="sm"
-        label="Previous"
+        label="上一页"
         busy={loadinglist}
         onclick={() => void fetchthreads(activeid, threadspage.prev_cursor ?? undefined, "init")}
       />
     {/if}
   </Pane>
 {/snippet}
-{#snippet centertitle()}
-  {@const pill = profilepill(activethread?.peer_profile)}
-  <Line flow="fold" gap="0.35rem">
-    <Text kind="heading" as="span">{activethread ? mirror.threadtitle(activethread) : activechat || "Timeline"}</Text>
-    {#if pill}
-      <Tag tone="neutral" title={profiletitle(activethread?.peer_profile) ?? undefined}>{pill}</Tag>
-    {/if}
-    {#if muted}
-      <Tag tone="warn">Muted</Tag>
-    {/if}
-    {#if activethread?.quarantined}
-      <Tag tone="warn">Quarantined</Tag>
-    {/if}
-    {#each activethread?.tags ?? [] as tag (tag)}
-      <Button size="sm" kind="secondary" label={`#${tag} ×`} disabled={tagbusy} onclick={() => removetag(tag)} />
-    {/each}
-    {#if activethread}
-      <Field label="+ Tag" placeholder="Enter tag" bind:value={newtag} />
-      <Button size="sm" kind="secondary" label="Add" disabled={!newtag.trim() || tagbusy} onclick={addtag} />
-    {/if}
-  </Line>
-{/snippet}
-{#snippet centermeta()}
-  <Stack gap="0.15rem">
-    {@render centertitle()}
-    {#if activechat}
-      <Text kind="mono">{activethread ? mirror.threadsubtitle(activethread) : activechat}</Text>
-    {/if}
-  </Stack>
-{/snippet}
-{#snippet centeractions()}
-  <Line flow="fold" gap="0.35rem">
-    <Segment
-      label="Thread view mode"
-      options={mirror.modeoptions}
-      bind:value={() => viewmode, (next) => (chosenmode = next as Viewmode)}
-    />
+
+{#snippet centerhead()}
+  <Line justify="space-between" gap="0.5rem">
+    <Line gap="0.35rem">
+      <Button
+        size="sm"
+        kind="ghost"
+        label={activenick ? `${activetitle} · ${activenick}` : activetitle}
+        onclick={() => opendrawer(false)}
+      />
+      {#if muted}
+        <Tag tone="warn">已暂停</Tag>
+      {/if}
+    </Line>
     <Button
       size="sm"
       icon="panel"
-      label={draweropen ? "Hide Inspector" : "Inspector"}
-      onclick={() => (chosendrawer = !draweropen)}
+      label="档案"
+      expanded={draweropen}
+      onclick={() => ((chosendrawer = !draweropen), draweropen ? (rawopen = false) : undefined)}
     />
   </Line>
 {/snippet}
-{#snippet centerhead()}
-  <Line flow="fold" justify="space-between" gap="0.5rem">
-    {@render centermeta()}
-    {@render centeractions()}
-  </Line>
+
+{#snippet timelinebody()}
+  <Timeline
+    entries={timeline}
+    {groups}
+    focusedid={focuseditem?.id ?? ""}
+    hasolder={Boolean(currentpage?.has_older ?? currentpage?.prev_cursor)}
+    retentiondays={currentpage?.retention_days ?? 14}
+    {showephemeral}
+    onselect={(id) => (selecteditem = id)}
+    oninspectraw={inspectraw}
+    ontoggleephemeral={toggleephemeral}
+    {opengroup}
+  />
 {/snippet}
+
 {#snippet centerpane()}
-  <Pane label="Conversation timeline" skin="ground" head={centerhead}>
+  <Pane label="会话时间线" skin="ground" head={centerhead}>
     {#if pagemsg}
       <Note tone="warn">{pagemsg}</Note>
     {/if}
-    {#if currentpage?.prev_cursor}
-      <Button size="sm" label="Load older" busy={loadingpage} onclick={() => loadbound("older")} />
-    {/if}
     {#if timeline.length}
-      <Timeline
-        entries={timeline}
-        {groups}
-        focusedid={focuseditem?.id ?? ""}
-        {viewmode}
-        {itemmodes}
-        {showephemeral}
-        onselect={(id) => (selecteditem = id)}
-        oninspect={(id) => ((selecteditem = id), (chosendrawer = true))}
-        onmode={(id, next) => (itemmodes = { ...itemmodes, [id]: next as Viewmode })}
-        ontoggleephemeral={toggleephemeral}
-        {opengroup}
+      <Thread
+        key={`${activeid}:${activechat}:${activethread?.thread_id ?? ""}`}
+        hasolder={Boolean((currentpage?.has_older ?? currentpage?.prev_cursor) && currentpage?.prev_cursor)}
+        loadingolder={loadingpage}
+        olderlabel="加载更早消息"
+        onolder={() => loadbound("older")}
+        children={timelinebody}
       />
     {:else}
-      <Empty
-        icon="channel"
-        title="No messages in thread"
-        hint="Select another thread or refresh to inspect new events."
-      />
+      <Empty icon="channel" title="暂无消息" hint="请选择其他会话或刷新查看最新事件。" />
     {/if}
     {#if currentpage?.has_more && currentpage.next_cursor}
-      <Button size="sm" label="Load more" busy={loadingpage} onclick={() => loadbound("more")} />
+      <Button size="sm" label="加载更多消息" busy={loadingpage} onclick={() => loadbound("more")} />
     {/if}
   </Pane>
 {/snippet}
+
 {#snippet inspectorpane()}
   <Inspector
     channel={activechannel}
     {groups}
     {activechat}
+    chattype={activekind}
+    title={activetitle}
+    peeropen={activethread?.peer_open_id ?? ""}
     {paused}
     {muted}
     {busyid}
     {mutebusy}
-    {envelope}
-    {focuseditem}
+    saving={profilesaving}
+    {profileerr}
+    {rawopen}
     {focusedraw}
-    peerprofile={activethread?.peer_profile ?? null}
-    senderprofile={activesender}
-    sealedsecrets={focuseditem?.sealed_secrets ?? []}
+    peerprofile={activethread?.peer_profile ?? currentpage?.peer_profile ?? null}
+    chatprofile={activethread?.chat_profile ?? currentpage?.chat_profile ?? null}
     {ontoggle}
     onmute={() => void togglemute()}
-    {opengroup}
+    onclose={() => ((chosendrawer = false), (rawopen = false))}
+    oncloseraw={() => (rawopen = false)}
+    onsaveperson={(payload) => void saveperson(payload)}
+    onsavechat={(payload) => void savechat(payload)}
   />
 {/snippet}
-<Split label="Channels glass-box mirror" open={draweropen} sidebar={sidepane} aside={inspectorpane}>
+
+<Split label="Channels CRM mirror" open={draweropen} sidebar={sidepane} aside={inspectorpane}>
   {@render centerpane()}
 </Split>

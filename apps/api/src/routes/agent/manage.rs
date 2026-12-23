@@ -253,11 +253,11 @@ pub struct Prompt {
     steer: bool,
 }
 fn push_steer(open: &mut Turn, delivery: &Delivery) {
+    open.trigger_task_id = resolve_trigger_task(delivery).or(open.trigger_task_id);
     if open.prompt.is_empty() {
         open.origin = delivery.origin;
         open.source_label = delivery.source_label.clone();
         open.source_ref = delivery.source_ref.clone();
-        open.trigger_task_id = resolve_trigger_task(delivery).or(open.trigger_task_id);
         open.prompt = delivery.display.clone();
         return;
     }

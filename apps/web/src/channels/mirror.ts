@@ -4,15 +4,43 @@ import type {
   Channelsecurityevent,
   Channelthread,
   Channelthreaditem,
+  Chatkind,
   Group,
   Json,
+  Profiletrust,
 } from "@workshop/client";
 import type { Channeltone } from "./metrics";
-import { actorkind, isuserthread } from "./pane/status";
+import { actorkind, isuserthread, livestatus } from "./pane/status";
 export { demothread, demothreads } from "./demo";
 
+export type Chattype = "p2p" | "group";
 export type Threadfilter = "all" | "user" | "risk" | "muted" | "blocked";
 export type Viewmode = "rendered" | "raw";
+
+export const chatkinds: Array<{ label: string; value: Chatkind }> = [
+  { label: "专项群", value: "project" },
+  { label: "评审群", value: "review" },
+  { label: "告警群", value: "alert" },
+  { label: "团队群", value: "team" },
+];
+
+export function trustlabel(trust?: Profiletrust | null): string {
+  return trust === "verified" ? "已校准" : "自动推断";
+}
+
+export function trusttone(trust?: Profiletrust | null): "ok" | "neutral" {
+  return trust === "verified" ? "ok" : "neutral";
+}
+
+export function threadchattype(thread: Channelthread): Chattype {
+  const kind = thread.chat_type?.trim().toLowerCase();
+  if (kind === "p2p") return "p2p";
+  if (kind === "group") return "group";
+  if (thread.chat_id.toLowerCase().startsWith("p2p:")) return "p2p";
+  if (thread.chat_name?.trim() && !thread.peer_name?.trim()) return "group";
+  if (thread.peer_profile || thread.peer_name?.trim()) return "p2p";
+  return "group";
+}
 
 export interface Rawview {
   text: string;
@@ -80,13 +108,52 @@ export function flagtone(flag: string): Channeltone {
 }
 
 export function threadtitle(thread: Channelthread): string {
-  return (
-    thread.display_name?.trim() ||
-    (thread.chat_type === "p2p" ? thread.peer_name?.trim() : thread.chat_name?.trim()) ||
-    thread.chat_name?.trim() ||
-    thread.peer_name?.trim() ||
-    thread.chat_id
-  );
+  if (threadchattype(thread) === "p2p") {
+    return (
+      thread.peer_profile?.name?.trim() ||
+      thread.display_name?.trim() ||
+      thread.peer_name?.trim() ||
+      thread.chat_name?.trim() ||
+      thread.chat_id
+    );
+  }
+  return thread.display_name?.trim() || thread.chat_name?.trim() || thread.peer_name?.trim() || thread.chat_id;
+}
+
+export function threadnickname(thread: Channelthread): string | null {
+  if (threadchattype(thread) !== "p2p") return null;
+  const nick = thread.peer_profile?.nickname?.trim() ?? "";
+  if (!nick || nick === threadtitle(thread)) return null;
+  return nick;
+}
+
+export function threadstatus(thread: Channelthread): {
+  tone: Channeltone;
+  icon: "dot" | "shield" | "off";
+  label: string;
+} {
+  if (livestatus(thread)) return { tone: "accent", icon: "dot", label: "处理中" };
+  if (isriskthread(thread)) {
+    const tone = severitytone(thread.max_risk_severity) === "danger" ? "danger" : "warn";
+    return { tone, icon: "shield", label: "风险告警" };
+  }
+  if (ismutedthread(thread)) return { tone: "neutral", icon: "off", label: "已暂停" };
+  return { tone: "ok", icon: "dot", label: "正常" };
+}
+
+export function compacttime(iso?: string | null, now = Date.now()): string {
+  if (!iso) return "";
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return "";
+  const date = new Date(parsed);
+  const ref = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const same =
+    date.getUTCFullYear() === ref.getUTCFullYear() &&
+    date.getUTCMonth() === ref.getUTCMonth() &&
+    date.getUTCDate() === ref.getUTCDate();
+  if (same) return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+  return `${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
 export function threadsubtitle(thread: Channelthread): string {
@@ -125,28 +192,46 @@ export function abnormaldisposition(item: Pick<Channelthreaditem, "disposition" 
 }
 
 export function threadicon(thread: Channelthread): "formation" | "seat" {
-  const kind = thread.chat_type?.trim().toLowerCase();
-  if (kind === "group") return "formation";
-  if (kind === "p2p" || thread.chat_id.toLowerCase().startsWith("p2p:")) return "seat";
-  return thread.chat_name?.trim() && !thread.peer_name?.trim() ? "formation" : "seat";
+  return threadchattype(thread) === "p2p" ? "seat" : "formation";
 }
 
 export function threadmatches(thread: Channelthread, query: string, tag?: string): boolean {
   const needle = query.trim().replace(/^#+/, "").toLowerCase();
   const tagneedle = tag?.trim().replace(/^#+/, "").toLowerCase() ?? "";
-  const tags = thread.tags ?? [];
+  const tags = [...(thread.tags ?? []), ...(thread.chat_profile?.tags ?? [])];
   if (tagneedle && !tags.some((value) => value.trim().replace(/^#+/, "").toLowerCase() === tagneedle)) return false;
   if (!needle) return true;
   return [
+    thread.chat_id,
     thread.display_name,
     thread.chat_name,
     thread.peer_name,
+    thread.peer_profile?.name,
+    thread.peer_profile?.nickname,
     thread.peer_profile?.handle,
+    thread.peer_profile?.role,
+    thread.peer_profile?.collaboration_scope,
     ...(thread.peer_profile?.domains ?? []),
+    thread.chat_profile?.kind,
+    thread.chat_profile?.purpose,
     ...tags,
   ]
     .filter(Boolean)
     .some((value) => value!.toLowerCase().includes(needle));
+}
+
+export function panelcounts(threads: Channelthread[]): Record<Chattype, number> {
+  let p2p = 0;
+  let group = 0;
+  for (const thread of threads) {
+    if (threadchattype(thread) === "p2p") p2p += 1;
+    else group += 1;
+  }
+  return { p2p, group };
+}
+
+export function filterpanel(threads: Channelthread[], panel: Chattype, query = ""): Channelthread[] {
+  return sortthreads(threads).filter((thread) => threadchattype(thread) === panel && threadmatches(thread, query));
 }
 
 export function senderlabel(item: Channelthreaditem): string {

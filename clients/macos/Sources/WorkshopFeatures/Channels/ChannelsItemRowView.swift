@@ -39,8 +39,7 @@ public struct ChannelsItemRowView: View {
             rule: item.rule,
             code: item.code,
             onInspectRaw: {
-                container.channels.selectedItemId = item.id
-                localRawOverride = true
+                container.channels.inspectRaw(item.id)
             }
         )
     }
@@ -113,12 +112,8 @@ public struct ChannelsItemRowView: View {
                 .lineLimit(1)
                 .help(item.createdAt ?? "")
         }
-        Button(isRaw ? "Rendered" : "Raw") {
-            container.channels.selectedItemId = item.id
-            localRawOverride = !isRaw
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
+        Button("查看原始报文") { container.channels.inspectRaw(item.id) }
+            .buttonStyle(.bordered).controlSize(.mini)
     }
 
     @ViewBuilder

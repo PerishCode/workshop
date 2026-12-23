@@ -230,7 +230,12 @@ function updaterules(channelid: string, rules: Channelrule[]) {
   </Grid>
 {/snippet}
 
-<Pane label="Channels" skin="ground" {head}>
+<Pane
+  label="Channels"
+  skin="ground"
+  flow={tab === "mirror" && !missing && !(status === "error" && error) ? "fill" : "stack"}
+  {head}
+>
   {#if missing}
     <Note tone="warn">
       Channels overview endpoint is unavailable on this daemon version (HTTP 404). Upgrade workshopd to inspect live bot

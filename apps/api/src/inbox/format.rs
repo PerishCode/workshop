@@ -102,6 +102,42 @@ fn format_entry_display(entry: &Entry) -> String {
     out
 }
 
+fn task_after(tail: &str) -> Option<TaskId> {
+    let trimmed = tail.trim_start_matches(' ');
+    let end = trimmed
+        .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+        .unwrap_or(trimmed.len());
+    trimmed[..end].parse().ok()
+}
+
+fn marker_at(lower: &str, offset: usize) -> Option<usize> {
+    let prev = lower[..offset].chars().next_back();
+    if prev.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        return None;
+    }
+    let rest = &lower[offset..];
+    ["task_id=\"", "task_id=", "task=\"", "task:", "task "]
+        .iter()
+        .find(|marker| rest.starts_with(**marker))
+        .map(|marker| marker.len())
+}
+
+fn referenced_task(body: &str) -> Option<TaskId> {
+    let lower = body.to_ascii_lowercase();
+    let mut offset = 0;
+    while offset < lower.len() {
+        if let Some(len) = marker_at(&lower, offset) {
+            if let Some(id) = task_after(&lower[offset + len..]) {
+                return Some(id);
+            }
+            offset += len;
+            continue;
+        }
+        offset += lower[offset..].chars().next()?.len_utf8();
+    }
+    None
+}
+
 pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
     if let [only] = items {
         let wire = format_entry_xml(only);
@@ -123,7 +159,7 @@ pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
             origin: TurnOrigin::Board,
             source_label: Some(format!("Board #{} · {}", only.item.seq, only.item.author)),
             source_ref: Some(format!("board:{}", only.item.seq)),
-            trigger_task_id: None,
+            trigger_task_id: referenced_task(&only.item.body),
             steer: false,
         };
     }
@@ -150,9 +186,13 @@ pub(super) fn format_delivery(items: &[Entry]) -> routes::agent::Delivery {
         origin: TurnOrigin::Board,
         source_label: Some(format!("Board Inbox · {} messages", items.len())),
         source_ref: items.first().map(|e| format!("board:{}", e.item.seq)),
-        trigger_task_id: items
-            .iter()
-            .find_map(|e| e.item.task.as_ref().map(|t| t.id)),
+        trigger_task_id: items.iter().find_map(|e| {
+            e.item
+                .task
+                .as_ref()
+                .map(|t| t.id)
+                .or_else(|| referenced_task(&e.item.body))
+        }),
         steer: false,
     }
 }
@@ -201,6 +241,43 @@ mod tests {
         assert_eq!(
             single.display,
             format!("Review spec\n\nMaterials: {mid} (spec)")
+        );
+        let referenced = TaskId::new();
+        let reference = Entry {
+            item: Item {
+                group_id: gid,
+                seq: 10,
+                author: "System".into(),
+                body: format!("Review task {referenced}"),
+                queued_at: Instant::now(),
+                task: None,
+            },
+            materials: vec![],
+        };
+        assert_eq!(
+            format_delivery(&[reference]).trigger_task_id,
+            Some(referenced)
+        );
+        let noise_id = TaskId::new();
+        assert_eq!(
+            referenced_task(&format!("channel_id={noise_id} material {noise_id}")),
+            None
+        );
+        assert_eq!(
+            referenced_task(&format!("task:{referenced}")),
+            Some(referenced)
+        );
+        assert_eq!(
+            referenced_task(&format!("task_id=\"{referenced}\"")),
+            Some(referenced)
+        );
+        assert_eq!(
+            referenced_task(&format!("task=\"{referenced}\"")),
+            Some(referenced)
+        );
+        assert_eq!(
+            referenced_task(&format!("task_id={referenced}")),
+            Some(referenced)
         );
 
         let two = Entry {

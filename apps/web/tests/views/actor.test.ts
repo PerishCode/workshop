@@ -129,19 +129,20 @@ it("renders user actor badge, bot fallback badge, user filter pill and non-deleg
       initialchannel: "ch-syn",
       initialthreads: list,
       initialpage: page,
+      initialpanel: "group",
       initialopen: true,
     },
   }).body;
 
-  expect(html).toContain("User (3)");
+  expect(html).toContain("群聊");
   expect(html).toContain("Actor: User (Principal Delegated)");
   expect(html).toContain("Delegated by principal-alpha");
   expect(html).toContain("principal-alpha");
   expect(html).toContain("Bot");
-  expect(html).toContain("2 user");
+  expect(html).not.toContain("2 user");
   expect(html).toContain("user_identity_write_non_delegable");
   expect(html).toContain("rule: delegation_write_guard");
   expect(html).toContain("Write action cannot be delegated as user actor.");
-  expect(html).toContain("Inspect security alert sec-non-delegable");
-  expect(html).toContain("Raw JSON");
+  expect(html).toContain("查看安全告警 policy_block");
+  expect(html).toContain("查看原始报文");
 });

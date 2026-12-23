@@ -1,4 +1,4 @@
-import type { Bucket, Dashboard, Usage } from "@workshop/client";
+import type { Bucket, Dashboard, Quotasnapshot, Usage } from "@workshop/client";
 import { tokens } from "../lib/format";
 
 export type Costmode = "tokens" | "quota";
@@ -16,6 +16,41 @@ export const costmodes: { label: string; value: Costmode }[] = [
 ];
 
 export const quotalegend = "1x pi-light (micro) · 3x light · 8x standard · 25x heavy";
+
+export interface Quotavelocity {
+  remaining: number;
+  burn: number | null;
+  runway: number | null;
+  window: string;
+}
+
+type Quotasample = Quotasnapshot & { "captured_at"?: string };
+
+function bucket(snapshot: Quotasnapshot) {
+  const buckets = snapshot.providers.flatMap((provider) => provider.buckets);
+  return buckets.find((item) => item.window === "5h") ?? buckets.find((item) => item.window === "6h") ?? buckets[0];
+}
+
+export function quotavelocity(snapshot?: Quotasnapshot, history: Quotasnapshot[] = []): Quotavelocity | null {
+  const current = snapshot && bucket(snapshot);
+  if (!current) return null;
+  const samples = history
+    .map((item) => ({ item, at: Date.parse((item as Quotasample)["captured_at"] ?? item.refreshed_at ?? "") }))
+    .filter((row) => row.item.providers.length && Number.isFinite(row.at))
+    .sort((a, b) => a.at - b.at);
+  const first = samples.find((row) => bucket(row.item)?.id === current.id);
+  if (!first || first.at >= Date.now())
+    return { remaining: current.remaining_pct, burn: null, runway: null, window: current.window };
+  const hours = (Date.now() - first.at) / 3600000;
+  const burn =
+    Math.max(0, (bucket(first.item)?.remaining_pct ?? current.remaining_pct) - current.remaining_pct) / hours;
+  return {
+    remaining: current.remaining_pct,
+    burn: burn || null,
+    runway: burn > 0 ? current.remaining_pct / burn : null,
+    window: current.window,
+  };
+}
 
 const piword = /(^|[\s:/-])pi([\s:/-]|$)/;
 

@@ -314,6 +314,10 @@ pub fn router() -> Router<App> {
             "/channels/{id}/threads/{chat_id}/tags",
             patch(metrics::set_thread_tags),
         )
+        .route(
+            "/channels/{id}/threads/{chat_id}/profile",
+            patch(metrics::set_thread_profile),
+        )
         .route("/channels/{id}/callback", post(callback::callback))
         .merge(callback::intake::router())
         .route(

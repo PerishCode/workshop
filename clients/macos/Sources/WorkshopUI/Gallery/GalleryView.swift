@@ -196,7 +196,17 @@ public struct GalleryView: View {
                 unifiedDiff: GallerySamples.sampleDiff,
                 initiallyExpanded: true
             )
+            telemetrySample
             decisionCardSample
+        }
+    }
+
+    private var telemetrySample: some View {
+        VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.sm) {
+            HStack(spacing: WorkshopTokens.Spacing.sm) {
+                ForEach(GallerySamples.sampleQuotaBadges) { QuotaVelocityBadgeView(item: $0) }
+            }
+            UsageBarCardView(item: GallerySamples.sampleUsageItem, maxValue: 1_018_000, isBillableMode: false)
         }
     }
 

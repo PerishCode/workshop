@@ -29,7 +29,7 @@ import Agentchat from "./views/Agentchat.svelte";
 import { targets } from "./chat/context";
 import Channels from "./channels/Channels.svelte";
 import { WorkshopClient, empty } from "@workshop/client";
-import type { Agent, Dashboard, Dashboardwindow, Dashtab, Harnessinfo, Theme } from "@workshop/client";
+import type { Agent, Dashboard, Dashboardwindow, Dashtab, Harnessinfo, Quotasnapshot, Theme } from "@workshop/client";
 import { Shell, Frame, Line, Empty, Button, Note, Toast, Band, Splash } from "@workshop/components";
 import { setopener, settelemetry, telemetryscope, type Tone } from "@workshop/components";
 import { daemonnote, safereload, singleflight, syncconnect } from "./lib/daemon";
@@ -38,7 +38,7 @@ import { load, Store, view, type Drill, type Upgrademode } from "./lib/store";
 import { loaddrafts, savedrafts, type Drafts } from "./lib/drafts";
 import { getrecorder } from "./recorder";
 import { groupretired } from "./lib/format";
-import { demodashboard, demoharnesses } from "./lib/fixture";
+import { demodashboard, demoharnesses, demoquota } from "./lib/fixture";
 import { remember } from "./window/swr";
 import { applytheme, detectlight, parsedashtab, parsetheme } from "./window/theme";
 import { readdashtab, readtheme, resolvetone, watchlight } from "./window/theme";
@@ -84,6 +84,8 @@ let data = $state.raw(empty());
 let store = $state.raw(new Store(empty()));
 let liveharnesses = $state.raw<Harnessinfo[]>([]);
 let livedashboard = $state.raw<Dashboard>(demodashboard(empty()));
+let livequota = $state.raw<Quotasnapshot>(demoquota());
+let quotaHistory = $state.raw<Quotasnapshot[]>([]);
 
 let group = $derived(data.groups.find((row) => row.id === selected) ?? data.groups[0]);
 telemetryscope(() => ({ surface, group_id: group?.id ?? null }));
@@ -160,6 +162,12 @@ async function loadall() {
     });
     liveharnesses = loaded.harnesses;
     livedashboard = loaded.dashboard;
+    livequota = await next.quota();
+    quotaHistory =
+      (await next.api
+        ?.getQuotaSnapshots()
+        .then((value) => value.snapshots)
+        .catch(() => [])) ?? [];
     if (loaded.focus) remember(loaded.focus.id, "all", loaded.focus.dashboard);
   }
   if (loaded && (span !== "all" || scope)) void refreshdash(scope || undefined, span);
@@ -368,6 +376,8 @@ $effect(() => {
       {store}
       {data}
       {dashboard}
+      quotaSnapshot={livequota}
+      {quotaHistory}
       bind:scope
       bind:window={span}
       tab={activedashtab}

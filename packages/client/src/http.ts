@@ -1,4 +1,4 @@
-import type * as proj from "./project";
+import * as proj from "./project";
 import type * as prov from "./provider";
 import type * as req from "./request";
 import type * as mod from "./types";
@@ -15,10 +15,7 @@ class Failure extends Error {
   }
 }
 const encode = encodeURIComponent;
-function params(entries: object) {
-  const list = Object.entries(entries).filter(([, value]) => value !== undefined);
-  return list.length ? "?" + list.map(([key, value]) => `${key}=${encode(String(value))}`).join("&") : "";
-}
+const params = proj.params;
 class Client {
   constructor(
     readonly base = "",
@@ -109,6 +106,17 @@ class Client {
       { tags },
     );
   }
+  "updateThreadProfile"(id: string, chat: string, payload: proj.Chatprofilepatch) {
+    const path = `channels/${encode(id)}/threads/${encode(chat)}/profile`;
+    return this.request<{ "chat_id": string; "chat_profile": proj.Chatprofile }>(path, "PATCH", proj.chatbody(payload));
+  }
+  "upsertPerson"(payload: proj.Personupsert) {
+    return this.request<proj.Personprofile>(
+      `people/${encode(proj.personkey(payload))}`,
+      "PUT",
+      proj.personbody(payload),
+    );
+  }
   "listChannelIngress"(query: prov.Ingressquery = {}) {
     return this.request<{ events: prov.Ingressevent[] }>(`channels/ingress${params(query)}`);
   }
@@ -159,6 +167,9 @@ class Client {
   }
   "refreshQuota"() {
     return this.request<{ quota: mod.Quotasnapshot }>(`quota/refresh`, "POST");
+  }
+  "getQuotaSnapshots"(limit = 50) {
+    return this.request<mod.Quotahistory>(`quota/snapshots?limit=${limit}`);
   }
   "progressTask"(id: string, task: string, body: mod.Taskprogress) {
     return this.request<{ task: mod.Task }>(`groups/${encode(id)}/tasks/${encode(task)}/progress`, "POST", body);

@@ -3,10 +3,13 @@ import {
   applyEvent,
   applyproject,
   empty,
+  personkey,
   WorkshopClient,
+  type Chatprofile,
   type Checkout,
   type Item,
   type Payload,
+  type Personprofile,
   type Project,
   type Timestamp,
 } from "@/index";
@@ -132,4 +135,91 @@ it("reduces project_changed, item_changed, item_deleted, checkout_changed and ap
   expect(seeded.projects).toEqual([project]);
   expect(seeded.items.map((row) => row.id)).toEqual(["i2", "i1"]);
   expect(seeded.checkouts).toEqual([checkout]);
+});
+
+it("serializes channels CRM profile routes with verified trust defaults", async () => {
+  const person: Personprofile = {
+    handle: "alice",
+    name: "Alice Lin",
+    nickname: "Ali",
+    pronoun: "she/her",
+    role: "Backend",
+    domains: ["infra", "api"],
+    collaboration_scope: "Releases",
+    trust: "verified",
+  };
+  const chat: Chatprofile = {
+    kind: "project",
+    purpose: "Release coordination",
+    tags: ["mobile", "release"],
+    linked_group_id: "g1",
+    trust: "verified",
+  };
+  const fetcher = vi.fn(async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/threads?")) {
+      return Response.json({ channel_id: "ch1", threads: [], next_cursor: null, has_more: false });
+    }
+    if (url.endsWith("/profile")) return Response.json({ chat_id: "chat_1", chat_profile: chat });
+    return Response.json(person);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  await client.listChannelThreads("ch1", { chat_type: "p2p", q: "ali", limit: 20 });
+  expect(fetcher).toHaveBeenLastCalledWith(
+    base + "/api/v1/channels/ch1/threads?chat_type=p2p&q=ali&limit=20",
+    expect.objectContaining({ method: "GET" }),
+  );
+
+  const savedchat = await client.updateThreadProfile("ch1", "chat_1", {
+    kind: "project",
+    purpose: "Release coordination",
+    tags: ["mobile", "release"],
+    linked_group_id: "g1",
+  });
+  expect(savedchat.chat_profile).toEqual(chat);
+  expect(fetcher).toHaveBeenLastCalledWith(
+    base + "/api/v1/channels/ch1/threads/chat_1/profile",
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({
+        kind: "project",
+        purpose: "Release coordination",
+        tags: ["mobile", "release"],
+        linked_group_id: "g1",
+        trust: "verified",
+      }),
+    }),
+  );
+
+  const savedperson = await client.upsertPerson({
+    handle: "alice",
+    name: "Alice Lin",
+    nickname: "Ali",
+    clear_nickname: false,
+    role: "Backend",
+    domains: ["infra", "api"],
+  });
+  expect(savedperson).toEqual(person);
+  expect(fetcher).toHaveBeenLastCalledWith(
+    base + "/api/v1/people/alice",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({
+        handle: "alice",
+        name: "Alice Lin",
+        nickname: "Ali",
+        clear_nickname: false,
+        role: "Backend",
+        domains: ["infra", "api"],
+        trust: "verified",
+      }),
+    }),
+  );
+
+  expect(personkey({ handle: "alice" })).toBe("alice");
+  expect(personkey({ feishu_open_id: "user_ext_1", name: "Alice Lin" })).toBe("user_ext_1");
+  expect(personkey({ feishu_p2p_chat_id: "chat_p2p_1" })).toBe("chat_p2p_1");
+  expect(personkey({ name: "Alice Lin" })).toBe("alice-lin");
+  expect(personkey({})).toBe("contact");
 });

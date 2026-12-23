@@ -100,28 +100,25 @@ it("renders peer and sender profiles plus active and burned capsules in rendered
     ],
   };
 
-  for (const mode of ["rendered", "raw"] as const) {
-    const html = render(Mirror, {
-      props: {
-        initialchannel: "ch-syn",
-        initialthreads: list,
-        initialpage: page,
-        initialmode: mode,
-        initialopen: true,
-      },
-    }).body;
+  const html = render(Mirror, {
+    props: {
+      initialchannel: "ch-syn",
+      initialthreads: list,
+      initialpage: page,
+      initialpanel: "group",
+      initialopen: true,
+    },
+  }).body;
 
-    expect(html).toContain("platform · she/her");
-    expect(html).toContain("reviewer · they/them");
-    expect(html).toContain("@alice · domains: infra, security · scope: on-call review");
-    expect(html).toContain("@bob · domains: release · scope: change approval");
-    expect(html).toContain("Peer Profile");
-    expect(html).toContain("Sender Profile");
-    expect(html).toContain("SEALED ONE-TIME SECRET · api_token · sha256:8f3a9c12… · expires 14:30");
-    expect(html).toContain("SEALED ONE-TIME SECRET · deploy_key · sha256:1b2c3d4e… · burned");
-    expect(html).toContain('data-paint="warn"');
-    expect(html).toContain('data-paint="neutral"');
-  }
+  expect(html).not.toContain("platform · she/her");
+  expect(html).toContain("reviewer · they/them");
+  expect(html).toContain("@bob · domains: release · scope: change approval");
+  expect(html).toContain("群聊档案");
+  expect(html).toContain("SEALED ONE-TIME SECRET · api_token · sha256:8f3a9c12… · expires 14:30");
+  expect(html).toContain("SEALED ONE-TIME SECRET · deploy_key · sha256:1b2c3d4e… · burned");
+  expect(html).toContain('data-paint="warn"');
+  expect(html).toContain('data-paint="neutral"');
+  expect(html).toContain("查看原始报文");
 });
 
 it("adds zero profile or capsule UI when optional fields are absent", () => {

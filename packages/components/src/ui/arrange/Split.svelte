@@ -33,11 +33,12 @@ let showaside = $derived(Boolean(aside) && open);
   .split {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    width: 100%;
+    height: 100%;
     min-height: 0;
     min-width: 0;
     flex: 1;
-    border: var(--stroke) solid var(--edge);
-    border-radius: var(--radius);
     background: var(--ground);
     overflow: hidden;
   }
@@ -53,10 +54,10 @@ let showaside = $derived(Boolean(aside) && open);
   .side,
   .center,
   .drawer {
+    height: 100%;
     min-width: 0;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
@@ -74,9 +75,11 @@ let showaside = $derived(Boolean(aside) && open);
   @media (max-width: 68rem) {
     .split.withside.withaside {
       grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
     }
     .drawer {
       grid-column: 1 / -1;
+      height: auto;
       border-inline-start: 0;
       border-top: var(--stroke) solid var(--seam);
       max-height: 22rem;
@@ -89,9 +92,23 @@ let showaside = $derived(Boolean(aside) && open);
     .split.withside.withaside {
       grid-template-columns: minmax(0, 1fr);
     }
+    .split.withside {
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .split.withaside {
+      grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .split.withside.withaside {
+      grid-template-rows: auto minmax(0, 1fr) auto;
+    }
     .side {
+      height: auto;
       border-inline-end: 0;
       border-bottom: var(--stroke) solid var(--seam);
+      max-height: 18rem;
+    }
+    .drawer {
+      height: auto;
       max-height: 18rem;
     }
   }

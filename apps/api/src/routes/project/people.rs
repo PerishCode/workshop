@@ -73,15 +73,62 @@ fn can_write(mode: &Mode, db: &Store) -> Api<()> {
     }
 }
 
+fn parse_upsert(raw: Value) -> Api<(Option<String>, PersonUpsert)> {
+    let null_nick = raw.get("nickname").is_some_and(Value::is_null);
+    let handle = raw
+        .get("handle")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let mut upsert: PersonUpsert =
+        serde_json::from_value(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if null_nick {
+        upsert.clear_nickname = true;
+    }
+    if upsert.trust.is_none() {
+        upsert.trust = Some(ProfileTrust::Verified);
+    }
+    Ok((handle, upsert))
+}
+
+pub async fn create(State(app): State<App>, mode: Mode, Json(raw): Json<Value>) -> Api {
+    let (handle_opt, upsert) = parse_upsert(raw)?;
+    let mut db = app.db.lock().await;
+    can_write(&mode, &db)?;
+    let handle = if let Some(person) = db.get_person_by_channel(
+        upsert.feishu_open_id.as_deref(),
+        upsert.feishu_p2p_chat_id.as_deref(),
+    )? {
+        person.handle
+    } else if let Some(h) = handle_opt {
+        db.get_person(&h)?.map_or(h, |person| person.handle)
+    } else {
+        db.unique_person_handle(&upsert)?
+    };
+    Ok(Json(json!(db.upsert_person(&handle, &upsert)?)))
+}
+
 pub async fn put(
     State(app): State<App>,
     mode: Mode,
-    Path(handle): Path<String>,
-    Json(input): Json<PersonUpsert>,
+    Path(key): Path<String>,
+    Json(raw): Json<Value>,
 ) -> Api {
+    let (_, upsert) = parse_upsert(raw)?;
     let mut db = app.db.lock().await;
     can_write(&mode, &db)?;
-    Ok(Json(json!(db.upsert_person(&handle, &input)?)))
+    let handle = if let Some(person) = db.get_person_by_channel(
+        upsert.feishu_open_id.as_deref(),
+        upsert.feishu_p2p_chat_id.as_deref(),
+    )? {
+        person.handle
+    } else if let Some(person) = db.get_person(&key)? {
+        person.handle
+    } else {
+        key
+    };
+    Ok(Json(json!(db.upsert_person(&handle, &upsert)?)))
 }
 
 pub async fn remove(State(app): State<App>, mode: Mode, Path(handle): Path<String>) -> Api {

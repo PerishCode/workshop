@@ -1,6 +1,7 @@
 pub(crate) mod callback;
 pub(crate) mod intake;
 pub(crate) mod resolve;
+pub(crate) mod throttle;
 pub(crate) mod watchdog;
 
 use crate::{App, bridge::channel::im};

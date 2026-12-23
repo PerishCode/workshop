@@ -36,6 +36,7 @@ let {
 let area = $state<HTMLTextAreaElement>();
 let composing = false;
 let lastfocus = 0;
+let pill = $derived(scope?.trim() ?? "");
 const emit = bindtelemetry();
 $effect(() => {
   if (!area || !focuskey || focuskey === lastfocus) return;
@@ -108,10 +109,10 @@ function keydown(event: KeyboardEvent) {
 }
 </script>
 <div class="box" class:disabled data-mode={mode} data-preview={preview}>
-  {#if top || scope}
+  {#if top || pill}
     <div class="top">
-      {#if scope}
-        <span class="scope">{scope}</span>
+      {#if pill}
+        <span class="scope">{pill}</span>
       {/if}
       {@render top?.()}
     </div>

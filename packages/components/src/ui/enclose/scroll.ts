@@ -4,7 +4,7 @@ export type Metrics = {
   client: number;
 };
 
-export const threshold = 48;
+export const threshold = 80;
 export const edge = 120;
 
 export function distance(metrics: Metrics): number {

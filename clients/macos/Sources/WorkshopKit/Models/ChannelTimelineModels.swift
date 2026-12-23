@@ -311,22 +311,32 @@ public struct ChannelTimelinePage: Codable, Sendable {
     public let chatId: String
     public let threadId: String?
     public let items: [ChannelTimelineItem]
+    public let chatProfile: ChatProfileSummary?
     public let securityEvents: [ChannelSecurityEvent]
     public let dispatches: [ChannelDispatchLink]?
     public let nextCursor: String?
     public let prevCursor: String?
     public let hasMore: Bool
+    public let hasOlder: Bool?
+    public let retentionDays: Int
+
+    public var effectiveHasOlder: Bool {
+        hasOlder ?? (prevCursor != nil)
+    }
 
     enum CodingKeys: String, CodingKey {
         case channelId
         case chatId
         case threadId
         case items
+        case chatProfile
         case securityEvents
         case dispatches
         case nextCursor
         case prevCursor
         case hasMore
+        case hasOlder
+        case retentionDays
     }
 
     public init(
@@ -334,21 +344,27 @@ public struct ChannelTimelinePage: Codable, Sendable {
         chatId: String,
         threadId: String? = nil,
         items: [ChannelTimelineItem] = [],
+        chatProfile: ChatProfileSummary? = nil,
         securityEvents: [ChannelSecurityEvent] = [],
         dispatches: [ChannelDispatchLink]? = nil,
         nextCursor: String? = nil,
         prevCursor: String? = nil,
-        hasMore: Bool = false
+        hasMore: Bool = false,
+        hasOlder: Bool? = nil,
+        retentionDays: Int = 14
     ) {
         self.channelId = channelId
         self.chatId = chatId
         self.threadId = threadId
         self.items = items
+        self.chatProfile = chatProfile
         self.securityEvents = securityEvents
         self.dispatches = dispatches
         self.nextCursor = nextCursor
         self.prevCursor = prevCursor
         self.hasMore = hasMore
+        self.hasOlder = hasOlder
+        self.retentionDays = retentionDays
     }
 
     public init(from decoder: Decoder) throws {
@@ -357,11 +373,14 @@ public struct ChannelTimelinePage: Codable, Sendable {
         chatId = (try? c.decode(String.self, forKey: .chatId)) ?? ""
         threadId = try? c.decodeIfPresent(String.self, forKey: .threadId)
         items = (try? c.decodeIfPresent([ChannelTimelineItem].self, forKey: .items)) ?? []
+        chatProfile = try? c.decodeIfPresent(ChatProfileSummary.self, forKey: .chatProfile)
         securityEvents = (try? c.decodeIfPresent([ChannelSecurityEvent].self, forKey: .securityEvents)) ?? []
         dispatches = try? c.decodeIfPresent([ChannelDispatchLink].self, forKey: .dispatches)
         nextCursor = try? c.decodeIfPresent(String.self, forKey: .nextCursor)
         prevCursor = try? c.decodeIfPresent(String.self, forKey: .prevCursor)
         hasMore = (try? c.decodeIfPresent(Bool.self, forKey: .hasMore)) ?? (nextCursor != nil)
+        hasOlder = try? c.decodeIfPresent(Bool.self, forKey: .hasOlder)
+        retentionDays = (try? c.decodeIfPresent(Int.self, forKey: .retentionDays)) ?? 14
     }
 }
 

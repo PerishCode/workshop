@@ -412,7 +412,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     crate::channel::identity::ensure_chat_tags(&tx)?;
     crate::group::intake::migrate(&tx)?;
     crate::dashboard::migrate_turns(&tx)?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY,handle TEXT NOT NULL UNIQUE,name TEXT NOT NULL,pronoun TEXT,role TEXT,domains_json TEXT NOT NULL DEFAULT '[]',collaboration_scope TEXT,feishu_open_id TEXT,feishu_p2p_chat_id TEXT,forgejo_login TEXT,github_login TEXT,email TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);CREATE INDEX IF NOT EXISTS idx_people_feishu_open_id ON people(feishu_open_id);CREATE INDEX IF NOT EXISTS idx_people_feishu_p2p_chat_id ON people(feishu_p2p_chat_id);CREATE INDEX IF NOT EXISTS idx_people_forgejo_login ON people(forgejo_login);CREATE INDEX IF NOT EXISTS idx_people_github_login ON people(github_login);CREATE INDEX IF NOT EXISTS idx_people_email ON people(email);")?;
+    crate::group::people::migrate(&tx)?;
     tx.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS idx_interactions_material ON interactions(material_id);
          CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_active_name ON agents(group_id,name) WHERE retired_at IS NULL;

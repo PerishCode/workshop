@@ -30,25 +30,38 @@ export function targets(data: Snapshot) {
   });
 }
 
-export function basename(raw?: string | null): string {
-  if (!raw) return "";
-  const parts = raw
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function segments(raw: string): string[] {
+  return raw
     .split(/[\\/]/)
     .map((item) => item.trim())
     .filter(Boolean);
-  return parts.at(-1) ?? "";
+}
+
+function internal(raw: string): boolean {
+  const parts = segments(raw).map((item) => item.toLowerCase());
+  for (let i = 0; i <= parts.length - 3; i += 1) {
+    if (parts[i] === "state" && parts[i + 1] === "workshop" && parts[i + 2] === "groups") return true;
+  }
+  return false;
+}
+
+export function basename(raw?: string | null): string {
+  if (!raw) return "";
+  return segments(raw).at(-1) ?? "";
 }
 
 export function scope(
   target?: { "repo_root"?: string | null; "worktree_path"?: string | null; cwd?: string | null } | null,
-  secretary = false,
 ): string {
-  if (secretary || !target) return "Global Secretary";
+  if (!target) return "";
   for (const candidate of [target.repo_root, target.worktree_path, target.cwd]) {
+    if (!candidate || internal(candidate)) continue;
     const name = basename(candidate);
-    if (name) return name;
+    if (name && !uuid.test(name)) return name;
   }
-  return "Global Secretary";
+  return "";
 }
 
 export function placeholder(group?: string | null, agent?: string | null, running = false): string {

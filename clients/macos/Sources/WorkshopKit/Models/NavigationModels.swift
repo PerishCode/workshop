@@ -3,6 +3,7 @@ import Foundation
 public enum WorkspaceMode: String, Codable, Sendable, CaseIterable, Identifiable {
     case groups
     case channels
+    case telemetry
     case gallery
 
     public var id: String { rawValue }
@@ -10,6 +11,7 @@ public enum WorkspaceMode: String, Codable, Sendable, CaseIterable, Identifiable
         switch self {
         case .groups: "Groups"
         case .channels: "Channels"
+        case .telemetry: "Telemetry"
         case .gallery: "Gallery"
         }
     }
@@ -19,6 +21,7 @@ public struct WorkshopRoute: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case groups(groupId: String?, agentId: String?)
         case channels(channelId: String?)
+        case telemetry
         case gallery
     }
 
@@ -31,6 +34,7 @@ public struct WorkshopRoute: Equatable, Sendable {
     }
 
     public static let gallery = WorkshopRoute(kind: .gallery, rawValue: "gallery")
+    public static let telemetry = WorkshopRoute(kind: .telemetry, rawValue: "telemetry")
     public static let channels = WorkshopRoute(kind: .channels(channelId: nil), rawValue: "channels")
 
     public static func group(_ id: String, agentId: String? = nil) -> WorkshopRoute {
@@ -65,6 +69,9 @@ public struct WorkshopRoute: Equatable, Sendable {
         case "gallery":
             guard tail.isEmpty else { return nil }
             return .gallery
+        case "telemetry", "dashboard":
+            guard tail.isEmpty else { return nil }
+            return .telemetry
         case "channels", "channel":
             if tail.isEmpty { return .channels }
             guard tail.count == 1 else { return nil }
@@ -97,6 +104,8 @@ public struct WorkshopRoute: Equatable, Sendable {
         switch kind {
         case .gallery:
             return "gallery"
+        case .telemetry:
+            return "telemetry"
         case .channels(let channelId):
             return channelId.map { "channels/\($0)" } ?? "channels"
         case .groups(let groupId, let agentId):

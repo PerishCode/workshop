@@ -30,6 +30,8 @@ export type Barseries = {
   tones?: Tone[];
   stack?: string;
   meta?: string[];
+  opacity?: number;
+  tooltip?: number[];
 };
 
 export type Barinput = {

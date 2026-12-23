@@ -163,11 +163,13 @@ public actor DaemonClient {
         chatId: String? = nil,
         q: String? = nil,
         tag: String? = nil,
+        chatType: String? = nil,
         limit: Int = 50,
         cursor: String? = nil
     ) async throws -> ChannelThreadsPage {
         var items = [URLQueryItem(name: "limit", value: String(limit))]
         if let chatId, !chatId.isEmpty { items.append(URLQueryItem(name: "chat_id", value: chatId)) }
+        if let chatType, !chatType.isEmpty { items.append(URLQueryItem(name: "chat_type", value: chatType)) }
         if let cleanQ = ChannelTimelineHelper.trimmed(q) { items.append(URLQueryItem(name: "q", value: cleanQ)) }
         if let rawTag = tag {
             let cleanTag = ChannelTimelineHelper.normalizeTag(rawTag)
@@ -187,12 +189,33 @@ public actor DaemonClient {
         return try await request(path, method: "PATCH", body: body)
     }
 
+    public func updateThreadProfile(
+        channelId: String,
+        chatId: String,
+        payload: ChatProfileUpdatePayload
+    ) async throws -> ChatProfileSummary {
+        let path = "/channels/\(encodeSegment(channelId))/threads/\(encodeSegment(chatId))/profile"
+        let response: ChatProfileResponse = try await request(path, method: "PATCH", body: try encoder.encode(payload))
+        return response.chatProfile
+    }
+
+    public func upsertPerson(payload: PersonUpsertPayload) async throws -> PersonProfileSummary {
+        let raw =
+            [payload.handle, payload.feishuOpenId, payload.feishuP2pChatId, payload.name]
+            .compactMap { ChannelTimelineHelper.trimmed($0) }
+            .first ?? "contact"
+        let path = "/people/\(encodeSegment(raw))"
+        return try await request(path, method: "PUT", body: try encoder.encode(payload))
+    }
+
     public func getChannelThread(
         channelId: String,
         chatId: String,
         threadId: String? = nil,
-        limit: Int = 100,
+        limit: Int = 40,
         cursor: String? = nil,
+        before: String? = nil,
+        after: String? = nil,
         order: String? = "asc",
         includeEphemeral: Bool = false
     ) async throws -> ChannelTimelinePage {
@@ -202,6 +225,8 @@ public actor DaemonClient {
         ]
         if let threadId, !threadId.isEmpty { items.append(URLQueryItem(name: "thread_id", value: threadId)) }
         if let cursor, !cursor.isEmpty { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let before, !before.isEmpty { items.append(URLQueryItem(name: "before", value: before)) }
+        if let after, !after.isEmpty { items.append(URLQueryItem(name: "after", value: after)) }
         if let order, !order.isEmpty { items.append(URLQueryItem(name: "order", value: order)) }
         let path = "/channels/\(encodeSegment(channelId))/threads/\(encodeSegment(chatId))"
         return try await request(path, query: items)
@@ -250,6 +275,25 @@ public actor DaemonClient {
         return v.channel
     }
 
+    public func fetchDashboard(window: TelemetryWindow = .hours6, groupId: String? = nil) async throws
+        -> DashboardRecord
+    {
+        var items = [URLQueryItem(name: "window", value: window.rawValue)]
+        if let groupId, !groupId.isEmpty { items.append(URLQueryItem(name: "group_id", value: groupId)) }
+        let v: DashboardEnvelope = try await request("/dashboard", query: items)
+        return v.dashboard
+    }
+
+    public func fetchQuota() async throws -> QuotaResponseRecord {
+        try await request("/quota")
+    }
+
+    public func fetchQuotaSnapshots(limit: Int = 12, since: String? = nil) async throws -> QuotaHistoryResponseRecord {
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let since, !since.isEmpty { items.append(URLQueryItem(name: "since", value: since)) }
+        return try await request("/quota/snapshots", query: items)
+    }
+
     private func encodeSegment(_ raw: String) -> String {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/?#")
@@ -293,3 +337,55 @@ private struct MuteRuleRequest: Codable {
 private struct ThreadTagsRequest: Codable {
     let tags: [String]
 }
+
+public struct ChatProfileUpdatePayload: Codable, Sendable, Equatable {
+    public var kind: ChatKind?
+    public var purpose: String?
+    public var tags: [String]
+    public var linkedGroupId: String?
+    public var trust: ProfileTrust
+    public init(
+        kind: ChatKind? = nil, purpose: String? = nil, tags: [String] = [], linkedGroupId: String? = nil,
+        trust: ProfileTrust = .verified
+    ) {
+        self.kind = kind
+        self.purpose = purpose
+        self.tags = tags
+        self.linkedGroupId = linkedGroupId
+        self.trust = trust
+    }
+}
+
+public struct PersonUpsertPayload: Codable, Sendable, Equatable {
+    public var handle: String?
+    public var name: String
+    public var nickname: String?
+    public var clearNickname: Bool?
+    public var pronoun: String?
+    public var role: String?
+    public var domains: [String]
+    public var collaborationScope: String?
+    public var feishuOpenId: String?
+    public var feishuP2pChatId: String?
+    public var trust: ProfileTrust
+    public init(
+        handle: String? = nil, name: String, nickname: String? = nil, clearNickname: Bool? = nil,
+        pronoun: String? = nil, role: String? = nil, domains: [String] = [], collaborationScope: String? = nil,
+        feishuOpenId: String? = nil, feishuP2pChatId: String? = nil, trust: ProfileTrust = .verified
+    ) {
+        self.handle = handle
+        self.name = name
+        self.nickname = nickname
+        self.clearNickname = clearNickname
+        self.pronoun = pronoun
+        self.role = role
+        self.domains = domains
+        self.collaborationScope = collaborationScope
+        self.feishuOpenId = feishuOpenId
+        self.feishuP2pChatId = feishuP2pChatId
+        self.trust = trust
+    }
+}
+
+private struct ChatProfileResponse: Codable { let chatProfile: ChatProfileSummary }
+private struct DashboardEnvelope: Codable { let dashboard: DashboardRecord }

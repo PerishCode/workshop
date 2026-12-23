@@ -1,8 +1,9 @@
 use super::*;
 
 pub(super) mod fanin;
+mod policy;
 
-pub(super) const DEFAULT_MS: u64 = 15_000;
+pub(super) const DEFAULT_MS: u64 = 20_000;
 const CAP_FACTOR: u32 = 2;
 const MAX_MS: u64 = 30_000;
 
@@ -87,7 +88,7 @@ pub(super) fn merge_duplicate(
 }
 
 pub(super) fn non_leaf(agent: &Agent) -> bool {
-    agent.is_leader() || agent.tags.iter().any(|tag| tag == "secretary:deputy")
+    agent.is_leader() || policy::secretary_tag(&agent.tags)
 }
 
 pub(super) fn delay(
@@ -96,13 +97,7 @@ pub(super) fn delay(
     now: Instant,
     window: Duration,
 ) -> Option<Duration> {
-    fanin::delay(
-        first_at,
-        last_at,
-        now,
-        window,
-        window.saturating_mul(CAP_FACTOR),
-    )
+    fanin::delay(first_at, last_at, now, window, policy::cap(window))
 }
 
 fn is_immediate(post: &Post) -> bool {
@@ -162,25 +157,48 @@ pub(super) fn wait(
     cfg: Config,
 ) -> Option<Duration> {
     if !non_leaf(agent) {
+        policy::decision(agent, 0, "leaf", 0);
         return None;
     }
-    let snap = app.inbox.snapshot(agent.id)?;
-    if all_acked(agent.group_id, cursor, &snap.items)
-        || has_immediate_post(db, &snap.items)
-        || fanin::has_exempt_entry(db, &snap.items)
-    {
+    let Some(snap) = app.inbox.snapshot(agent.id) else {
+        policy::decision(agent, 0, "empty", 0);
+        return None;
+    };
+    if all_acked(agent.group_id, cursor, &snap.items) {
+        policy::decision(agent, 0, "acked", snap.items.len());
+        return None;
+    }
+    if has_immediate_post(db, &snap.items) {
+        policy::decision(agent, 0, "urgent_or_human", snap.items.len());
+        return None;
+    }
+    if fanin::has_exempt_entry(db, &snap.items) {
+        policy::decision(agent, 0, "blocked_or_rejected", snap.items.len());
         return None;
     }
     let now = Instant::now();
     if agent.is_leader() && fanin::has_wave_entry(agent, &snap.items) {
         if !fanin::has_active_leaf_tasks(db, agent.group_id, agent.id) {
+            policy::decision(agent, 0, "wave_without_active_leaf", snap.items.len());
             return None;
         }
-        if fanin::all_wave_entries(agent, &snap.items) {
-            return fanin::delay(snap.first_at, snap.last_at, now, cfg.fanin, cfg.fanin_cap);
-        }
+        let wait = fanin::delay(snap.first_at, snap.last_at, now, cfg.fanin, cfg.fanin_cap);
+        policy::decision(
+            agent,
+            wait.map_or(0, |value| value.as_millis() as u64),
+            "wave_fanin",
+            snap.items.len(),
+        );
+        return wait;
     }
-    delay(snap.first_at, snap.last_at, now, cfg.coalesce)
+    let wait = delay(snap.first_at, snap.last_at, now, cfg.coalesce);
+    policy::decision(
+        agent,
+        wait.map_or(0, |value| value.as_millis() as u64),
+        "coalesced",
+        snap.items.len(),
+    );
+    wait
 }
 
 pub(super) fn schedule(app: &App, agent_id: AgentId, wait: Duration, cfg: Config) {
@@ -218,9 +236,24 @@ mod tests {
     }
 
     #[test]
-    fn default_window_is_fifteen_seconds() {
-        assert_eq!(DEFAULT_MS, 15_000);
+    fn default_window_is_twenty_seconds() {
+        assert_eq!(DEFAULT_MS, 20_000);
         assert!(DEFAULT_MS <= MAX_MS);
+        assert_eq!(
+            policy::cap(Duration::from_millis(DEFAULT_MS)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            policy::cap(Duration::from_millis(200)),
+            Duration::from_millis(400)
+        );
+    }
+
+    #[test]
+    fn secretary_tags_are_non_leaf() {
+        assert!(policy::secretary_tag(&["secretary:envoy".into()]));
+        assert!(policy::secretary_tag(&["secretary:deputy".into()]));
+        assert!(!policy::secretary_tag(&["secretary".into()]));
     }
 
     #[test]
@@ -268,17 +301,13 @@ mod tests {
     fn immediate_posts_bypass_debounce() {
         for post in [
             post(PostOrigin::Human, None, "hello"),
-            post(PostOrigin::System, Some("interaction_created"), "created"),
             post(PostOrigin::System, Some("task_blocked"), "blocked"),
             post(PostOrigin::System, Some("task_failed"), "failed"),
-            post(
-                PostOrigin::System,
-                None,
-                "<workshop-system event=\"interaction_resolved\">",
-            ),
             post(PostOrigin::Agent, None, "[P0] stop"),
             post(PostOrigin::Agent, None, "[URGENT] act"),
             post(PostOrigin::Agent, None, "priority=\"critical\""),
+            post(PostOrigin::Agent, None, "priority=\"high\""),
+            post(PostOrigin::Agent, None, "priority=\"urgent\""),
         ] {
             assert!(is_immediate(&post));
         }
@@ -293,7 +322,7 @@ mod tests {
         )));
         assert!(!is_immediate(&post(
             PostOrigin::System,
-            Some("task_submitted"),
+            Some("interaction_pending"),
             "queued"
         )));
     }

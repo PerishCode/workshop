@@ -268,6 +268,7 @@ fn to_summary(
     let active_live_stage = active_live.get(&b.chat_id).cloned();
     let live_status = live_map.get(&b.chat_id).cloned();
     let tags = cached.map(|c| c.tags.clone()).unwrap_or_default();
+    let chat_profile = cached.and_then(|c| c.profile_summary());
     ThreadSummary {
         chat_id: b.chat_id,
         thread_id: b.thread_id,
@@ -293,6 +294,7 @@ fn to_summary(
         active_live_stage,
         live_status,
         tags,
+        chat_profile,
     }
 }
 
@@ -328,7 +330,23 @@ impl Store {
         limit: u32,
         cursor: Option<&str>,
     ) -> Result<ThreadPage> {
+        self.list_channel_threads_with_type(channel, chat_id, actor, None, q, tag, limit, cursor)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_channel_threads_with_type(
+        &self,
+        channel: ChannelId,
+        chat_id: Option<&str>,
+        actor: Option<ActorKind>,
+        chat_type: Option<&str>,
+        q: Option<&str>,
+        tag: Option<&str>,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPage> {
         let filter_chat = chat_id.map(str::trim).filter(|s| !s.is_empty());
+        let filter_type = chat_type.map(str::trim).filter(|s| !s.is_empty());
         let ingress = self.list_ingress_filtered(Some(channel), None, filter_chat, None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
         let active_live = open_live_by_chat(&lives);
@@ -368,7 +386,7 @@ impl Store {
             .filter(|b| filter_chat.is_none_or(|c| b.chat_id == c))
             .filter(|b| matches_actor_bucket(b, actor))
             .map(|b| to_summary(b, &maps, &active_live, &live_map))
-            .filter(|row| super::tags::matches_thread_filter(row, q, tag))
+            .filter(|row| super::tags::matches_thread_filter(row, filter_type, q, tag))
             .collect();
         rows.sort_by(|a, b| {
             b.last_at

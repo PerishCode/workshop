@@ -8,6 +8,7 @@ public final class WorkshopContainer {
     public let sidebar: SidebarStore
     public let session: SessionStreamStore
     public let channels: ChannelsStore
+    public let telemetry: TelemetryStore
     public let dockbar: DockbarStore
     public let eventStream: EventStream
     public let guiBridge: GuiBridgeClient
@@ -38,6 +39,7 @@ public final class WorkshopContainer {
         self.sidebar = SidebarStore(client: client)
         self.session = SessionStreamStore(client: client, payloadEngine: payloadEngine)
         self.channels = ChannelsStore(client: client)
+        self.telemetry = TelemetryStore(client: client)
         self.dockbar = DockbarStore(client: client)
         self.eventStream = EventStream(endpoint: client.endpoint)
         self.guiBridge = GuiBridgeClient(endpoint: client.endpoint, anchors: anchors, host: guiBridgeHost)
@@ -142,6 +144,12 @@ public final class WorkshopContainer {
             guard let self else { return }
             Task { [weak self] in
                 await self?.openChannel(channelId)
+            }
+        }
+        navigation.onOpenTelemetry = { [weak self] in
+            guard let self else { return }
+            Task { [weak self] in
+                await self?.telemetry.loadIfNeeded()
             }
         }
         dockbar.onJump = { [weak self] target in

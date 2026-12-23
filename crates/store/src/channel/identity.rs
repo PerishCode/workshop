@@ -68,10 +68,7 @@ fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bo
 }
 
 pub(crate) fn ensure_chat_tags(tx: &Connection) -> rusqlite::Result<()> {
-    if has_column(tx, "channel_chats", "tags_json")? {
-        return Ok(());
-    }
-    tx.execute_batch("ALTER TABLE channel_chats ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';")
+    crate::channel::thread::migrate_chat_profile(tx)
 }
 
 pub fn migrate(tx: &Connection) -> rusqlite::Result<()> {
@@ -129,24 +126,6 @@ fn decode_identity(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelIdentity>
     })
 }
 
-fn decode_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelChat> {
-    let channel_id: ChannelId = row
-        .get::<_, String>(0)?
-        .parse()
-        .map_err(|_| rusqlite::Error::InvalidQuery)?;
-    Ok(ChannelChat {
-        channel_id,
-        chat_id: row.get(1)?,
-        chat_name: row.get(2)?,
-        chat_type: row.get(3)?,
-        peer_open_id: row.get(4)?,
-        peer_name: row.get(5)?,
-        fetched_at: row.get(6)?,
-        negative_until: row.get(7)?,
-        tags: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
-    })
-}
-
 impl Store {
     pub fn get_channel_identity(
         &self,
@@ -194,21 +173,29 @@ impl Store {
         channel_id: ChannelId,
         chat_id: &str,
     ) -> Result<Option<ChannelChat>> {
+        let sql = format!(
+            "{} WHERE channel_id=? AND chat_id=?",
+            crate::channel::thread::CHAT_SELECT
+        );
         self.0
             .query_row(
-                "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until,tags_json FROM channel_chats WHERE channel_id=? AND chat_id=?",
+                &sql,
                 params![channel_id.to_string(), chat_id],
-                decode_chat,
+                crate::channel::thread::decode_chat,
             )
             .optional()
             .map_err(Into::into)
     }
 
     pub fn list_channel_chats(&self, channel_id: ChannelId) -> Result<Vec<ChannelChat>> {
-        let mut stmt = self.0.prepare(
-            "SELECT channel_id,chat_id,chat_name,chat_type,peer_open_id,peer_name,fetched_at,negative_until,tags_json FROM channel_chats WHERE channel_id=?",
+        let mut stmt = self.0.prepare(&format!(
+            "{} WHERE channel_id=?",
+            crate::channel::thread::CHAT_SELECT
+        ))?;
+        let rows = stmt.query_map(
+            [channel_id.to_string()],
+            crate::channel::thread::decode_chat,
         )?;
-        let rows = stmt.query_map([channel_id.to_string()], decode_chat)?;
         rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 

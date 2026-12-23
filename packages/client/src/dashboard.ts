@@ -177,6 +177,11 @@ export interface Quotasnapshot {
   refreshing: boolean;
 }
 
+export interface Quotahistory {
+  snapshots: Quotasnapshot[];
+  count: number;
+}
+
 export interface Slowhumanturn {
   "turn_id": string;
   "group_id": string;

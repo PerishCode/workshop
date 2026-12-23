@@ -100,10 +100,28 @@ struct ModelsAndNavigationTests {
     }
 
     @Test func composerContextFormatting() {
+        let id = "11111111-2222-3333-4444-555555555555"
+        let statedir = "/Users/dev/.local/state/workshop/groups/\(id)"
         #expect(ComposerContext.repoBasename(from: "/Users/dev/work/atlas///") == "atlas")
         #expect(ComposerContext.repoBasename(from: "C:\\work\\workshop\\") == "workshop")
         #expect(ComposerContext.scopeLabel(repoRoot: "/projects/atlas/", worktreePath: "/worktrees/a") == "atlas")
-        #expect(ComposerContext.scopeLabel(repoRoot: "/projects/atlas", isSecretary: true) == "Global Secretary")
+        #expect(ComposerContext.scopeLabel(repoRoot: nil, worktreePath: "/worktrees/cache/") == "cache")
+        #expect(ComposerContext.scopeLabel(repoRoot: nil, worktreePath: nil, cwd: nil) == nil)
+        #expect(ComposerContext.scopeLabel(repoRoot: nil, worktreePath: nil, cwd: statedir) == nil)
+        #expect(
+            ComposerContext.scopeLabel(repoRoot: nil, worktreePath: nil, cwd: "/state/workshop/groups/\(id)") == nil)
+        #expect(
+            ComposerContext.scopeLabel(repoRoot: nil, worktreePath: nil, cwd: "/Users/dev/tmp/\(id.uppercased())")
+                == nil
+        )
+        #expect(
+            ComposerContext.scopeLabel(
+                repoRoot: nil,
+                worktreePath: "\(statedir)/scratch",
+                cwd: "/projects/atlas"
+            ) == "atlas"
+        )
+        #expect(ComposerContext.scopeLabel(repoRoot: "/projects/atlas", cwd: statedir) == "atlas")
         #expect(
             ComposerContext.placeholder(groupTitle: "Release readiness", agentName: "Helper")
                 == "Message Release readiness · Helper"

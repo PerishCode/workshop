@@ -1,6 +1,7 @@
 use super::*;
 
-const SUBMIT_GUIDANCE: &str = "Pricing: 1x micro pi-light for single-hop grep/watch; ~3x codex-light ⇄ agy-light bounded edits and reasoning investigate; ~8x agy-standard cross-module (never agy-neon-standard for leaves); ~25x codex-standard heavy engineering. Balance 3x/8x leaves evenly when both pools are healthy (>=25% remaining). Use workshop integrate for merge/rebase/test/install handoffs. Spawn leaves with explicit --template and --task-kind. Add --tier-reason for heavy tiers or micro implement, repair, or verify. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for ~70% quota savings.";
+const COORDINATE_GUIDANCE: &str = "1x scout is strictly reserved for blind exploration (unknown file/PR/API coordinates) and --watch-pr/--watch-ci watching. Whenever explicit coordinates are known (PR URL, exact file paths, Material UUID, or API endpoint), Leaders MUST dispatch a single-hop 3x/8x worker directly to completion instead of inserting a 1x scout that adds an extra 25x Leader relay turn.";
+const SUBMIT_GUIDANCE: &str = "Pricing: 1x micro pi-light for blind exploration and --watch-pr/--watch-ci watching; ~3x codex-light ⇄ agy-light bounded edits and reasoning investigate; ~8x agy-standard cross-module (never agy-neon-standard for leaves); ~25x codex-standard heavy engineering. Balance 3x/8x leaves evenly when both pools are healthy (>=25% remaining). Use workshop integrate for merge/rebase/test/install handoffs. Spawn leaves with explicit --template and --task-kind. Add --tier-reason for heavy tiers or micro implement, repair, or verify. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for ~70% quota savings. Known-coordinate rule: 1x scout is strictly reserved for blind exploration (unknown file/PR/API coordinates) and --watch-pr/--watch-ci watching. Whenever explicit coordinates are known (PR URL, exact file paths, Material UUID, or API endpoint), Leaders MUST dispatch a single-hop 3x/8x worker directly to completion instead of inserting a 1x scout that adds an extra 25x Leader relay turn.";
 
 pub(crate) const HEALTHY_POOL_FLOOR_PCT: f64 = 25.0;
 
@@ -143,7 +144,7 @@ fn step_reminder(db: &Store, agent: &Agent, step: u64) -> String {
             "a leaf worker"
         };
         return format!(
-            "Pre-reminder: step 4 reached (stay <= 5 steps). Batch remaining read-only checks into one command, or hand off via workshop scout, workshop integrate, or {tail}."
+            "Pre-reminder: step 4 reached (stay <= 5 steps). Batch remaining read-only checks into one command, or hand off via workshop scout, workshop integrate, or {tail}. {COORDINATE_GUIDANCE}"
         );
     }
     let lead = if step == 6 {
@@ -153,11 +154,11 @@ fn step_reminder(db: &Store, agent: &Agent, step: u64) -> String {
     };
     if in_secretary {
         format!(
-            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop secretary dispatch with explicit --template and --task-kind."
+            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop secretary dispatch with explicit --template and --task-kind. {COORDINATE_GUIDANCE}"
         )
     } else {
         format!(
-            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop agent spawn --template <codex-light|agy-light|agy-standard> --task-kind <kind> (balance 3x codex-light ⇄ agy-light / 8x agy-standard), then assign the task."
+            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop agent spawn --template <codex-light|agy-light|agy-standard> --task-kind <kind> (balance 3x codex-light ⇄ agy-light / 8x agy-standard), then assign the task. {COORDINATE_GUIDANCE}"
         )
     }
 }

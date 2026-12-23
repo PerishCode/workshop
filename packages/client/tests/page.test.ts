@@ -472,8 +472,8 @@ it("fetches channel threads and timeline with bidirectional cursor pagination", 
   const page = await api.getChannelThread("ch1", "chat alpha", {
     thread_id: "th1",
     limit: 50,
-    cursor: "cur1",
-    order: "asc",
+    before: "older cursor",
+    after: "newer cursor",
   });
   expect(page.items).toHaveLength(3);
   expect(page.items[1].source).toBe("delivery");
@@ -496,5 +496,5 @@ it("fetches channel threads and timeline with bidirectional cursor pagination", 
   expect((await api.updateChannel("ch1", { delivery_policy: "disabled" })).channel.id).toBe("ch1");
   expect(calls[0].url).toContain("chat_id=chat%20alpha&limit=25&cursor=tcur1");
   expect(calls[1].url).toContain("include_ephemeral=false");
-  expect(calls[1].url).toContain("thread_id=th1&limit=50&cursor=cur1&order=asc");
+  expect(calls[1].url).toContain("thread_id=th1&limit=50&before=older%20cursor&after=newer%20cursor");
 });

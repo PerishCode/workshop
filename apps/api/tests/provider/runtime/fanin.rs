@@ -205,8 +205,8 @@ async fn wave_fanin_sliding_window_respects_hard_cap() {
 async fn wave_fanin_exemptions_bypass_immediately() {
     let env = setup_env_with(&[
         ("WORKSHOP_WAKE_COALESCE_MS", "0"),
-        ("WORKSHOP_WAVE_FANIN_MS", "5000"),
-        ("WORKSHOP_WAVE_FANIN_CAP_MS", "10000"),
+        ("WORKSHOP_WAVE_FANIN_MS", "500"),
+        ("WORKSHOP_WAVE_FANIN_CAP_MS", "1000"),
     ]);
     let (gid, leader_id, workers) = make_group_with_workers(&env, "ExemptWave", 3).await;
     let t1 = assign_task(&env, &gid, &workers[0].0, "Normal 1").await;
@@ -256,14 +256,51 @@ async fn wave_fanin_exemptions_bypass_immediately() {
     let chat_at = std::time::Instant::now();
     env.post(
         &format!("groups/{cgid}/posts"),
-        json!({"author_label": "Operator", "body": "status check", "mentions": ["Leader"], "wake": true}),
+        json!({"author_agent_id": cworkers[0].0, "body": "status check", "mentions": ["Leader"], "wake": true}),
         201,
     )
     .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(agent_turns(&env, &cgid, &cleader).await.is_empty());
     let cturns = wait_turns(&env, &cgid, &cleader, 1, Duration::from_millis(900)).await;
-    assert!(chat_at.elapsed() < Duration::from_millis(900));
+    assert!(chat_at.elapsed() >= Duration::from_millis(500));
     let cprompt = cturns[0]["prompt"].as_str().unwrap();
     assert!(cprompt.contains("Normal C1") && cprompt.contains("status check"));
+    assert_eq!(cturns[0]["trigger_task_id"].as_str(), Some(c1.as_str()));
+}
+
+#[tokio::test]
+async fn interaction_pending_uses_bounded_coalesce() {
+    let env = setup_env_with(&[("WORKSHOP_WAKE_COALESCE_MS", "300")]);
+    let (gid, leader_id, workers) = make_group_with_workers(&env, "InteractionWave", 1).await;
+    let response = env
+        .send(
+            bearer(
+                &env.client,
+                &env.api,
+                reqwest::Method::POST,
+                "interactions",
+                &workers[0].1,
+            )
+            .json(&json!({
+                "source_group_id": gid,
+                "title": "Routine input",
+                "target": "leader",
+                "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+            })),
+            201,
+        )
+        .await;
+    assert_eq!(response["interaction"]["status"], "pending");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(agent_turns(&env, &gid, &leader_id).await.is_empty());
+    let turns = wait_turns(&env, &gid, &leader_id, 1, Duration::from_secs(2)).await;
+    assert!(
+        turns[0]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Routine input")
+    );
 }
 
 #[tokio::test]

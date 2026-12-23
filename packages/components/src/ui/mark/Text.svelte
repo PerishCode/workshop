@@ -5,23 +5,41 @@ let {
   kind = "body",
   as,
   block,
+  clamp = false,
+  nowrap = false,
   children,
 }: {
   kind?: "body" | "heading" | "title" | "lead" | "label" | "metric" | "muted" | "mono";
   as?: string;
   block?: boolean;
+  clamp?: boolean;
+  nowrap?: boolean;
   children: Snippet;
 } = $props();
 
 let tag = $derived(as ?? (kind === "heading" ? "h2" : kind === "title" ? "h1" : "span"));
 </script>
 
-<svelte:element this={tag} class={kind} style:display={block === undefined ? null : block ? "block" : "inline"}>
+<svelte:element
+  this={tag}
+  class={[kind, clamp && "clamp", nowrap && "nowrap"]}
+  style:display={block === undefined ? null : block ? "block" : "inline"}
+>
   {@render children()}
 </svelte:element>
 
 <style>
 @layer component {
+  .clamp {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .nowrap {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
   .title {
     font-family: var(--display);
     font-size: var(--large);

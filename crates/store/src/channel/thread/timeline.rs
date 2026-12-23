@@ -351,6 +351,10 @@ impl Store {
         } else {
             items.truncate(cap);
         }
+        let cached = maps.chats.get(chat_id);
+        let chat_profile = cached.and_then(|c| c.profile_summary());
+        let tags = cached.map(|c| c.tags.clone()).unwrap_or_default();
+        let peer_profile = resolve_peer_profile(cached, chat_id, &items, &maps);
         let next_cursor = has_more
             .then(|| items.last().map(|i| format_cursor(i.at(), i.id())))
             .flatten();
@@ -362,6 +366,38 @@ impl Store {
             security_events,
             next_cursor,
             has_more,
+            chat_profile,
+            peer_profile,
+            tags,
         })
     }
+}
+
+fn resolve_peer_profile(
+    cached: Option<&workshop_core::ChannelChat>,
+    chat_id: &str,
+    items: &[ThreadItem],
+    maps: &Maps,
+) -> Option<workshop_core::PersonProfileSummary> {
+    if let Some(id) = cached.and_then(|c| c.peer_open_id.as_deref())
+        && let Some(profile) = maps.people.get(id)
+    {
+        return Some(profile.clone());
+    }
+    let chat_type = cached.and_then(|c| c.chat_type.as_deref());
+    if chat_type == Some("p2p")
+        && let Some(profile) = maps.people.get(chat_id)
+    {
+        return Some(profile.clone());
+    }
+    if chat_type == Some("group") {
+        return None;
+    }
+    items.iter().find_map(|item| match item {
+        ThreadItem::Inbound {
+            sender_profile: Some(profile),
+            ..
+        } => Some(profile.clone()),
+        _ => None,
+    })
 }

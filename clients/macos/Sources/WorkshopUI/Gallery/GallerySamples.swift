@@ -54,4 +54,42 @@ enum GallerySamples {
 
     static let longTruncationText = String(repeating: "compact-semantic-content ", count: 10)
     static let mentionCandidates = ["alice", "bob", "carol", "dave"]
+
+    static let sampleQuotaBadges: [QuotaVelocityItem] = [
+        QuotaVelocityItem(
+            id: "codex",
+            providerLabel: "Codex",
+            bucketLabel: "5h",
+            remainingPct: 68.5,
+            remainingLabel: "68.5%",
+            burnRateLabel: "4.2 pp/h",
+            runwayLabel: "16.3h"
+        ),
+        QuotaVelocityItem(
+            id: "antigravity",
+            providerLabel: "Antigravity",
+            bucketLabel: "5h",
+            remainingPct: 24.0,
+            remainingLabel: "24.0%",
+            status: "stale"
+        ),
+    ]
+
+    static let sampleUsageItem = UsageBarItem(
+        id: "codex:model-alpha",
+        harness: "codex",
+        model: "model-alpha",
+        turns: 14,
+        uncachedInput: 40_000,
+        cached: 960_000,
+        output: 18_000,
+        total: 1_018_000,
+        billable: 58_000,
+        cacheHitPct: 96.0,
+        primaryLabel: "58.0K",
+        uncachedLabel: "40.0K",
+        cachedLabel: "960.0K",
+        outputLabel: "18.0K",
+        cacheHitLabel: "96.0%"
+    )
 }

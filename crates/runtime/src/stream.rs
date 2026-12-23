@@ -96,13 +96,48 @@ pub(crate) fn value_bytes(value: &Value) -> u64 {
         .unwrap_or(0)
 }
 
+fn first_u64(value: &Value, keys: &[&str]) -> u64 {
+    keys.iter()
+        .find_map(|key| value[key].as_u64())
+        .unwrap_or_default()
+}
+
+fn resolve_context_used(value: &Value, source: &Value) -> u64 {
+    let last = &value["last"];
+    if last.is_object() {
+        let last_ctx = first_u64(
+            last,
+            &[
+                "used",
+                "contextUsed",
+                "context_used",
+                "totalTokens",
+                "total_tokens",
+                "inputTokens",
+                "input_tokens",
+            ],
+        );
+        if last_ctx > 0 {
+            return last_ctx;
+        }
+    }
+    first_u64(source, &["used", "contextUsed", "context_used"])
+}
+
+fn resolve_pi_context(value: &Value, step_input: u64) -> u64 {
+    let explicit = first_u64(value, &["used", "contextUsed", "context_used"]);
+    if explicit > 0 {
+        return explicit;
+    }
+    if step_input > 0 {
+        return step_input;
+    }
+    first_u64(value, &["totalTokens", "total_tokens"])
+}
+
 impl Worker {
     pub(crate) fn pi_usage(&mut self, value: &Value) {
-        let count = |keys: &[&str]| {
-            keys.iter()
-                .find_map(|key| value[key].as_u64())
-                .unwrap_or_default()
-        };
+        let count = |keys: &[&str]| first_u64(value, keys);
         let raw_input = count(&["inputTokens", "input_tokens", "input"]);
         let output = count(&["outputTokens", "output_tokens", "output"]);
         let cached = count(&[
@@ -118,8 +153,7 @@ impl Worker {
             raw_input
         };
         let step_total = raw_total.max(step_input.saturating_add(output));
-        let context_used = count(&["used", "contextUsed", "context_used"])
-            .max(count(&["totalTokens", "total_tokens"]));
+        let step_ctx = resolve_pi_context(value, step_input);
         let context_limit = count(&[
             "contextWindow",
             "context_window",
@@ -130,7 +164,9 @@ impl Worker {
         self.pi_usage.cached = self.pi_usage.cached.saturating_add(cached);
         self.pi_usage.output = self.pi_usage.output.saturating_add(output);
         self.pi_usage.total = self.pi_usage.total.saturating_add(step_total);
-        self.pi_usage.context_used = self.pi_usage.context_used.max(context_used).max(step_input);
+        if step_ctx > 0 {
+            self.pi_usage.context_used = step_ctx;
+        }
         self.pi_usage.context_limit = self
             .pi_usage
             .context_limit
@@ -179,11 +215,7 @@ impl Worker {
             "total",
             "used",
         ]);
-        let last_ctx = value["last"]["totalTokens"]
-            .as_u64()
-            .or_else(|| value["last"]["total_tokens"].as_u64())
-            .unwrap_or_default();
-        let context_used = count(&["used", "contextUsed", "context_used"]).max(last_ctx);
+        let context_used = resolve_context_used(value, source);
         let fallback_limit = count(&[
             "size",
             "contextWindow",
@@ -318,5 +350,61 @@ impl Worker {
             return self.handle_response(id, &frame);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_used_prefers_last_call_over_cumulative_total() {
+        let codex = json!({
+            "total": { "inputTokens": 480_000, "outputTokens": 20_000, "totalTokens": 500_000, "used": 500_000 },
+            "last": { "inputTokens": 58_000, "outputTokens": 1_200, "totalTokens": 59_200 },
+            "modelContextWindow": 200_000,
+        });
+        assert_eq!(resolve_context_used(&codex, &codex["total"]), 59_200);
+
+        let last_explicit = json!({
+            "total": { "totalTokens": 600_000 },
+            "last": { "used": 41_000, "totalTokens": 120_000 },
+        });
+        assert_eq!(
+            resolve_context_used(&last_explicit, &last_explicit["total"]),
+            41_000
+        );
+
+        let last_input = json!({
+            "total": { "totalTokens": 400_000 },
+            "last": { "inputTokens": 44_500, "outputTokens": 500 },
+        });
+        assert_eq!(
+            resolve_context_used(&last_input, &last_input["total"]),
+            44_500
+        );
+
+        let agy_update =
+            json!({ "sessionUpdate": "usage_update", "used": 62_000, "size": 1_048_576 });
+        assert_eq!(resolve_context_used(&agy_update, &agy_update), 62_000);
+
+        let agy_result =
+            json!({ "inputTokens": 420_000, "outputTokens": 5_000, "totalTokens": 425_000 });
+        assert_eq!(resolve_context_used(&agy_result, &agy_result), 0);
+    }
+
+    #[test]
+    fn pi_context_uses_last_step_and_explicit_used() {
+        let step1 = json!({ "input": 120_000, "output": 1_000, "totalTokens": 121_000 });
+        assert_eq!(resolve_pi_context(&step1, 120_000), 120_000);
+
+        let step2_compacted = json!({ "input": 35_000, "output": 400, "totalTokens": 35_400 });
+        assert_eq!(resolve_pi_context(&step2_compacted, 35_000), 35_000);
+
+        let cumulative_total = json!({ "used": 48_000, "input": 90_000, "totalTokens": 480_000 });
+        assert_eq!(resolve_pi_context(&cumulative_total, 90_000), 48_000);
+
+        let only_total = json!({ "totalTokens": 27_500 });
+        assert_eq!(resolve_pi_context(&only_total, 0), 27_500);
     }
 }

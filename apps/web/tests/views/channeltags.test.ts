@@ -42,15 +42,15 @@ it("renders thread search bar, active tag chip, and clean timeline without noise
       channeloptions: [{ value: "ch1", label: "Bot A" }],
       activeid: "ch1",
       query: "ops",
-      tag: "release",
-      filter: "all",
-      counts: { all: 2, user: 0, risk: 1, muted: 0, blocked: 0 },
+      panel: "p2p",
+      counts: { p2p: 2, group: 5 },
       onchannel: () => {},
-      onfilter: () => {},
+      onpanel: () => {},
     },
   }).body;
-  expect(filters).toContain("Search chats or #tags...");
-  expect(filters).toContain("#release ×");
+  expect(filters).toContain("账号");
+  expect(filters).toContain("群聊");
+  expect(filters).toContain("搜索姓名、昵称、标签、职责、群用途...");
 
   const entry = {
     key: "in_1",

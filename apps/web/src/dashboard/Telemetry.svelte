@@ -1,6 +1,6 @@
 <script lang="ts">
 import { Chart, Dashgrid, Panel } from "@workshop/chart";
-import type { Dashboard } from "@workshop/client";
+import type { Dashboard, Quotasnapshot, Dashboardwindow } from "@workshop/client";
 import { Empty, Grid, Line, Meter, Segment, Stack, Tag, Text } from "@workshop/components";
 import { duration, percent, tokens } from "../lib/format";
 import Trackmix from "../views/group/Trackmix.svelte";
@@ -27,21 +27,33 @@ import {
   streaktone,
   tokenoption,
   topstreaks,
+  billingmodes,
+  type Billingmode,
 } from "../views/group/charts";
+import { quotavelocity } from "./quota";
+import { trailingcaption } from "../window/kpi";
 
 let {
   dashboard,
+  window,
+  quotaSnapshot,
+  quotaHistory,
   scope = "",
   mode = $bindable<Costmode>("tokens"),
   opengroup,
   openagent,
 }: {
   dashboard: Dashboard;
+  window?: Dashboardwindow;
+  quotaSnapshot?: Quotasnapshot;
+  quotaHistory?: Quotasnapshot[];
   scope?: string;
   mode?: Costmode;
   opengroup?: (id: string) => void;
   openagent?: (groupid: string, agentid: string) => void;
 } = $props();
+
+let billing = $state<Billingmode>("billable");
 
 let active = $derived(hasusage(dashboard));
 let quota = $derived(mode === "quota");
@@ -73,6 +85,13 @@ let costfmt = (value: number) => formatcost(value, mode);
 let maxrole = $derived(Math.max(1, ...byrole.map((row) => rolecost(row.usage.total))));
 let roletag = $derived(byrole.length + " roles");
 let mixnote = $derived("~" + ratio.toFixed(1) + "x fleet mix");
+let velocity = $derived(quotavelocity(quotaSnapshot, quotaHistory));
+let velocitylabel = $derived(
+  velocity?.burn
+    ? `${velocity.burn.toFixed(1)} pp/h · ${velocity.runway?.toFixed(1) ?? "—"}h runway`
+    : "Velocity unavailable",
+);
+let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% remaining` : "Quota unavailable");
 </script>
 
 {#snippet streakhighlights()}
@@ -210,6 +229,13 @@ let mixnote = $derived("~" + ratio.toFixed(1) + "x fleet mix");
   <Segment label="Cost view" options={costmodes} bind:value={mode} />
 {/snippet}
 
+{#snippet billingtoggle()}
+  <Line flow="fold" gap="0.35rem">
+    <Segment label="Billing" options={billingmodes} bind:value={billing} />
+    {@render costtoggle()}
+  </Line>
+{/snippet}
+
 {#snippet spendtagitem(row: Harnessrow)}
   {@const cost = harnesscost(dashboard, row, mode)}
   <Tag tone={row.key === "pi" ? "ok" : row.key === "codex" ? "accent" : "neutral"}>
@@ -237,15 +263,22 @@ let mixnote = $derived("~" + ratio.toFixed(1) + "x fleet mix");
     subtitle={quota ? "Est. quota units · " + quotalegend : "Spend and turns across models and harnesses"}
     badge={spendtag}
     tone="ok"
-    actions={costtoggle}
+    actions={billingtoggle}
   >
     <Stack gap="0.45rem">
+      <Line flow="fold" gap="0.35rem">
+        <Tag tone={velocity?.burn ? "warn" : "neutral"}>{velocitylabel}</Tag>
+        <Tag tone={velocity && velocity.remaining < 25 ? "danger" : "accent"}>{remaininglabel}</Tag>
+      </Line>
       <Chart
-        option={spendoption(dashboard, mode)}
+        option={spendoption(dashboard, mode, billing)}
         height="14rem"
         empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
         emptytext="No harness or model turns recorded yet"
       />
+      {#if trailingcaption(window)}
+        <Text kind="muted">{trailingcaption(window)}</Text>
+      {/if}
       {#if dashboard.usage.by_harness.length}
         {@render spendmeta()}
       {:else if quota}

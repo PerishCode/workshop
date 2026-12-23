@@ -121,16 +121,22 @@ it("renders live capsules, collapses closed badges, and shows clickable security
     ],
   };
   const html = render(Mirror, {
-    props: { initialchannel: "ch1", initialthreads: threads, initialpage: page, initialopen: true },
+    props: {
+      initialchannel: "ch1",
+      initialthreads: threads,
+      initialpage: page,
+      initialpanel: "group",
+      initialopen: true,
+    },
   }).body;
-  expect(html).toContain("Verifying · ETA 30s");
+  expect(html).toContain("处理中");
   expect(html).toContain("building · ETA 20s");
   expect(html).not.toContain("hidden_stage");
   expect(html).not.toContain("hidden_label");
   expect(html).not.toContain("stale_badge");
   expect(html).toContain("rule: uri_secret");
   expect(html).toContain("mono");
-  expect(html).toContain("Inspect security alert sec_rule");
+  expect(html).toContain("查看安全告警 cage_block");
   expect(html).toContain("Legacy block without rule");
-  expect(html).toContain("Raw JSON");
+  expect(html).toContain("查看原始报文");
 });

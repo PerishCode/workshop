@@ -78,6 +78,15 @@ fn submit_guidance_keeps_pricing_without_fatigue_language() {
     for needle in needles {
         assert!(guide.contains(needle), "missing {needle}");
     }
+    for needle in [
+        "1x scout is strictly reserved for blind exploration",
+        "--watch-pr/--watch-ci",
+        "PR URL, exact file paths, Material UUID, or API endpoint",
+        "Leaders MUST dispatch a single-hop 3x/8x worker directly to completion",
+        "extra 25x Leader relay turn",
+    ] {
+        assert!(guide.contains(needle), "missing {needle}");
+    }
     let lower = guide.to_ascii_lowercase();
     for forbidden in ["context is getting heavy", "55%", "retire", "fatigue"] {
         assert!(!lower.contains(forbidden), "unexpected {forbidden}");
@@ -223,6 +232,9 @@ fn step_budget_reminder_splits_group_leader_and_secretary_seat() {
     assert!(regular_msg.contains("workshop scout"));
     assert!(regular_msg.contains("workshop integrate"));
     assert!(regular_msg.contains("<= 5 steps"));
+    assert!(regular_msg.contains("known"));
+    assert!(regular_msg.contains("single-hop 3x/8x worker directly to completion"));
+    assert!(regular_msg.contains("--watch-pr/--watch-ci"));
     assert!(!regular_msg.contains("secretary dispatch"));
     assert!(secretary_msg.contains("workshop secretary dispatch"));
     assert!(secretary_msg.contains("workshop scout"));

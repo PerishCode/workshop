@@ -27,3 +27,7 @@ export function windowlabel(value?: Dashboardwindow) {
   if (target === "30d") return "30d";
   return windows.find((row) => row.value === target)?.label ?? "24h";
 }
+
+export function trailingcaption(value?: Dashboardwindow) {
+  return value === "24h" || value === "7d" || value === "all" ? "Includes historical pre-upgrade traffic" : "";
+}

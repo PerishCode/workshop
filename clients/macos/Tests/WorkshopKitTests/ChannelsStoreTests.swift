@@ -289,6 +289,74 @@ struct ChannelsStoreTests {
         #expect(store.threads.first?.tags == ["ops", "priority"])
         #expect(store.tagError != nil)
     }
+
+    @Test func timelineAdditiveFieldsDecodingAndFallback() throws {
+        let legacyJSON =
+            #"{"channel_id":"ch1","chat_id":"chat-a","items":[],"next_cursor":null,"prev_cursor":"old-1","has_more":false}"#
+        let legacy = try makeDecoder().decode(ChannelTimelinePage.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.hasOlder == nil)
+        #expect(legacy.effectiveHasOlder == true)
+        #expect(legacy.prevCursor == "old-1")
+        #expect(legacy.retentionDays == 14)
+
+        let emptyJSON =
+            #"{"channel_id":"ch1","chat_id":"chat-a","items":[],"next_cursor":null,"prev_cursor":null,"has_more":false}"#
+        let empty = try makeDecoder().decode(ChannelTimelinePage.self, from: Data(emptyJSON.utf8))
+        #expect(empty.effectiveHasOlder == false)
+        #expect(empty.retentionDays == 14)
+
+        let modernJSON =
+            #"{"channel_id":"ch1","chat_id":"chat-a","items":[],"next_cursor":null,"prev_cursor":"old-2","has_more":false,"has_older":false,"retention_days":30}"#
+        let modern = try makeDecoder().decode(ChannelTimelinePage.self, from: Data(modernJSON.utf8))
+        #expect(modern.hasOlder == false)
+        #expect(modern.effectiveHasOlder == false)
+        #expect(modern.retentionDays == 30)
+    }
+
+    @Test @MainActor func loadOlderMessagesPrependsDeduplicatedAndWiresQueries() async throws {
+        let recorder = RequestRecorder()
+        let client = makeStubClient { req in
+            recorder.record(req)
+            return handlePaginationRequest(req)
+        }
+        let store = ChannelsStore(client: client)
+        await store.loadChannels()
+        #expect(store.hasOlderTimeline == true)
+        #expect(store.timelinePrevCursor == "c-prev-1")
+        #expect(store.retentionDays == 21)
+        #expect(store.timeline.map(\.id) == ["m1", "m2"])
+        #expect(recorder.seen.contains { $0.contains("limit=40") })
+
+        await store.loadOlderMessages()
+        #expect(recorder.seen.contains { $0.contains("before=c-prev-1") })
+        #expect(store.timeline.map(\.id) == ["m0", "m1", "m2"])
+        #expect(store.timeline.first(where: { $0.id == "m1" })?.renderedText == "One")
+        #expect(store.hasOlderTimeline == false)
+        #expect(store.timelinePrevCursor == nil)
+        #expect(store.retentionDays == 7)
+        #expect(store.isLoadingOlder == false)
+
+        _ = try await client.getChannelThread(
+            channelId: "ch1", chatId: "chat-a", limit: 10, before: "b1", after: "a1")
+        #expect(
+            recorder.seen.contains { $0.contains("before=b1") && $0.contains("after=a1") && $0.contains("limit=10") })
+    }
+}
+
+private func handlePaginationRequest(_ req: URLRequest) -> (delayMs: Int, HTTPURLResponse, Data) {
+    let url = req.url!
+    let query = url.query ?? ""
+    guard url.path == "/api/v1/channels/ch1/threads/chat-a" else { return handleChannelRequest(req) }
+    if query.contains("before=c-prev-1") {
+        return stubJSON(
+            url,
+            #"{"channel_id":"ch1","chat_id":"chat-a","items":[{"id":"m0","kind":"inbound","rendered_text":"Zero","created_at":"2026-01-01T00:00:00Z"},{"id":"m1","kind":"inbound","rendered_text":"Dup One","created_at":"2026-01-01T00:01:00Z"}],"security_events":[],"next_cursor":null,"prev_cursor":null,"has_more":false,"has_older":false,"retention_days":7}"#
+        )
+    }
+    return stubJSON(
+        url,
+        #"{"channel_id":"ch1","chat_id":"chat-a","items":[{"id":"m1","kind":"inbound","rendered_text":"One","created_at":"2026-01-01T00:01:00Z"},{"id":"m2","kind":"outbound","rendered_text":"Two","created_at":"2026-01-01T00:02:00Z"}],"security_events":[],"next_cursor":null,"prev_cursor":"c-prev-1","has_more":false,"has_older":true,"retention_days":21}"#
+    )
 }
 
 private final class PatchToggle: @unchecked Sendable {

@@ -67,6 +67,8 @@ pub struct Threads {
     pub chat: Option<String>,
     #[arg(long, value_name = "THREAD_ID")]
     pub thread: Option<String>,
+    #[arg(long, value_name = "p2p|group")]
+    pub chat_type: Option<String>,
     #[arg(long, value_name = "KEYWORD")]
     pub q: Option<String>,
     #[arg(long, value_name = "TAG")]
@@ -84,6 +86,8 @@ pub enum Thread {
     List {
         #[command(flatten)]
         target: Target,
+        #[arg(long, value_name = "p2p|group")]
+        chat_type: Option<String>,
         #[arg(long, value_name = "KEYWORD")]
         q: Option<String>,
         #[arg(long, value_name = "TAG")]
@@ -104,6 +108,34 @@ pub enum Thread {
         add: Vec<String>,
         #[arg(long = "remove", value_name = "TAG")]
         remove: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum Chat {
+    Set {
+        #[arg(value_name = "CHANNEL")]
+        channel: String,
+        #[arg(value_name = "CHAT_ID")]
+        chat_id: String,
+        #[arg(long, value_parser = ["project", "review", "alert", "team"])]
+        kind: Option<String>,
+        #[arg(long)]
+        purpose: Option<String>,
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        #[arg(long)]
+        clear_tags: bool,
+        #[arg(long = "linked-group", value_name = "GROUP_ID")]
+        linked_group: Option<String>,
+        #[arg(long, value_parser = ["inferred", "verified"])]
+        trust: Option<String>,
+    },
+    Show {
+        #[arg(value_name = "CHANNEL")]
+        channel: String,
+        #[arg(value_name = "CHAT_ID")]
+        chat_id: String,
     },
 }
 
@@ -128,6 +160,9 @@ pub async fn execute_threads(c: &Client, cmd: &Threads) -> Result {
     }
     if let Some(cursor) = cmd.cursor.as_deref().filter(|s| !s.trim().is_empty()) {
         query.push(format!("cursor={}", encode_segment(cursor.trim())));
+    }
+    if let Some(chat_type) = cmd.chat_type.as_deref().filter(|s| !s.trim().is_empty()) {
+        query.push(format!("chat_type={}", encode_segment(chat_type.trim())));
     }
     if let Some(q) = cmd.q.as_deref().filter(|s| !s.trim().is_empty()) {
         query.push(format!("q={}", encode_segment(q.trim())));
@@ -207,6 +242,7 @@ pub async fn execute_thread(c: &Client, cmd: &Thread) -> Result {
     match cmd {
         Thread::List {
             target,
+            chat_type,
             q,
             tag,
             limit,
@@ -214,6 +250,9 @@ pub async fn execute_thread(c: &Client, cmd: &Thread) -> Result {
         } => {
             let id = resolve_target(c, target).await?;
             let mut query = Vec::new();
+            if let Some(chat_type) = chat_type.as_deref().filter(|s| !s.trim().is_empty()) {
+                query.push(format!("chat_type={}", encode_segment(chat_type.trim())));
+            }
             if let Some(q) = q.as_deref().filter(|s| !s.trim().is_empty()) {
                 query.push(format!("q={}", encode_segment(q.trim())));
             }
@@ -254,4 +293,77 @@ pub async fn execute_thread(c: &Client, cmd: &Thread) -> Result {
             .await
         }
     }
+}
+
+pub async fn execute_chat(c: &Client, cmd: &Chat) -> Result {
+    match cmd {
+        Chat::Set {
+            channel,
+            chat_id,
+            kind,
+            purpose,
+            tags,
+            clear_tags,
+            linked_group,
+            trust,
+        } => {
+            let id = resolve(c, channel).await?;
+            let chat = chat_id.trim();
+            if chat.is_empty() {
+                return Err("chat_id required".into());
+            }
+            let encoded = encode_segment(chat);
+            let mut body = serde_json::Map::new();
+            if let Some(kind) = kind {
+                body.insert("kind".into(), json!(kind));
+            }
+            if let Some(purpose) = purpose {
+                body.insert("purpose".into(), json!(purpose));
+            }
+            if *clear_tags {
+                body.insert("tags".into(), json!([]));
+            } else if !tags.is_empty() {
+                body.insert("tags".into(), json!(tags));
+            }
+            if let Some(group) = linked_group {
+                let gid = group::resolve_group(c, group).await?;
+                body.insert("linked_group_id".into(), json!(gid));
+            }
+            body.insert(
+                "trust".into(),
+                json!(trust.as_deref().unwrap_or("verified")),
+            );
+            c.patch(
+                &format!("channels/{id}/threads/{encoded}/profile"),
+                Value::Object(body),
+            )
+            .await
+        }
+        Chat::Show { channel, chat_id } => {
+            let id = resolve(c, channel).await?;
+            let chat = chat_id.trim();
+            if chat.is_empty() {
+                return Err("chat_id required".into());
+            }
+            let encoded = encode_segment(chat);
+            let page = c
+                .get(&format!("channels/{id}/threads?chat_id={encoded}"))
+                .await?;
+            if let Some(row) = page["threads"].as_array().and_then(|rows| rows.first()) {
+                return Ok(show_chat_payload(row));
+            }
+            Ok(json!({"chat_id": chat, "chat_profile": null, "tags": []}))
+        }
+    }
+}
+
+fn show_chat_payload(row: &Value) -> Value {
+    json!({
+        "chat_id": row["chat_id"],
+        "chat_name": row["chat_name"],
+        "chat_type": row["chat_type"],
+        "tags": row["tags"],
+        "chat_profile": row["chat_profile"],
+        "peer_profile": row["peer_profile"],
+    })
 }

@@ -113,6 +113,104 @@ pub struct ThreadLiveStatus {
     pub updated_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatKind {
+    Project,
+    Review,
+    Alert,
+    Team,
+}
+impl ChatKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Review => "review",
+            Self::Alert => "alert",
+            Self::Team => "team",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "project" => Some(Self::Project),
+            "review" => Some(Self::Review),
+            "alert" => Some(Self::Alert),
+            "team" => Some(Self::Team),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChatProfileSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ChatKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_group_id: Option<crate::GroupId>,
+    #[serde(default)]
+    pub trust: crate::ProfileTrust,
+}
+
+impl ChatProfileSummary {
+    pub fn has_metadata(&self) -> bool {
+        self.kind.is_some()
+            || self
+                .purpose
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || !self.tags.is_empty()
+            || self.linked_group_id.is_some()
+    }
+    pub fn format_line(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(kind) = self.kind {
+            parts.push(kind.as_str().to_string());
+        }
+        if let Some(purpose) = self
+            .purpose
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(purpose.to_string());
+        }
+        if let Some(group_id) = self.linked_group_id {
+            parts.push(format!("group={group_id}"));
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        parts.push(self.trust.as_str().to_string());
+        Some(parts.join(" | "))
+    }
+}
+
+fn some_opt<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChatProfilePatch {
+    #[serde(default, deserialize_with = "some_opt")]
+    pub kind: Option<Option<ChatKind>>,
+    #[serde(default, deserialize_with = "some_opt")]
+    pub purpose: Option<Option<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "some_opt")]
+    pub linked_group_id: Option<Option<crate::GroupId>>,
+    #[serde(default)]
+    pub trust: Option<crate::ProfileTrust>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadSummary {
     pub chat_id: String,
@@ -143,6 +241,8 @@ pub struct ThreadSummary {
     pub live_status: Option<ThreadLiveStatus>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_profile: Option<ChatProfileSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -248,6 +348,12 @@ pub struct ThreadTimeline {
     pub security_events: Vec<ChannelSecurityEvent>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_profile: Option<ChatProfileSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_profile: Option<PersonProfileSummary>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

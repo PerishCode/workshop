@@ -1,28 +1,58 @@
 import Foundation
 
-public struct PersonProfileSummary: Codable, Sendable, Equatable {
-    public let handle: String
-    public let name: String
-    public let pronoun: String?
-    public let role: String?
-    public let domains: [String]?
-    public let collaborationScope: String?
+public enum ProfileTrust: String, Codable, Sendable, Equatable {
+    case inferred
+    case verified
+}
 
-    enum CodingKeys: String, CodingKey {
-        case handle, name, pronoun, role, domains
-        case collaborationScope
-    }
+public enum ChatKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case project
+    case review
+    case alert
+    case team
+}
+
+public struct ChatProfileSummary: Codable, Sendable, Equatable {
+    public var kind: ChatKind?
+    public var purpose: String?
+    public var tags: [String]
+    public var linkedGroupId: String?
+    public var trust: ProfileTrust
 
     public init(
-        handle: String, name: String, pronoun: String? = nil, role: String? = nil, domains: [String]? = nil,
-        collaborationScope: String? = nil
+        kind: ChatKind? = nil, purpose: String? = nil, tags: [String] = [], linkedGroupId: String? = nil,
+        trust: ProfileTrust = .inferred
+    ) {
+        self.kind = kind
+        self.purpose = purpose
+        self.tags = tags
+        self.linkedGroupId = linkedGroupId
+        self.trust = trust
+    }
+}
+
+public struct PersonProfileSummary: Codable, Sendable, Equatable {
+    public let handle: String
+    public var name: String
+    public var nickname: String?
+    public var pronoun: String?
+    public var role: String?
+    public var domains: [String]?
+    public var collaborationScope: String?
+    public var trust: ProfileTrust?
+
+    public init(
+        handle: String, name: String, nickname: String? = nil, pronoun: String? = nil, role: String? = nil,
+        domains: [String]? = nil, collaborationScope: String? = nil, trust: ProfileTrust? = nil
     ) {
         self.handle = handle
         self.name = name
+        self.nickname = nickname
         self.pronoun = pronoun
         self.role = role
         self.domains = domains
         self.collaborationScope = collaborationScope
+        self.trust = trust
     }
 
     public var normalizedDomains: [String] {
@@ -131,6 +161,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var peerName: String?
     public var peerOpenId: String?
     public var peerProfile: PersonProfileSummary?
+    public var chatProfile: ChatProfileSummary?
     public var activeLiveStage: String?
     public var liveStatus: ChannelLiveStatus?
     public var senderName: String?
@@ -150,7 +181,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
     public var tags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case chatId, threadId, chatType, displayName, chatName, peerName, peerOpenId, peerProfile
+        case chatId, threadId, chatType, displayName, chatName, peerName, peerOpenId, peerProfile, chatProfile
         case activeLiveStage, liveStatus, senderName, senderId
         case lastMessageAt, lastAt, updatedAt, lastText, lastPreview, preview
         case messageCount, count, riskCount, blockedCount, securityEventCount
@@ -167,6 +198,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         peerName: String? = nil,
         peerOpenId: String? = nil,
         peerProfile: PersonProfileSummary? = nil,
+        chatProfile: ChatProfileSummary? = nil,
         activeLiveStage: String? = nil,
         liveStatus: ChannelLiveStatus? = nil,
         senderName: String? = nil,
@@ -193,6 +225,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         self.peerName = peerName
         self.peerOpenId = peerOpenId
         self.peerProfile = peerProfile
+        self.chatProfile = chatProfile
         self.activeLiveStage = activeLiveStage
         self.liveStatus = liveStatus
         self.senderName = senderName
@@ -222,6 +255,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
         peerOpenId = try c.decodeIfPresent(String.self, forKey: .peerOpenId)
         peerProfile = try c.decodeIfPresent(PersonProfileSummary.self, forKey: .peerProfile)
+        chatProfile = try c.decodeIfPresent(ChatProfileSummary.self, forKey: .chatProfile)
         activeLiveStage = try c.decodeIfPresent(String.self, forKey: .activeLiveStage)
         liveStatus = try? c.decodeIfPresent(ChannelLiveStatus.self, forKey: .liveStatus)
         senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
@@ -264,6 +298,7 @@ public struct ChannelThreadSummary: Codable, Sendable, Identifiable, Equatable {
         try c.encodeIfPresent(peerName, forKey: .peerName)
         try c.encodeIfPresent(peerOpenId, forKey: .peerOpenId)
         try c.encodeIfPresent(peerProfile, forKey: .peerProfile)
+        try c.encodeIfPresent(chatProfile, forKey: .chatProfile)
         try c.encodeIfPresent(activeLiveStage, forKey: .activeLiveStage)
         try c.encodeIfPresent(liveStatus, forKey: .liveStatus)
         try c.encodeIfPresent(senderName, forKey: .senderName)

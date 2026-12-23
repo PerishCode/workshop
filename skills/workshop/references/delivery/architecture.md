@@ -33,14 +33,14 @@ All groups (including `core-business`) route leaf seats deterministically by tas
 
 | Relative Cost | Tier | Model / Template | Scope |
 | --- | --- | --- | --- |
-| `1x` | Scout | `workshop scout` (`pi-light`, zero-worktree ephemeral) | Read-only lookups, log/code localization, parallel fan-out, PR/CI watching |
+| `1x` | Scout | `workshop scout` (`pi-light`, zero-worktree ephemeral) | Blind read-only exploration with unknown coordinates, parallel fan-out, PR/CI watching |
 | `3x` | Light-Edit | `codex-light` (`gpt-6.2-sol`) ⇄ `agy-light` (`gemini-helium-medium`) | Spec-locked edits with known files and verify commands |
 | `8x` | Standard | `agy-standard` (`gemini-helium-high`, default workhorse) | Multi-file implementation, refactors, integration work |
 | `25x` | Heavy Standard | `codex-standard` (`gpt-6.3-astra`) | Heavy backend, concurrency, and deep root-cause analysis |
 
 Context-hygiene contract:
 
-- **Scout-first**: launch a `1x` scout to produce a compact localization Material, then spawn a fresh short-context `3x/8x` leaf via `--from-material`.
+- **Known-coordinate routing**: reserve `1x` scouts strictly for blind exploration with unknown file, PR, or API coordinates and for `--watch-pr` / `--watch-ci` watching. When explicit coordinates are known, including a PR URL, exact file paths, Material UUID, or API endpoint, Leaders MUST dispatch a single-hop `3x`/`8x` worker directly to completion instead of inserting a `1x` scout that adds an extra `25x` Leader relay turn. Use `--from-material` when a scout produces the localization Material required for a fresh leaf.
 - **Native auto-compact & semantic retirement**: same-task leaves and resident seats rely on native Harness auto-compact (preserving warm prefix cache, seat identity, cron wake routes, and worktrees). One-shot leaves retire strictly on task semantic completion (`verify --settle`), and delegate polling to `1x` `workshop scout --watch-pr` / `--watch-ci` instead of parking coding seats on CI loops.
 - **Fan-out**: pass `--target` two or more times to split parallel read-only exploration across targets:
 

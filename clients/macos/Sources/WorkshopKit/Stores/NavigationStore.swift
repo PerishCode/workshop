@@ -9,6 +9,7 @@ public final class NavigationStore {
 
     public var onOpenGroup: ((String, String?) -> Void)?
     public var onOpenChannel: ((String?) -> Void)?
+    public var onOpenTelemetry: (() -> Void)?
 
     public init(mode: WorkspaceMode = .groups) {
         self.mode = mode
@@ -22,6 +23,9 @@ public final class NavigationStore {
         case .channels:
             activeRoute = .channels
             onOpenChannel?(nil)
+        case .telemetry:
+            activeRoute = .telemetry
+            onOpenTelemetry?()
         case .gallery:
             activeRoute = .gallery
         }
@@ -33,6 +37,9 @@ public final class NavigationStore {
         switch route.kind {
         case .gallery:
             mode = .gallery
+        case .telemetry:
+            mode = .telemetry
+            onOpenTelemetry?()
         case .channels(let channelId):
             mode = .channels
             onOpenChannel?(channelId)

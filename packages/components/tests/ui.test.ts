@@ -180,6 +180,13 @@ it("keeps composer auto-height, IME composition safety and sticky thread scroll"
   expect(composer).toContain('placeholder="Write…"');
   expect(composer).toContain('rows="1"');
   expect(composer).not.toContain('class="scope');
+  expect(composer).not.toContain('class="top');
+  const emptyscope = render(library.Composer, { props: { label: "Message", scope: "" } }).body;
+  expect(emptyscope).not.toContain('class="scope');
+  expect(emptyscope).not.toContain('class="top');
+  const blankscope = render(library.Composer, { props: { label: "Message", scope: "   " } }).body;
+  expect(blankscope).not.toContain('class="scope');
+  expect(blankscope).not.toContain('class="top');
   const scoped = render(library.Composer, { props: { label: "Message", scope: "atlas" } }).body;
   expect(scoped).toContain('class="scope');
   expect(scoped).toContain("atlas");

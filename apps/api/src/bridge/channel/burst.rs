@@ -66,26 +66,8 @@ fn wake_targets(
         .map(|a| a.id);
     Ok(leader.map_or_else(|| active_ids(agents), |id| vec![id]))
 }
-async fn flush_events(
-    app: &App,
-    channel: &Channel,
-    route: &ChannelRoute,
-    events: Vec<IngressEvent>,
-) -> Api<()> {
-    let mut db = app.db.lock().await;
-    let group = route.target_group_id;
-    let wake = route.feed_mode == FeedMode::PostAndWake;
-    let targets = wake_targets(&db, group, wake, route.target_agent_id)?;
-    let ids = events
-        .iter()
-        .map(|e| e.external_id.clone())
-        .collect::<std::collections::HashSet<_>>();
-    let mut event = events.first().cloned().ok_or(StatusCode::NO_CONTENT)?;
-    event.text = events
-        .iter()
-        .map(|e| e.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+fn inject_headers(db: &Store, channel_id: ChannelId, event: &mut IngressEvent) -> Api<()> {
+    let mut headers = Vec::new();
     if let Some(person) = db.get_person_by_channel(
         Some(&event.sender_id),
         (event.chat_type == "p2p").then_some(event.chat_id.as_str()),
@@ -97,16 +79,50 @@ async fn flush_events(
         {
             event.sender_name = Some(person.name.clone());
         }
-        let profile = format!(
-            "{} | {} | {} | {} | {}",
-            person.handle,
-            person.pronoun.unwrap_or_default(),
-            person.role.unwrap_or_default(),
-            person.domains.join(","),
-            person.collaboration_scope.unwrap_or_default()
-        );
-        event.text = format!("[profile: {profile}]\n{}", event.text);
+        headers.push(format!("[profile: {}]", person.format_profile_line()));
     }
+    if event.chat_type == "group"
+        && let Some(chat) = db.get_channel_chat(channel_id, &event.chat_id)?
+        && let Some(line) = chat.profile_summary().and_then(|p| p.format_line())
+    {
+        headers.push(format!("[chat: {line}]"));
+    }
+    if !headers.is_empty() {
+        headers.push(std::mem::take(&mut event.text));
+        event.text = headers.join("\n");
+    }
+    Ok(())
+}
+
+async fn flush_events(
+    app: &App,
+    channel: &Channel,
+    route: &ChannelRoute,
+    events: Vec<IngressEvent>,
+) -> Api<()> {
+    let mut db = app.db.lock().await;
+    let group = route.target_group_id;
+    let wake = route.feed_mode == FeedMode::PostAndWake;
+    let decisions = events
+        .iter()
+        .map(super::ack::throttle::allow)
+        .collect::<Vec<_>>();
+    let targets = if wake && !decisions.iter().any(|decision| decision.wake) {
+        Vec::new()
+    } else {
+        wake_targets(&db, group, wake, route.target_agent_id)?
+    };
+    let ids = events
+        .iter()
+        .map(|e| e.external_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let mut event = events.first().cloned().ok_or(StatusCode::NO_CONTENT)?;
+    event.text = events
+        .iter()
+        .map(|e| e.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    inject_headers(&db, channel.id, &mut event)?;
     let limit = route.context_limit.unwrap_or(15);
     let context = db
         .recent_buffer(
@@ -127,7 +143,14 @@ async fn flush_events(
         .into_iter()
         .rev()
         .collect::<Vec<_>>();
-    let body = workshop_core::format_board_body_with_context(&event, &context, limit);
+    let digest = decisions
+        .iter()
+        .find_map(|decision| decision.digest.as_deref());
+    let mut body = workshop_core::format_board_body_with_context(&event, &context, limit);
+    if let Some(digest) = digest {
+        body.push('\n');
+        body.push_str(digest);
+    }
     let post = db.append_post(Post {
         id: PostId::new(),
         seq: 0,
@@ -327,5 +350,99 @@ mod tests {
         route.ack_onit = true;
         route.feed_mode = FeedMode::BufferOnly;
         assert!(!super::super::pump::should_ack_onit(&channel, &[route]));
+    }
+    #[test]
+    fn inject_headers_includes_profile_nickname_trust_and_chat_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path().join("state")).unwrap();
+        let now = Clock::now_utc();
+        let channel = Channel {
+            id: ChannelId::new(),
+            name: "crm".into(),
+            kind: ChannelKind::Feishu,
+            mode: ChannelMode::IngressAndDelivery,
+            status: ChannelStatus::Connected,
+            delivery_policy: DeliveryPolicy::SecretaryOnly,
+            preserve_periods: false,
+            footer_mode: Default::default(),
+            app_id: None,
+            bot_open_id: None,
+            admin_open_id: None,
+            has_credentials: false,
+            credential_hint: None,
+            last_event_at: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            retired_at: None,
+            alert_agent_id: None,
+        };
+        db.save_channel(&channel).unwrap();
+        let gid = GroupId::new();
+        db.upsert_person(
+            "alice",
+            &PersonUpsert {
+                name: Some("Alice".into()),
+                nickname: Some("ali".into()),
+                pronoun: Some("she".into()),
+                role: Some("Backend".into()),
+                domains: Some(vec!["infra".into(), "api".into()]),
+                feishu_open_id: Some("ou_alice".into()),
+                trust: Some(ProfileTrust::Verified),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db.set_chat_profile(
+            channel.id,
+            "oc_proj_1",
+            &ChatProfilePatch {
+                kind: Some(Some(ChatKind::Project)),
+                purpose: Some(Some("Release sync".into())),
+                tags: Some(vec!["mobile".into()]),
+                linked_group_id: Some(Some(gid)),
+                trust: Some(ProfileTrust::Verified),
+            },
+            ProfileTrust::Verified,
+        )
+        .unwrap();
+        let mut ev = IngressEvent {
+            id: IngressId::new(),
+            channel_id: channel.id,
+            external_id: "om_1".into(),
+            chat_id: "oc_proj_1".into(),
+            chat_type: "group".into(),
+            root_id: None,
+            parent_id: None,
+            anchor_key: "thread:oc_proj_1/om_1".into(),
+            sender_id: "ou_alice".into(),
+            sender_name: None,
+            sender_type: "user".into(),
+            mentions: Vec::new(),
+            mentioned_bot: true,
+            direct_bot_reply: false,
+            text: "ship it".into(),
+            raw_event_type: "im.message.receive_v1".into(),
+            msg_type: Some("text".into()),
+            raw_payload_json: None,
+            risk_flags: Vec::new(),
+            matched_route_ids: Vec::new(),
+            posted_group_ids: Vec::new(),
+            status: IngressStatus::Recorded,
+            disposition_reason: None,
+            ack_reaction_id: None,
+            live_message_id: None,
+            live_stages: Vec::new(),
+            matched_rule_id: None,
+            created_at: now,
+        };
+        inject_headers(&db, channel.id, &mut ev).unwrap();
+        assert_eq!(ev.sender_name.as_deref(), Some("Alice"));
+        assert_eq!(
+            ev.text,
+            format!(
+                "[profile: alice (ali) | she | Backend | infra,api | verified]\n[chat: project | Release sync | group={gid} | verified]\nship it"
+            )
+        );
     }
 }

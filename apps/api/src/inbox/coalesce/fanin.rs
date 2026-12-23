@@ -78,12 +78,15 @@ pub(super) fn is_exempt_text(raw: &str) -> bool {
     if [
         "[urgent]",
         "[p0]",
+        "priority=\"high\"",
+        "priority=high",
+        "priority=\"urgent\"",
+        "priority=urgent",
         "priority=\"critical\"",
         "priority=critical",
         "[blocked]",
         "[failed]",
         "[escalat",
-        "<workshop-system event=\"interaction_",
     ]
     .iter()
     .any(|marker| lower.contains(marker))
@@ -112,10 +115,7 @@ pub(super) fn is_exempt_text(raw: &str) -> bool {
 
 pub(super) fn is_exempt_event(event: &str) -> bool {
     let lower = event.to_ascii_lowercase();
-    lower.starts_with("interaction_")
-        || lower.contains("blocked")
-        || lower.contains("failed")
-        || lower.contains("escalat")
+    lower.contains("blocked") || lower.contains("failed") || lower.contains("escalat")
 }
 
 fn task_is_exempt(db: &Store, task_id: TaskId) -> bool {
@@ -143,10 +143,6 @@ fn is_wave_entry(agent: &Agent, item: &EntryMeta) -> bool {
 
 pub(super) fn has_wave_entry(agent: &Agent, items: &[EntryMeta]) -> bool {
     items.iter().any(|item| is_wave_entry(agent, item))
-}
-
-pub(super) fn all_wave_entries(agent: &Agent, items: &[EntryMeta]) -> bool {
-    !items.is_empty() && items.iter().all(|item| is_wave_entry(agent, item))
 }
 
 pub(super) fn has_active_leaf_tasks(db: &Store, group_id: GroupId, leader_id: AgentId) -> bool {

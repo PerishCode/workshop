@@ -107,12 +107,27 @@ pub(crate) fn should_wake_kind(
     }
 }
 
-fn is_channel_wake_turn(turn: &Turn) -> bool {
+pub(crate) fn is_channel_wake(turn: &Turn) -> bool {
     let label = turn.source_label.as_deref().unwrap_or("");
     label.contains("Ingress Callback")
         || turn.prompt.contains("[Ingress Callback ")
         || turn.prompt.contains("<workshop-ingress")
         || turn.prompt.contains("channel_id=")
+}
+
+pub(crate) fn channel_thread(turn: &Turn) -> Option<(ChannelId, String)> {
+    let value = |key: &str| {
+        let marker = format!("{key}=");
+        let raw = turn.prompt.split_once(&marker)?.1;
+        if let Some(quoted) = raw.strip_prefix('"') {
+            quoted.split_once('"').map(|(value, _)| value.to_string())
+        } else {
+            raw.split_whitespace().next().map(str::to_string)
+        }
+    };
+    let channel = value("channel_id")?.parse().ok()?;
+    let chat = value("chat_id")?;
+    Some((channel, chat))
 }
 
 fn tool_is_channel_action(tool: &str, detail: &str) -> bool {
@@ -138,7 +153,7 @@ fn tool_is_channel_action(tool: &str, detail: &str) -> bool {
 }
 
 pub(crate) fn classify_channel_wake_action(turn: &Turn) -> Option<bool> {
-    if !is_channel_wake_turn(turn) {
+    if !is_channel_wake(turn) {
         return None;
     }
     Some(
@@ -159,6 +174,7 @@ pub(crate) fn annotate_turn_action(turn: &Turn) {
             turn.id, turn.agent_id, turn.group_id, !acted
         ),
     );
+    super::throttle::record(turn);
 }
 
 fn callback_stage(kind: &str, has_interaction: bool) -> Option<&'static str> {

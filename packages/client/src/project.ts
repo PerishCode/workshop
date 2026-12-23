@@ -142,3 +142,78 @@ export interface Finishcheckout {
   "dry_run"?: boolean;
   retain?: boolean;
 }
+
+export type Profiletrust = "inferred" | "verified";
+export type Chatkind = "project" | "review" | "alert" | "team";
+
+export interface Personprofile {
+  handle: string;
+  name: string;
+  nickname?: string | null;
+  pronoun?: string | null;
+  role?: string | null;
+  domains?: string[];
+  "collaboration_scope"?: string | null;
+  trust?: Profiletrust | null;
+  "feishu_open_id"?: string | null;
+  "feishu_p2p_chat_id"?: string | null;
+}
+
+export interface Personupsert {
+  handle?: string;
+  name?: string | null;
+  nickname?: string | null;
+  "clear_nickname"?: boolean;
+  pronoun?: string | null;
+  role?: string | null;
+  domains?: string[];
+  "add_domains"?: string[];
+  "clear_domains"?: boolean;
+  "collaboration_scope"?: string | null;
+  "feishu_open_id"?: string | null;
+  "feishu_p2p_chat_id"?: string | null;
+  "forgejo_login"?: string | null;
+  "github_login"?: string | null;
+  email?: string | null;
+  trust?: Profiletrust;
+}
+
+export interface Chatprofile {
+  kind?: Chatkind | null;
+  purpose?: string | null;
+  tags?: string[];
+  "linked_group_id"?: string | null;
+  trust?: Profiletrust | null;
+}
+
+export interface Chatprofilepatch {
+  kind?: Chatkind | null;
+  purpose?: string | null;
+  tags?: string[];
+  "linked_group_id"?: string | null;
+  trust?: Profiletrust;
+}
+
+export function params(entries: object) {
+  const list = Object.entries(entries).filter(([, value]) => value !== undefined);
+  return list.length ? "?" + list.map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`).join("&") : "";
+}
+
+export function personkey(payload: Personupsert): string {
+  const direct = payload.handle?.trim() || payload.feishu_open_id?.trim() || payload.feishu_p2p_chat_id?.trim();
+  if (direct) return direct;
+  const slug = (payload.name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "contact";
+}
+
+export function personbody(payload: Personupsert): Personupsert {
+  return { ...payload, trust: payload.trust ?? "verified" };
+}
+
+export function chatbody(payload: Chatprofilepatch): Chatprofilepatch {
+  return { ...payload, trust: payload.trust ?? "verified" };
+}

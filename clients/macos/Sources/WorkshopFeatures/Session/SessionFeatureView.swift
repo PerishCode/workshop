@@ -60,7 +60,9 @@ public struct SessionFeatureView: View {
 
     private var composerArea: some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
-            scopePill
+            if let label = scopeLabel {
+                scopePill(label)
+            }
             composerRow
         }
     }
@@ -96,15 +98,15 @@ public struct SessionFeatureView: View {
         .uiAnchor(id: "composer.input", role: "input", label: inputPlaceholder)
     }
 
-    private var scopePill: some View {
-        Text(scopeLabel)
+    private func scopePill(_ label: String) -> some View {
+        Text(label)
             .font(WorkshopTokens.Typography.monoSmall)
             .foregroundStyle(.secondary)
             .padding(.horizontal, WorkshopTokens.Spacing.sm)
             .padding(.vertical, WorkshopTokens.Spacing.xxs)
             .background(WorkshopTokens.Surface.card, in: Capsule())
             .overlay(Capsule().stroke(WorkshopTokens.Surface.border, lineWidth: 1))
-            .uiAnchor(id: "composer.scope", role: "badge", label: scopeLabel)
+            .uiAnchor(id: "composer.scope", role: "badge", label: label)
     }
 
     private var activeAgent: AgentRecord? {
@@ -119,7 +121,7 @@ public struct SessionFeatureView: View {
         container.session.agents.filter { !$0.isRetired }.map(\.name)
     }
 
-    private var scopeLabel: String {
+    private var scopeLabel: String? {
         ComposerContext.scopeLabel(
             repoRoot: activeAgent?.repoRoot,
             worktreePath: activeAgent?.worktreePath,

@@ -1,6 +1,14 @@
 <script lang="ts">
 import { Pane, Line, Segment, Stack, Text, Pick, Button, telemetryscope } from "@workshop/components";
-import type { Dashboard, Dashboardwindow, Dashtab, Dispatch, Groupinspection, Snapshot } from "@workshop/client";
+import type {
+  Dashboard,
+  Dashboardwindow,
+  Dashtab,
+  Dispatch,
+  Groupinspection,
+  Quotasnapshot,
+  Snapshot,
+} from "@workshop/client";
 import Governance from "../dashboard/Governance.svelte";
 import Operations from "../dashboard/Operations.svelte";
 import Overview from "../dashboard/Overview.svelte";
@@ -14,6 +22,8 @@ let {
   store,
   data,
   dashboard,
+  quotaSnapshot,
+  quotaHistory,
   scope = $bindable(""),
   window = $bindable("24h"),
   tab: initialtab,
@@ -32,6 +42,8 @@ let {
   store?: Store;
   data: Snapshot;
   dashboard: Dashboard;
+  quotaSnapshot?: Quotasnapshot;
+  quotaHistory?: Quotasnapshot[];
   scope?: string;
   window?: Dashboardwindow;
   tab?: Dashtab;
@@ -108,7 +120,7 @@ function selecttab(next: string) {
 
 <Pane label="Dashboard" skin="ground" {head}>
   {#if activetab === "telemetry"}
-    <Telemetry {dashboard} {scope} {opengroup} {openagent} />
+    <Telemetry {dashboard} {scope} {window} {opengroup} {openagent} {quotaSnapshot} {quotaHistory} />
   {:else if activetab === "operations"}
     <Operations
       {store}

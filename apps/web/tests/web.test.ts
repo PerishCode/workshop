@@ -128,8 +128,8 @@ it("renders the dark folio workbench, ChatGPT threads and centered material moda
   expect(basename("/")).toBe("");
   expect(scope({ repo_root: "/projects/atlas/", worktree_path: "/wt/a" })).toBe("atlas");
   expect(scope({ repo_root: null, worktree_path: "/wt/cache/" })).toBe("cache");
-  expect(scope({ repo_root: null, worktree_path: null, cwd: null })).toBe("Global Secretary");
-  expect(scope({ repo_root: "/projects/atlas" }, true)).toBe("Global Secretary");
+  expect(scope({ repo_root: null, worktree_path: null, cwd: null })).toBe("");
+  expect(scope({ repo_root: "/projects/atlas" })).toBe("atlas");
   expect(placeholder("Release", "Ada")).toBe("Message Release · Ada");
   expect(placeholder("Release", "Ada", true)).toBe("Steer Release · Ada…");
   expect(placeholder("  ", "Ada")).toBe("Message Ada");

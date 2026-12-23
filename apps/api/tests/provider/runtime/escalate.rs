@@ -99,6 +99,27 @@ async fn escalate_to_operator_refreshes_human_ttl_and_hold() {
     );
     assert_eq!(overridden["interaction"]["ttl_secs"], 1800);
     assert_eq!(overridden["interaction"]["on_timeout"], "expire");
+
+    let direct_human = env
+        .post(
+            "interactions",
+            json!({
+                "title": "Direct operator review",
+                "source_group_id": gid,
+                "facts": ["operator default"],
+                "schema": choice_schema(),
+                "target": workshop_core::HUMAN_TAG,
+                "route": "escalate"
+            }),
+            201,
+        )
+        .await;
+    assert_eq!(
+        direct_human["interaction"]["target"],
+        workshop_core::HUMAN_TAG
+    );
+    assert_eq!(direct_human["interaction"]["ttl_secs"], 14_400);
+    assert_eq!(direct_human["interaction"]["on_timeout"], "hold");
 }
 
 #[tokio::test]

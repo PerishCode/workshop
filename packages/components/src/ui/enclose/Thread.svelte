@@ -20,6 +20,7 @@ let {
   hasnewer = false,
   loadingolder = false,
   loadingnewer = false,
+  olderlabel = "Load older",
   onolder,
   onnewer,
   children,
@@ -32,6 +33,7 @@ let {
   hasnewer?: boolean;
   loadingolder?: boolean;
   loadingnewer?: boolean;
+  olderlabel?: string;
   onolder?: () => void | Promise<unknown>;
   onnewer?: () => void | Promise<unknown>;
   children: Snippet;
@@ -270,7 +272,7 @@ $effect(() => {
   <div class="stage">
     <div class="scroll" bind:this={viewport}>
       <div class="column" bind:this={column}>
-        {@render edge(hasolder, loadingolder, loadingolder ? "Loading older…" : "Load older", triggerolder)}
+        {@render edge(hasolder, loadingolder, loadingolder ? "Loading older…" : olderlabel, triggerolder)}
         <div class="items" bind:this={list}>{@render children()}</div>
         {@render edge(hasnewer, loadingnewer, loadingnewer ? "Loading newer…" : "Load newer", triggernewer)}
       </div>

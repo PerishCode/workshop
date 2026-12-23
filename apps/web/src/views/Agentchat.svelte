@@ -90,7 +90,7 @@ let phase = $derived(agent.retired_at ? "retired" : agent.active_lease ? agent.t
 let turns = $derived(detail.turns.filter((row) => row.agent_id === agent.id));
 let win = $derived(data.turnwindows[agent.id]);
 let modelpill = $derived((template ? template.name + " · " : "") + agent.model);
-let badge = $derived(scope(agent, data.secretary?.group_id === detail.group.id));
+let badge = $derived(scope(agent));
 let prompt = $derived(placeholder(detail.group.title, agent.name, running));
 let context = $derived.by(() => {
   const live = ctxlabel(data.usage[agent.id]);
@@ -392,7 +392,7 @@ function retirednote(item: Agent) {
     <Composer
       label={running ? "Steer this turn" : "Message " + agent.name}
       track={running ? "agent-steer" : "agent-send"}
-      scope={badge}
+      scope={badge || undefined}
       placeholder={prompt}
       {focuskey}
       bind:value={() => drafts.agent[agent.id] ?? "", (value) => (drafts.agent[agent.id] = value)}

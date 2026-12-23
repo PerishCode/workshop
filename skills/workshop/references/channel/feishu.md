@@ -79,13 +79,15 @@ Security invariants:
 - `--as user` writes are non-delegable and return `403 user_identity_write_non_delegable` for deputies, workers, and business groups, recording a `channel_security_events` alert.
 - Every broker allow and deny decision is persisted in SQLite (`channel_broker_audits`) without echoing tokens or secrets.
 
-## Thread Tags & Search
+## Thread Tags, Chat Profiles & Search
 
 ```sh
-workshop channel thread list <channel> [--q <keyword>] [--tag <tag>] [--limit 50]
-workshop channel threads <channel> [--q <keyword>] [--tag <tag>] [--limit 50]
+workshop channel thread list <channel> [--chat-type p2p|group] [--q <keyword>] [--tag <tag>] [--limit 50]
+workshop channel threads <channel> [--chat-type p2p|group] [--q <keyword>] [--tag <tag>] [--limit 50]
 workshop channel thread tag <channel> <chat_id> --set release,oncall
 workshop channel thread tag <channel> <chat_id> --add qa --remove release
+workshop channel chat set <channel> <chat_id> [--kind project|review|alert|team] [--purpose "..."] [--tag <t>]... [--clear-tags] [--linked-group <group_id>] [--trust inferred|verified]
+workshop channel chat show <channel> <chat_id>
 ```
 
-`--tag` matches thread `tags` and P2P `peer_profile.domains` case-insensitively. `--q` matches `chat_id`, `chat_name`, `peer_name`, `tags`, and P2P `peer_profile` (`name`, `handle`, `domains`). Both filters can be combined with AND semantics.
+`--chat-type` splits direct (`p2p`) and group (`group`) conversations. `--tag` matches thread `tags` and P2P `peer_profile.domains` case-insensitively. `--q` matches `chat_id`, `chat_name`, `peer_name`, `tags`, `purpose`, `chat_kind`, and P2P `peer_profile` (`name`, `nickname`, `handle`, `role`, `domains`). Verified chat profiles ignore `inferred` updates until explicitly updated with `verified`.

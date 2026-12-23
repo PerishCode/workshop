@@ -328,6 +328,9 @@ async fn flush_config(app: &App, agent_id: AgentId, cfg: coalesce::Config) {
         coalesce::schedule(app, agent_id, wait, cfg);
         return;
     }
+    if bridge::compact::maybe_trigger_hard(app, agent_id).await {
+        return;
+    }
     let Some((mut items, reminded)) = app.inbox.take(agent_id) else {
         return;
     };

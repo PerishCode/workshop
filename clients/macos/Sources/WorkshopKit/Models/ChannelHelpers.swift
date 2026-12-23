@@ -205,8 +205,18 @@ public enum ChannelTimelineHelper {
         if let peer = thread.peerName { fields.append(peer) }
         if let profile = thread.peerProfile {
             fields.append(profile.name)
+            fields.append(profile.nickname ?? "")
             fields.append(profile.handle)
+            fields.append(profile.role ?? "")
+            fields.append(profile.pronoun ?? "")
             fields.append(contentsOf: profile.normalizedDomains)
+            fields.append(profile.collaborationScope ?? "")
+        }
+        if let profile = thread.chatProfile {
+            fields.append(profile.kind?.rawValue ?? "")
+            fields.append(profile.purpose ?? "")
+            fields.append(profile.linkedGroupId ?? "")
+            fields.append(contentsOf: profile.tags)
         }
         fields.append(contentsOf: thread.tags)
         if let last = thread.lastText { fields.append(last) }

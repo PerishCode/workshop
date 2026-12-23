@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { createRawSnippet } from "svelte";
 import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
-import { Fold, ROOMS, Splash, Split, Tag } from "@/ui/index";
+import { Fold, Pane, ROOMS, Splash, Split, Tag } from "@/ui/index";
 
 const pane = readFileSync("src/ui/enclose/Pane.svelte", "utf8");
 const grid = readFileSync("src/ui/arrange/Grid.svelte", "utf8");
 const base = readFileSync("src/ui/base.css", "utf8");
 const splash = readFileSync("src/ui/document/Splash.svelte", "utf8");
 const tagsrc = readFileSync("src/ui/mark/Tag.svelte", "utf8");
+const split = readFileSync("src/ui/arrange/Split.svelte", "utf8");
 
 function textsnippet(value: string) {
   return createRawSnippet(() => ({ render: () => value }));
@@ -23,8 +24,33 @@ describe("layout and scroll contracts", () => {
     expect(pane).toContain("delete target.dataset.scrolling");
     expect(pane).toContain("}, 120)");
     expect(pane).toContain("background: var(--deck)");
+    expect(pane).toContain(".fill > .body");
+    expect(pane).toContain(".column > .body");
     expect(pane).not.toContain("backdrop-filter");
     expect(pane).not.toContain("height: 100%");
+
+    const filled = render(Pane, {
+      props: { label: "Full bleed", flow: "fill", children: textsnippet("<div>split</div>") },
+    }).body;
+    expect(filled).toMatch(/class="[^"]*\bfill\b/);
+    expect(filled).toContain('aria-label="Full bleed"');
+    expect(filled).toContain("split");
+
+    const stacked = render(Pane, {
+      props: { label: "Default", children: textsnippet("<div>content</div>") },
+    }).body;
+    expect(stacked).not.toContain("fill");
+    expect(stacked).toContain("content");
+  });
+
+  it("keeps Split edge-to-edge with non-scrolling column shells", () => {
+    expect(split).toContain("width: 100%");
+    expect(split).toContain("height: 100%");
+    expect(split).toContain("grid-template-rows: minmax(0, 1fr)");
+    expect(split).toContain("overflow: hidden");
+    expect(split).not.toContain("overflow-y: auto");
+    expect(split).not.toContain("border-radius");
+    expect(split).not.toContain("border: var(--stroke) solid var(--edge)");
   });
 
   it("relaxes fixed grid columns at the main pane breakpoints", () => {

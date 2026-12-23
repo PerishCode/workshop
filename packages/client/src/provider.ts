@@ -1,3 +1,4 @@
+import type { Chatprofile, Personprofile } from "./project";
 import type { Channeldraft, Dashboardwindow, Json, Timestamp } from "./types";
 
 export type Wireapi = "responses" | "chat" | "anthropic";
@@ -256,15 +257,6 @@ export type Threaditemkind = "inbound" | "outbound" | "security";
 export type Outboundsource = "delivery" | "draft";
 export type Actorkind = "bot" | "user";
 
-export interface Personprofile {
-  handle: string;
-  name: string;
-  pronoun?: string | null;
-  role?: string | null;
-  domains?: string[];
-  "collaboration_scope"?: string | null;
-}
-
 export interface Sealedsecret {
   key: string;
   "sha256_prefix": string;
@@ -291,6 +283,7 @@ export interface Channelthread {
   "peer_name"?: string | null;
   "peer_open_id"?: string | null;
   "peer_profile"?: Personprofile | null;
+  "chat_profile"?: Chatprofile | null;
   "active_live_stage"?: string | null;
   "live_status"?: Channellivestatus | null;
   "sender_name"?: string | null;
@@ -316,6 +309,7 @@ export interface Channelthread {
 
 export interface Channelthreadsquery {
   "chat_id"?: string;
+  "chat_type"?: "p2p" | "group";
   limit?: number;
   cursor?: string;
   q?: string;
@@ -425,6 +419,8 @@ export interface Channelthreadquery {
   "thread_id"?: string;
   limit?: number;
   cursor?: string;
+  before?: string;
+  after?: string;
   order?: Threadorder;
   "include_ephemeral"?: boolean;
 }
@@ -433,12 +429,16 @@ export interface Channelthreadpage {
   "channel_id": string;
   "chat_id": string;
   "thread_id"?: string | null;
+  "peer_profile"?: Personprofile | null;
+  "chat_profile"?: Chatprofile | null;
   items: Channelthreaditem[];
   "security_events": Channelsecurityevent[];
   dispatches?: Channeldispatchref[];
   "next_cursor": string | null;
   "prev_cursor"?: string | null;
   "has_more": boolean;
+  "has_older"?: boolean;
+  "retention_days"?: number;
 }
 
 export interface Ingressevent {

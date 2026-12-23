@@ -6,7 +6,7 @@ use std::{
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::Mutex;
 use workshop_channel::ImReadQuery;
-use workshop_core::{Channel, ChannelChat, ChannelId, ChannelIdentity, IngressEvent};
+use workshop_core::{Channel, ChannelChat, ChannelId, ChannelIdentity, IngressEvent, ProfileTrust};
 use workshop_store::channel::identity::{NEGATIVE_TTL, has_positive_fresh, is_fresh};
 
 const MAX_MEMBER_PAGES: usize = 20;
@@ -72,6 +72,10 @@ async fn mark_chat_negative(app: &App, channel_id: ChannelId, chat_id: &str, now
         fetched_at: None,
         negative_until: Some(rfc3339(now + NEGATIVE_TTL)),
         tags: Vec::new(),
+        chat_kind: None,
+        purpose: None,
+        linked_group_id: None,
+        trust: ProfileTrust::Inferred,
     };
     let db = app.db.lock().await;
     let _ = db.upsert_channel_chat(&entry);
@@ -334,6 +338,10 @@ pub async fn resolve_chat(app: &App, channel: &Channel, chat_id: &str, targets: 
             fetched_at: Some(rfc3339(now)),
             negative_until: None,
             tags: Vec::new(),
+            chat_kind: None,
+            purpose: None,
+            linked_group_id: None,
+            trust: ProfileTrust::Inferred,
         };
         let db = app.db.lock().await;
         let _ = db.upsert_channel_chat(&entry);

@@ -94,11 +94,27 @@ function sortweighted(rows: Bucket[]): Bucket[] {
   });
 }
 
-export function spendoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
+export type Billingmode = "billable" | "all";
+
+export const billingmodes = [
+  { label: "Billable (Uncached + Output)", value: "billable" },
+  { label: "All (incl. Cached)", value: "all" },
+];
+
+function tooltipmeta(dash: Dashboard, rows: Bucket[]): string[] {
+  return rows.map((row) => {
+    const uncachedvalue = uncached(row.usage);
+    const hit = row.usage.input > 0 ? row.usage.cached / row.usage.input : dash.usage.cache_hit_rate;
+    return `Uncached ${tokens(uncachedvalue)} · Cached ${tokens(row.usage.cached)} · Output ${tokens(row.usage.output)} · Cache hit ${percent(hit)}`;
+  });
+}
+
+export function spendoption(dash: Dashboard, mode: Costmode = "tokens", billing: Billingmode = "billable"): Option {
   const picked = spendrows(dash);
   const rows = mode === "quota" ? sortweighted(picked) : picked;
   const meta = modelmeta(rows, mode);
   const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, bucketweight(row)) : row.usage));
+  const details = tooltipmeta(dash, rows);
   return baroption({
     categories: rows.map((row) => row.label),
     horizontal: true,
@@ -106,9 +122,16 @@ export function spendoption(dash: Dashboard, mode: Costmode = "tokens"): Option 
     unit: mode === "quota" ? "count" : "tokens",
     legend: true,
     series: [
-      { name: "Uncached", data: usages.map((row) => uncached(row)), tone: "accent", meta },
-      { name: "Cached", data: usages.map((row) => row.cached), tone: "ok", meta },
-      { name: "Output", data: usages.map((row) => row.output), tone: "warn", meta },
+      { name: "Uncached", data: usages.map((row) => uncached(row)), tone: "accent", meta: details },
+      {
+        name: "Cached",
+        data: usages.map((row) => (billing === "all" ? row.cached : 0)),
+        tooltip: usages.map((row) => row.cached),
+        tone: "ok",
+        opacity: billing === "all" ? 0.28 : 0,
+        meta: details,
+      },
+      { name: "Output", data: usages.map((row) => row.output), tone: "warn", meta: details },
     ],
   });
 }

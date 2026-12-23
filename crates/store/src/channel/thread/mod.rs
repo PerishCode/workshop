@@ -1,6 +1,8 @@
 mod list;
+mod profile;
 mod tags;
 mod timeline;
+pub(crate) use profile::{CHAT_SELECT, decode_chat, migrate_chat_profile};
 pub use tags::{MAX_CHAT_TAG_CHARS, MAX_CHAT_TAGS, normalize_chat_tags};
 
 use crate::channel::live::LiveStatus;

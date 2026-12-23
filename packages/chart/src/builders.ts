@@ -45,8 +45,10 @@ function bartip(series: Barseries[], unit: Unit) {
     const index = first?.dataIndex ?? -1;
     const lines = [head ? `<strong>${head}</strong>` : ""];
     for (const item of list) {
-      const val = typeof item.value === "number" ? item.value : Number(item.value ?? 0);
-      const extra = index >= 0 ? series[item.seriesIndex ?? -1]?.meta?.[index] : undefined;
+      const source = series[item.seriesIndex ?? -1];
+      const value = index >= 0 ? (source?.tooltip?.[index] ?? item.value) : item.value;
+      const val = typeof value === "number" ? value : Number(value ?? 0);
+      const extra = index >= 0 ? source?.meta?.[index] : undefined;
       const suffix = extra ? ` (${escapehtml(extra)})` : "";
       const marker = item.marker ?? "";
       const name = escapehtml(String(item.seriesName ?? ""));
@@ -105,6 +107,7 @@ export function baroption(input: Barinput): Option {
       data: bardata(row, fallback),
       itemStyle: {
         color: tonetoken(fallback),
+        opacity: row.opacity,
         borderRadius: radiusfor(horizontal, stacked, index, input.series.length),
       },
     };

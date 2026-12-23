@@ -104,12 +104,18 @@ async fn thread_tags_persist_and_filter_by_q_and_tag() {
             fetched_at: None,
             negative_until: None,
             tags: Vec::new(),
+            chat_kind: None,
+            purpose: None,
+            linked_group_id: None,
+            trust: ProfileTrust::Inferred,
         })
         .unwrap();
         db.upsert_person(
             "jordan-ops",
             &PersonUpsert {
                 name: Some("Jordan Lee".into()),
+                nickname: Some("jlee".into()),
+                clear_nickname: false,
                 pronoun: None,
                 role: Some("SRE".into()),
                 domains: Some(vec!["oncall".into(), "infra".into()]),
@@ -121,6 +127,7 @@ async fn thread_tags_persist_and_filter_by_q_and_tag() {
                 forgejo_login: None,
                 github_login: None,
                 email: None,
+                trust: Some(ProfileTrust::Verified),
             },
         )
         .unwrap();
@@ -224,4 +231,132 @@ async fn thread_tags_persist_and_filter_by_q_and_tag() {
         .map(|row| row["chat_id"].as_str().unwrap())
         .collect();
     assert_eq!(combined_ids, vec!["oc_p2p"]);
+
+    let profile_url = format!("{}/channels/{cid_str}/threads/oc_group/profile", env.api);
+    let group_id = GroupId::new();
+    let saved_profile = env
+        .send(
+            env.client.patch(&profile_url).json(&json!({
+                "kind": "project",
+                "purpose": "Mobile SDK release coordination",
+                "tags": ["mobile", "release"],
+                "linked_group_id": group_id
+            })),
+            200,
+        )
+        .await;
+    assert_eq!(saved_profile["chat_id"], "oc_group");
+    assert_eq!(saved_profile["chat_profile"]["kind"], "project");
+    assert_eq!(
+        saved_profile["chat_profile"]["purpose"],
+        "Mobile SDK release coordination"
+    );
+    assert_eq!(saved_profile["chat_profile"]["trust"], "verified");
+    assert_eq!(
+        saved_profile["chat_profile"]["linked_group_id"],
+        group_id.to_string()
+    );
+
+    let blocked_profile = env
+        .send(
+            env.client.patch(&profile_url).json(&json!({
+                "kind": "alert",
+                "purpose": "Bad inference",
+                "tags": ["noise"],
+                "trust": "inferred"
+            })),
+            200,
+        )
+        .await;
+    assert_eq!(blocked_profile["chat_profile"]["kind"], "project");
+    assert_eq!(
+        blocked_profile["chat_profile"]["purpose"],
+        "Mobile SDK release coordination"
+    );
+    assert_eq!(
+        blocked_profile["chat_profile"]["tags"],
+        json!(["mobile", "release"])
+    );
+    assert_eq!(blocked_profile["chat_profile"]["trust"], "verified");
+
+    let blocked_tags = env
+        .send(
+            env.client
+                .patch(&group_tags_url)
+                .json(&json!({"tags": ["stale"], "trust": "inferred"})),
+            200,
+        )
+        .await;
+    assert_eq!(blocked_tags["tags"], json!(["mobile", "release"]));
+
+    let (bad_type, _) = env
+        .send_raw(env.client.get(format!(
+            "{}/channels/{cid_str}/threads?chat_type=dm",
+            env.api
+        )))
+        .await;
+    assert_eq!(bad_type, 400);
+
+    let only_p2p = env
+        .send(
+            env.client.get(format!(
+                "{}/channels/{cid_str}/threads?chat_type=p2p",
+                env.api
+            )),
+            200,
+        )
+        .await;
+    let p2p_rows = only_p2p["threads"].as_array().unwrap();
+    assert_eq!(p2p_rows.len(), 1);
+    assert_eq!(p2p_rows[0]["chat_id"], "oc_p2p");
+    assert_eq!(p2p_rows[0]["peer_profile"]["nickname"], "jlee");
+    assert_eq!(p2p_rows[0]["peer_profile"]["trust"], "verified");
+
+    let only_group = env
+        .send(
+            env.client.get(format!(
+                "{}/channels/{cid_str}/threads?chat_type=group",
+                env.api
+            )),
+            200,
+        )
+        .await;
+    let group_rows = only_group["threads"].as_array().unwrap();
+    assert_eq!(group_rows.len(), 1);
+    assert_eq!(group_rows[0]["chat_id"], "oc_group");
+    assert_eq!(group_rows[0]["chat_profile"]["kind"], "project");
+    assert_eq!(group_rows[0]["chat_profile"]["trust"], "verified");
+
+    let group_detail = env
+        .send(
+            env.client
+                .get(format!("{}/channels/{cid_str}/threads/oc_group", env.api)),
+            200,
+        )
+        .await;
+    assert_eq!(group_detail["chat_profile"]["kind"], "project");
+    assert_eq!(group_detail["tags"], json!(["mobile", "release"]));
+
+    let p2p_detail = env
+        .send(
+            env.client
+                .get(format!("{}/channels/{cid_str}/threads/oc_p2p", env.api)),
+            200,
+        )
+        .await;
+    assert_eq!(p2p_detail["peer_profile"]["nickname"], "jlee");
+    assert_eq!(p2p_detail["peer_profile"]["trust"], "verified");
+
+    for needle in ["mobile%20sdk", "project"] {
+        let url = format!("{}/channels/{cid_str}/threads?q={needle}", env.api);
+        let res = env.send(env.client.get(url), 200).await;
+        assert_eq!(res["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(res["threads"][0]["chat_id"], "oc_group");
+    }
+    for needle in ["jlee", "sre"] {
+        let url = format!("{}/channels/{cid_str}/threads?q={needle}", env.api);
+        let res = env.send(env.client.get(url), 200).await;
+        assert_eq!(res["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(res["threads"][0]["chat_id"], "oc_p2p");
+    }
 }

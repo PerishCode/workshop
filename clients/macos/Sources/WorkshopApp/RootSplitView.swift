@@ -38,7 +38,7 @@ struct RootSplitView: View {
 
     @ViewBuilder
     private var dockbarInset: some View {
-        if container.navigation.mode != .gallery {
+        if container.navigation.mode != .gallery && container.navigation.mode != .telemetry {
             DockbarFeatureView()
         }
     }
@@ -51,18 +51,37 @@ struct RootSplitView: View {
         Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await container.refresh() }
         }
-        if container.navigation.mode != .gallery {
-            Button("Inspector", systemImage: "sidebar.right") {
-                showInspector.toggle()
-            }
+        if container.navigation.mode != .gallery && container.navigation.mode != .telemetry {
+            Button("Inspector", systemImage: "sidebar.right", action: toggleInspector)
+        }
+    }
+
+    private func toggleInspector() {
+        if container.navigation.mode == .channels {
+            container.channels.toggleDrawer()
+        } else {
+            showInspector.toggle()
+        }
+    }
+
+    private var isInspectorVisible: Bool {
+        switch container.navigation.mode {
+        case .gallery, .telemetry: false
+        case .channels: container.channels.isDrawerOpen
+        case .groups: showInspector
         }
     }
 
     private var inspectorBinding: Binding<Bool> {
-        Binding(
-            get: { showInspector && container.navigation.mode != .gallery },
-            set: { showInspector = $0 }
-        )
+        Binding(get: { isInspectorVisible }, set: setInspectorVisible)
+    }
+
+    private func setInspectorVisible(_ next: Bool) {
+        if container.navigation.mode == .channels {
+            container.channels.isDrawerOpen = next
+        } else {
+            showInspector = next
+        }
     }
 
     @ViewBuilder
@@ -81,6 +100,8 @@ struct RootSplitView: View {
             SessionFeatureView()
         case .channels:
             ChannelsTimelineFeatureView()
+        case .telemetry:
+            TelemetryFeatureView()
         case .gallery:
             GalleryFeatureView()
         }
@@ -104,12 +125,19 @@ struct RootSplitView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize(horizontal: true, vertical: false)
-        .frame(minWidth: 234)
+        .frame(minWidth: 312)
         .padding(.horizontal, WorkshopTokens.Spacing.xs)
         .uiAnchor(
             id: "channels.mode",
             role: "switcher",
             label: "Workspace mode",
+            inToolbar: true,
+            onAction: { action, value in handleModeAction(action: action, value: value) }
+        )
+        .uiAnchor(
+            id: "telemetry.mode",
+            role: "switcher",
+            label: "Telemetry mode switcher",
             inToolbar: true,
             onAction: { action, value in handleModeAction(action: action, value: value) }
         )
@@ -125,7 +153,7 @@ struct RootSplitView: View {
             let next: WorkspaceMode = container.navigation.mode == .channels ? .groups : .channels
             container.navigation.selectMode(next)
             return true
-        case "groups", "channels", "gallery":
+        case "groups", "channels", "telemetry", "gallery":
             guard let mode = WorkspaceMode(rawValue: action) else { return false }
             container.navigation.selectMode(mode)
             return true
