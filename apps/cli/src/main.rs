@@ -90,6 +90,14 @@ enum Action {
     Interact(Interact),
     #[command(subcommand)]
     Browser(Browser),
+    Gui {
+        #[arg(long)]
+        platform: Option<String>,
+        #[arg(long)]
+        session: Option<String>,
+        #[command(subcommand)]
+        command: commands::gui::Command,
+    },
     #[command(subcommand)]
     Channel(Channel),
     #[command(subcommand)]

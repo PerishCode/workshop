@@ -60,7 +60,72 @@ export function openturn(turns: Record<string, Turn>, agent: Agent): Turn | unde
 
 export type Segment =
   | { kind: "agent"; key: string; text: string; tail: boolean }
-  | { kind: "steer"; key: string; steer: Turnsteer; pending: boolean };
+  | { kind: "steer"; key: string; steer: Turnsteer; pending: boolean }
+  | {
+      kind: "guard";
+      key: string;
+      items: Turnsteer[];
+      count: number;
+      steps: number[];
+      latest: Turnsteer;
+      first: string;
+      last: string;
+      pending: boolean;
+      strong: boolean;
+    };
+
+function guardsource(steer: Turnsteer) {
+  return steer.source_label?.startsWith("guard:") ? steer.source_label : undefined;
+}
+
+function step(steer: Turnsteer) {
+  const match = /\bstep\s+(\d+)\b/i.exec(steer.text);
+  return match ? Number(match[1]) : undefined;
+}
+
+function guardsegment(items: Turnsteer[], pending: boolean): Segment {
+  const latest = items.at(-1)!;
+  return {
+    kind: "guard",
+    key: "guard-" + items[0].id,
+    items,
+    count: items.length,
+    steps: items.map(step).filter((value): value is number => value !== undefined),
+    latest,
+    first: items[0].sent_at,
+    last: latest.sent_at,
+    pending,
+    strong: items.length > 1 || /strong|escalat|urgent/i.test(latest.text),
+  };
+}
+
+function issteer(row: Segment): row is Extract<Segment, { kind: "steer" }> {
+  return row.kind === "steer";
+}
+
+function stackguards(rows: Segment[]) {
+  const result: Segment[] = [];
+  for (const row of rows) {
+    const previous = result.at(-1);
+    const current = issteer(row) ? row : undefined;
+    const source = current ? guardsource(current.steer) : undefined;
+    if (source && current && previous && issteer(previous) && guardsource(previous.steer) === source) {
+      result[result.length - 1] = guardsegment([previous.steer, current.steer], previous.pending || current.pending);
+    } else if (source && previous?.kind === "guard" && guardsource(previous.latest) === source) {
+      result[result.length - 1] = guardsegment(
+        [...previous.items, current!.steer],
+        previous.pending || current!.pending,
+      );
+    } else if (source && current) {
+      result.push(guardsegment([current.steer], current.pending));
+    } else if (row.kind === "agent" && !row.tail && !row.text.trim() && previous?.kind === "guard") {
+      continue;
+    } else {
+      result.push(row);
+    }
+  }
+  return result;
+}
 
 function anchored(steers: Turnsteer[]) {
   return steers.every((steer) => typeof steer.output_offset === "number");
@@ -77,7 +142,7 @@ export function segments(turn: Turn, live: boolean): Segment[] {
       rows.push({ kind: "steer", key: steer.id, steer, pending: index === last && waiting }),
     );
     rows.push({ kind: "agent", key: "tail", text: turn.output, tail: true });
-    return rows;
+    return stackguards(rows);
   }
   steers.forEach((steer, index) => {
     const offset = Math.min(Math.max(steer.output_offset ?? 0, cursor), turn.output.length);
@@ -90,5 +155,5 @@ export function segments(turn: Turn, live: boolean): Segment[] {
   if (!steers.length || text.trim() || live || turn.error || turn.tools.length) {
     rows.push({ kind: "agent", key: "tail", text, tail: true });
   }
-  return rows;
+  return stackguards(rows);
 }

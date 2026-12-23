@@ -492,3 +492,4 @@ async fn browser_relay_lifecycle() {
     let disconnected = send(client.get(format!("{api}/browser/status")), 200).await;
     assert_eq!(disconnected["connected"], false);
 }
+mod gui;

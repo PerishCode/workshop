@@ -14,7 +14,7 @@ function snippet(html: string) {
 }
 
 it("registers every export exactly once across six bounded rooms", () => {
-  expect(Object.keys(components)).toHaveLength(38);
+  expect(Object.keys(components)).toHaveLength(39);
   expect(Object.keys(components).sort()).toEqual(Object.keys(rooms).sort());
   const groups = Object.values(rooms);
   expect([...new Set(groups)].sort()).toEqual(["arrange", "document", "enclose", "focus", "layer", "mark"]);

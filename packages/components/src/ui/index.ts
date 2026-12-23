@@ -12,6 +12,7 @@ export { default as Band } from "./enclose/Band.svelte";
 export { default as Row } from "./enclose/Row.svelte";
 export { default as Thread } from "./enclose/Thread.svelte";
 export { default as Bubble } from "./enclose/Bubble.svelte";
+export { default as Alert } from "./enclose/Alert.svelte";
 export type { Bubblechip } from "./enclose/Bubble.svelte";
 export { default as Text } from "./mark/Text.svelte";
 export { default as Note } from "./mark/Note.svelte";
@@ -58,6 +59,7 @@ const rooms = {
   Row: "enclose",
   Thread: "enclose",
   Bubble: "enclose",
+  Alert: "enclose",
   Text: "mark",
   Note: "mark",
   Tag: "mark",

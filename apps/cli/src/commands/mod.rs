@@ -5,7 +5,9 @@ use std::io::Read;
 
 pub mod agent;
 pub mod board;
-pub mod browser;
+pub mod bridge;
+pub use bridge::browser;
+pub use bridge::gui;
 pub mod channel;
 pub mod group;
 pub mod material;
@@ -145,6 +147,11 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
         Action::Interact(i) => board::interact::execute(c, i).await,
         Action::Signal(s) => board::execute_signal(c, s).await,
         Action::Browser(b) => browser::execute(c, b).await,
+        Action::Gui {
+            platform,
+            session,
+            command,
+        } => gui::execute(c, command, platform.clone(), session.clone()).await,
         Action::Channel(ch) => channel::execute(c, ch).await,
         Action::Material(m) => material::execute(c, m).await,
         Action::Task(t) => task::execute(c, t).await,

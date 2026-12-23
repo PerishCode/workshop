@@ -28,6 +28,7 @@ struct Context {
     bus: broadcast::Sender<EventEnvelope>,
     bridge: bridge::Runtime,
     browser: bridge::browser::Relay,
+    gui: bridge::gui::Relay,
     upgrade: upgrade::Upgrade,
     quota: Arc<routes::dashboard::quota::QuotaCache>,
 }
@@ -65,7 +66,9 @@ type Api<T = Json<Value>> = std::result::Result<T, Failure>;
 pub struct Failure(StatusCode, String);
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.1}))).into_response()
+        let body =
+            serde_json::from_str::<Value>(&self.1).unwrap_or_else(|_| json!({"error": self.1}));
+        (self.0, Json(body)).into_response()
     }
 }
 impl From<StatusCode> for Failure {
@@ -130,7 +133,6 @@ fn run_host_cli() -> Result<()> {
     ))?;
     Ok(())
 }
-
 fn main() -> Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == "--print-protocol-version") {
@@ -155,14 +157,12 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bridge::RuntimeBridge;
     use axum::extract::{Path, State};
     use std::{fs, net::SocketAddrV4, os::unix::fs::PermissionsExt, path::PathBuf};
-
     fn test_app(dir: &std::path::Path, codex: Option<PathBuf>) -> App {
         let runtime = codex.map(|bin| config::Settings {
             codex: bin.clone(),
@@ -190,11 +190,11 @@ mod tests {
             bus: broadcast::channel(64).0,
             bridge,
             browser: Default::default(),
+            gui: Default::default(),
             upgrade,
             quota: Default::default(),
         })
     }
-
     fn seed_agent(db: &mut Store, with_lease: bool) -> (GroupId, Agent, Option<LeaseId>) {
         let now = "2026-01-01T00:00:00Z";
         let gid = GroupId::new();
@@ -226,7 +226,6 @@ mod tests {
         agent.active_lease = Some(lid);
         (gid, agent, Some(lid))
     }
-
     #[tokio::test]
     async fn operation_serializes_concurrent_calls_within_timeout() {
         let dir = tempfile::tempdir().unwrap();

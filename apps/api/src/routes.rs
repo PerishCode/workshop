@@ -203,7 +203,10 @@ pub fn router(app: App) -> Router {
         .route("/stream", get(stream::stream))
         .route("/browser/stream", get(stream::browser::stream))
         .route("/browser/status", get(stream::browser::status))
-        .route("/browser/command", post(stream::browser::command));
+        .route("/browser/command", post(stream::browser::command))
+        .route("/gui/stream", get(stream::gui::stream))
+        .route("/gui/status", get(stream::gui::status))
+        .route("/gui/command", post(stream::gui::command));
     Router::new()
         .nest("/api/v1", api.clone())
         .route("/api/secretary/feedback", post(system::feedback::create))

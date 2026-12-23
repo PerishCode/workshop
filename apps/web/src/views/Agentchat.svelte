@@ -27,6 +27,7 @@ export async function guard<T>(
 import {
   Thread,
   Bubble,
+  Alert,
   Composer,
   Line,
   Button,
@@ -285,7 +286,9 @@ function retirednote(item: Agent) {
     {@render promptbubble(turn, split.prompt)}
   {/if}
   {#each segments(turn, live) as row (row.key)}
-    {#if row.kind === "steer"}
+    {#if row.kind === "guard"}
+      <Alert {...row} />
+    {:else if row.kind === "steer"}
       {@render steerbubble(row.steer, row.pending)}
     {:else}
       {@render agentbubble(turn, row.text, row.tail, live)}

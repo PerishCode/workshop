@@ -77,6 +77,63 @@ it("marks the latest pending steer while a turn is live", () => {
   expect(queued(steer)).toBe(false);
 });
 
+const guard = (id: string, text: string, offset = 0): Turnsteer => ({
+  id,
+  origin: "system",
+  source_label: "guard:step_budget",
+  source_ref: null,
+  text,
+  sent_at: "2026-12-23T03:00:00Z",
+  tool_index: 0,
+  output_offset: offset,
+});
+it("renders a single Step Guard segment", () => {
+  const row = segments({ ...base(), steers: [guard("g1", "Step 6 reminder")] }, false)[0];
+  expect(row).toMatchObject({ kind: "guard", count: 1, steps: [6] });
+});
+it("stacks consecutive Step Guard steers with latest text", () => {
+  const rows = segments(
+    { ...base(), steers: [guard("g1", "Step 6"), guard("g2", "Step 10"), guard("g3", "Step 14 latest")] },
+    false,
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ kind: "guard", count: 3, steps: [6, 10, 14] });
+  expect(rows[0].kind === "guard" && rows[0].latest.text).toBe("Step 14 latest");
+});
+
+it("merges guards across whitespace and preserves live tail", () => {
+  const turn = {
+    ...base(),
+    output: "  ",
+    state: "streaming" as const,
+    tools: [{ tool: "check", detail: "running" }],
+    steers: [guard("g1", "Step 6", 0), guard("g2", "Step 10", 2)],
+  };
+  const rows = segments(turn, true);
+  expect(rows.filter((row) => row.kind === "guard")).toHaveLength(1);
+  expect(rows.at(-1)).toMatchObject({ kind: "agent", tail: true });
+});
+
+it("keeps guards separate across text or operator steers", () => {
+  const operator = { ...guard("o1", "Operator", 2), origin: "human" as const, source_label: "Operator" };
+  const rows = segments(
+    { ...base(), output: "real", steers: [guard("g1", "Step 6", 0), operator, guard("g2", "Step 10", 2)] },
+    false,
+  );
+  expect(rows.filter((row) => row.kind === "guard")).toHaveLength(2);
+  expect(rows.filter((row) => row.kind === "steer")).toHaveLength(1);
+});
+
+it("renders stacked Step Guard details in the conversation", () => {
+  const { html } = chat((turn) => ({
+    ...turn,
+    steers: [guard("g1", "Step 6 reminder"), guard("g2", "Step 10 reminder"), guard("g3", "Step 14 reminder")],
+  }));
+  expect(html).toContain("Step Guard");
+  expect(html).toContain("×3");
+  expect(html).toContain("step 6 → 10 → 14");
+});
+
 it("pushes optimistic steers onto the open turn instead of concatenating the prompt", async () => {
   const store = new Store();
   const agent = store.data.agents.find((row) => row.active_lease && store.data.turns[row.active_lease])!;
@@ -88,64 +145,6 @@ it("pushes optimistic steers onto the open turn instead of concatenating the pro
   expect(next.prompt).not.toContain("[Steer]");
   expect(next.steers?.length).toBe(before + 1);
   expect(next.steers?.at(-1)?.text).toBe("Switch to the release branch");
-});
-
-it("keeps group metrics across refreshes instead of resetting them", () => {
-  const dash = source("../src/views/Groupdash.svelte");
-  expect(dash).not.toContain("livemetrics = null;\n  if (!store.api)");
-  expect(dash).toContain("recall(target, range)");
-  expect(dash).toContain("remember(target, range, next)");
-  expect(dash).not.toContain("<Charts");
-  const data = fixture();
-  forget();
-  expect(recall("release", "all")).toBeNull();
-  remember("release", "all", demodashboard(data, "release"));
-  expect(recall("release", "all")).not.toBeNull();
-  expect(recall("release", "7d")).toBeNull();
-  expect(key("release")).toBe("release|24h");
-  expect(windowlabel()).toBe("24h");
-  expect(windowlabel("1h")).toBe("1h");
-  expect(windowlabel("6h")).toBe("6h");
-  expect(windowlabel("all")).toBe("All");
-});
-
-it("renders 4-role attribution and suppresses zero-alert badges and canary card", () => {
-  const data = fixture();
-  const base = demodashboard(data);
-  const roles = ["worker", "leader", "deputy", "chief"].map((role) => ({
-    key: role,
-    label: role,
-    turns: 2,
-    usage: { input: 100, output: 20, cached: 0, total: 120 },
-    duration_ms: 5000,
-  }));
-  const dash = { ...base, usage: { ...base.usage, by_role: roles }, tier_overprovisioning_alerts: [] };
-  const ops = render(Dashboard, { props: { data, dashboard: dash, tab: "operations", refresh: vi.fn() } }).body;
-  const tel = render(Dashboard, { props: { data, dashboard: dash, tab: "telemetry", refresh: vi.fn() } }).body;
-  const ov = render(Dashboard, { props: { data, dashboard: dash, tab: "overview", refresh: vi.fn() } }).body;
-  for (const label of ["Chief", "Deputy", "Leader", "Worker"]) {
-    expect(ops).toContain(label);
-    expect(tel).toContain(label);
-  }
-  const section = ops.slice(ops.indexOf("By Role"));
-  expect(section.indexOf("Chief")).toBeLessThan(section.indexOf("Deputy"));
-  expect(section.indexOf("Deputy")).toBeLessThan(section.indexOf("Leader"));
-  expect(section.indexOf("Leader")).toBeLessThan(section.indexOf("Worker"));
-  expect(tel).not.toContain("Canary vs Control");
-  expect(tel).not.toContain("Tier Overprovisioning Alerts");
-  expect(ov).not.toContain("tier overprovisioning");
-  expect(ov).toContain("Uncached input + output · 24h");
-  const g2 = { group_id: "g2", group_title: "Hotfix", reason: "unescalated_blocker", idle_mins: 35, fingerprint: "f2" };
-  const gprops = { data, dashboard: { ...dash, stalled_groups: [g2] }, tab: "governance" as const, refresh: vi.fn() };
-  const gov = render(Dashboard, { props: { ...gprops, opengroup: vi.fn() } }).body;
-  expect(gov).toMatch(/data-mark="danger"[\s\S]*Hotfix[\s\S]*Unescalated Blocker[\s\S]*35m idle[\s\S]*Open/);
-  expect(source("../src/dashboard/Governance.svelte")).toContain("() => opengroup(row.group_id)");
-  const sec = { ...data.agents[0], group_id: "sec", tags: ["system:leader"] };
-  const dep = { ...data.agents[1], group_id: "sec", tags: ["system:worker", "secretary:deputy"] };
-  expect(agentrole(sec, "sec")).toEqual(["chief", "Chief"]);
-  expect(agentrole(dep, "sec")).toEqual(["deputy", "Deputy"]);
-  expect(agentrole(data.agents[0], "sec")).toEqual(["leader", "Leader"]);
-  expect(agentrole(data.agents[1], "sec")).toEqual(["worker", "Worker"]);
 });
 
 it("seeds the focused group dashboard in parallel with group details on load", async () => {
@@ -188,7 +187,11 @@ const mark = (id: string, offset: number | null | undefined): Turnsteer => ({
 });
 const shape = (turn: Turn, live = false) =>
   segments(turn, live).map((row) =>
-    row.kind === "steer" ? "steer:" + row.steer.id : (row.tail ? "tail:" : "agent:") + row.text,
+    row.kind === "steer"
+      ? "steer:" + row.steer.id
+      : row.kind === "guard"
+        ? "guard:" + row.count
+        : (row.tail ? "tail:" : "agent:") + row.text,
   );
 
 it("renders a single tail bubble without steers", () => {

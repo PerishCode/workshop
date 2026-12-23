@@ -32,6 +32,7 @@ fn test_app(dir: &std::path::Path) -> App {
         bus: broadcast::channel(64).0,
         bridge,
         browser: Default::default(),
+        gui: Default::default(),
         upgrade,
         quota: Default::default(),
     })

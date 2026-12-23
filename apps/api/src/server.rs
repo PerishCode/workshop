@@ -77,6 +77,7 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
         inbox: Default::default(),
         bridge,
         browser: Default::default(),
+        gui: Default::default(),
         upgrade: upgrade::Upgrade::new(&config),
         quota: Arc::new(routes::dashboard::quota::QuotaCache::new(quota_enabled)),
         config,

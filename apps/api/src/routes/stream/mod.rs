@@ -1,5 +1,6 @@
 use super::*;
 pub mod browser;
+pub mod gui;
 use axum::{
     extract::ws::{Message, WebSocketUpgrade},
     response::sse::{Event, KeepAlive, Sse},

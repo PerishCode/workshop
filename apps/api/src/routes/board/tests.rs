@@ -61,6 +61,7 @@ async fn task_create_progress_transition_and_steer_routes() {
         bus: tokio::sync::broadcast::channel(64).0,
         bridge,
         browser: Default::default(),
+        gui: Default::default(),
         upgrade,
         quota: Default::default(),
     });

@@ -150,6 +150,7 @@ pub(crate) mod tests {
             bus: tokio::sync::broadcast::channel(64).0,
             bridge,
             browser: Default::default(),
+            gui: Default::default(),
             upgrade,
             quota: Default::default(),
         })

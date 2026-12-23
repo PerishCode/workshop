@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod channel;
+pub mod gui;
 pub mod host;
 pub mod log;
 use crate::*;
