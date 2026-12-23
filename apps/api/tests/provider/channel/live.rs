@@ -53,6 +53,140 @@ fn parse_request(mut stream: std::net::TcpStream) -> Option<(String, String, Val
     Some((method, path, body))
 }
 
+fn card_keys(value: &Value, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
+}
+fn valid_card_markdown(value: &Value) -> bool {
+    card_keys(
+        value,
+        &[
+            "tag",
+            "content",
+            "text_size",
+            "text_align",
+            "margin",
+            "icon",
+            "element_id",
+        ],
+    ) && value["tag"] == "markdown"
+}
+fn valid_card_button(value: &Value) -> bool {
+    card_keys(
+        value,
+        &["tag", "text", "type", "value", "margin", "element_id"],
+    ) && value["tag"] == "button"
+}
+fn valid_card_panel(value: &Value) -> bool {
+    card_keys(value, &["tag", "expanded", "padding", "header", "elements"])
+        && value["tag"] == "collapsible_panel"
+        && value.get("width").is_none()
+        && card_keys(
+            &value["header"],
+            &[
+                "title",
+                "background_color",
+                "vertical_align",
+                "padding",
+                "width",
+                "icon",
+                "icon_position",
+                "icon_expanded_angle",
+            ],
+        )
+        && card_keys(&value["header"]["title"], &["tag", "content"])
+        && value["header"]["title"].get("text_size").is_none()
+        && card_keys(
+            &value["header"]["icon"],
+            &["tag", "token", "color", "size", "img_key"],
+        )
+        && value["elements"]
+            .as_array()
+            .is_some_and(|elements| elements.iter().all(valid_card_markdown))
+}
+fn valid_card(value: &Value) -> bool {
+    card_keys(value, &["schema", "config", "header", "body"])
+        && value.get("config").is_none_or(valid_card_config)
+        && value.get("header").is_none_or(valid_card_header)
+        && valid_card_body(&value["body"])
+}
+fn message_card(body: &Value) -> Option<Value> {
+    body.get("content").and_then(|content| {
+        content
+            .as_str()
+            .and_then(|value| serde_json::from_str(value).ok())
+            .or_else(|| content.is_object().then(|| content.clone()))
+    })
+}
+fn valid_card_config(value: &Value) -> bool {
+    card_keys(value, &["update_multi", "width_mode", "summary"])
+        && value
+            .get("summary")
+            .is_none_or(|summary| card_keys(summary, &["content"]))
+}
+fn valid_card_header(value: &Value) -> bool {
+    card_keys(value, &["title", "template", "subtitle"])
+        && value
+            .get("title")
+            .is_none_or(|title| card_keys(title, &["tag", "content"]))
+}
+fn valid_card_element(value: &Value) -> bool {
+    match value["tag"].as_str() {
+        Some("markdown") => valid_card_markdown(value),
+        Some("collapsible_panel") => valid_card_panel(value),
+        Some("button") => valid_card_button(value),
+        _ => false,
+    }
+}
+fn valid_card_body(value: &Value) -> bool {
+    card_keys(
+        value,
+        &[
+            "elements",
+            "padding",
+            "vertical_spacing",
+            "direction",
+            "horizontal_spacing",
+            "horizontal_align",
+            "vertical_align",
+        ],
+    ) && value["elements"]
+        .as_array()
+        .is_some_and(|elements| elements.iter().all(valid_card_element))
+}
+fn invalid_card_request(method: &str, path: &str, body: &Value) -> bool {
+    let post = method == "POST"
+        && path.contains("/messages")
+        && !path.contains("/reactions")
+        && body["msg_type"] == "interactive"
+        && message_card(body).is_some_and(|card| !valid_card(&card));
+    let patch = method == "PATCH"
+        && path.contains("/messages/")
+        && message_card(body).is_some_and(|card| !valid_card(&card));
+    post || patch
+}
+fn mock_response(method: &str, path: &str, body: &Value) -> (u16, Value) {
+    if invalid_card_request(method, path, body) {
+        return (
+            400,
+            json!({"code":230099,"msg":"ErrCode: 200621 unknown property"}),
+        );
+    }
+    if path.contains("tenant_access_token") {
+        return (
+            200,
+            json!({"code":0,"tenant_access_token":"mock-token","expire":7200}),
+        );
+    }
+    if path.contains("/endpoint") {
+        return (200, json!({"code":0,"data":{"URL":"wss://127.0.0.1:1"}}));
+    }
+    if method == "POST" && path.contains("/messages") && !path.contains("/reactions") {
+        return (200, json!({"code":0,"data":{"message_id":"om_live_1"}}));
+    }
+    (200, json!({"code":0,"data":{}}))
+}
 fn mock_feishu() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -67,20 +201,11 @@ fn mock_feishu() -> (String, Arc<Mutex<Vec<(String, String, Value)>>>) {
             captured
                 .lock()
                 .unwrap()
-                .push((method.clone(), path.clone(), body));
-            let response = if path.contains("tenant_access_token") {
-                json!({"code":0,"tenant_access_token":"mock-token","expire":7200})
-            } else if path.contains("/endpoint") {
-                json!({"code":0,"data":{"URL":"wss://127.0.0.1:1"}})
-            } else if method == "POST" && path.contains("/messages") && !path.contains("/reactions")
-            {
-                json!({"code":0,"data":{"message_id":"om_live_1"}})
-            } else {
-                json!({"code":0,"data":{}})
-            };
+                .push((method.clone(), path.clone(), body.clone()));
+            let (status, response) = mock_response(&method, &path, &body);
             let body = response.to_string();
             let reply = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
@@ -122,6 +247,7 @@ async fn p93_outbound_cjk_period_stripper_and_footer_modes() {
             201,
         )
         .await;
+    assert_eq!(channel["channel"]["footer_mode"], "card_only");
     let id = text(&channel, "/channel/id");
     let onboard = env
         .post(&format!("channels/{id}/onboard"), json!({}), 201)
@@ -133,7 +259,7 @@ async fn p93_outbound_cjk_period_stripper_and_footer_modes() {
         200,
     )
     .await;
-    let body = json!({"idempotency_key":"p93-auto","action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_1","msg_type":"text","content":"{\"text\":\"第一句。第二句。\\n- 要点。\"}"}});
+    let body = json!({"idempotency_key":"p93-default","action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_1","msg_type":"text","content":"{\"text\":\"第一句。第二句。\\n- 要点。\"}"}});
     let response = env
         .send_raw(
             env.client
@@ -156,6 +282,28 @@ async fn p93_outbound_cjk_period_stripper_and_footer_modes() {
             .2
             .clone()
     };
+    let first = sent();
+    assert_eq!(first["msg_type"], "text");
+    assert_eq!(
+        serde_json::from_str::<Value>(first["content"].as_str().unwrap()).unwrap()["text"],
+        "第一句。第二句\n- 要点"
+    );
+    env.patch(
+        &format!("channels/{id}"),
+        json!({"footer_mode":"auto"}),
+        200,
+    )
+    .await;
+    let body = json!({"idempotency_key":"p93-auto","action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_6","msg_type":"text","content":"{\"text\":\"第一句。第二句。\\n- 要点。\"}"}});
+    let response = env
+        .send_raw(
+            env.client
+                .post(format!("{}/channels/{id}/deliver", env.api))
+                .bearer_auth(&token)
+                .json(&body),
+        )
+        .await;
+    assert_eq!(response.0, 200, "{}", response.1);
     let first = sent();
     assert_eq!(first["msg_type"], "interactive");
     let card: Value = serde_json::from_str(first["content"].as_str().unwrap()).unwrap();
@@ -318,7 +466,7 @@ async fn p92_live_status_stage0_patch_dispatch_and_overwrite_ingress() {
         .filter(|(method, path, _)| method == "PATCH" && path.ends_with("/messages/om_live_1"))
         .count();
     assert!(patches >= 2, "patches={patches}");
-    let card = json!({"schema":"2.0","config":{"wide_screen_mode":true},"header":{"title":{"tag":"plain_text","content":"Diagnosis"},"template":"red"},"body":{"elements":[{"tag":"markdown","content":"Final"} ]}});
+    let card = json!({"schema":"2.0","config":{"update_multi":true,"width_mode":"default"},"header":{"title":{"tag":"plain_text","content":"Diagnosis"},"template":"red"},"body":{"elements":[{"tag":"markdown","content":"Final"} ]}});
     let result = env.post(&format!("channels/{channel_id}/deliver"), json!({"idempotency_key":"final-live","overwrite_ingress":ingress,"action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_live","msg_type":"interactive","content":card.to_string()}}), 200).await;
     assert_eq!(result["intent"]["outcome"]["state"], "applied");
     tokio::time::sleep(Duration::from_millis(100)).await;

@@ -81,5 +81,5 @@ pub fn plain_with_footer(body: &str, footer: Option<&str>) -> Value {
     if let Some(value) = footer.map(str::trim).filter(|value| !value.is_empty()) {
         elements.push(notation_footer(value));
     }
-    json!({"schema":"2.0","config":{"wide_screen_mode":true,"summary":{"content":preview_summary(body, 60)}},"body":{"padding":"12px 14px","vertical_spacing":"8px","elements":elements}})
+    json!({"schema":"2.0","config":{"update_multi":true,"width_mode":"default","summary":{"content":preview_summary(body, 60)}},"body":{"padding":"12px 14px","vertical_spacing":"8px","elements":elements}})
 }

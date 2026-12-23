@@ -249,13 +249,153 @@ fn card_templates_render_root_headers_and_collapsed_details() {
     for (kind, data, color) in cases {
         let card = render_card_template(kind, &data).unwrap();
         assert_eq!(card["schema"], "2.0");
-        assert_eq!(card["config"]["wide_screen_mode"], true);
+        assert_eq!(card["config"]["update_multi"], true);
+        assert_eq!(card["config"]["width_mode"], "default");
+        assert!(card["config"].get("wide_screen_mode").is_none());
         assert_eq!(card["header"]["template"], color);
         assert!(card["body"].get("header").is_none());
         if kind == "digest" {
             assert_eq!(card["body"]["elements"][1]["expanded"], false);
         }
     }
+}
+
+fn assert_keys(value: &serde_json::Value, allowed: &[&str]) {
+    for key in value.as_object().unwrap().keys() {
+        assert!(allowed.contains(&key.as_str()), "unexpected key: {key}");
+    }
+}
+
+fn validate_markdown(value: &serde_json::Value) {
+    assert_keys(
+        value,
+        &[
+            "tag",
+            "content",
+            "text_size",
+            "text_align",
+            "margin",
+            "icon",
+            "element_id",
+        ],
+    );
+    assert_eq!(value["tag"], "markdown");
+}
+
+fn validate_panel(value: &serde_json::Value) {
+    assert_keys(
+        value,
+        &[
+            "tag",
+            "expanded",
+            "background_color",
+            "header",
+            "border",
+            "vertical_spacing",
+            "padding",
+            "elements",
+            "element_id",
+        ],
+    );
+    assert_eq!(value["tag"], "collapsible_panel");
+    assert!(value.get("width").is_none());
+    assert_eq!(value["padding"], "0px");
+    let header = &value["header"];
+    assert_keys(
+        header,
+        &[
+            "title",
+            "background_color",
+            "vertical_align",
+            "padding",
+            "width",
+            "icon",
+            "icon_position",
+            "icon_expanded_angle",
+        ],
+    );
+    let title = &header["title"];
+    assert_keys(title, &["tag", "content"]);
+    assert!(title.get("text_size").is_none());
+    assert_eq!(header["width"], "auto_when_fold");
+    assert_eq!(header["icon_position"], "follow_text");
+    assert_eq!(header["icon_expanded_angle"], -180);
+    assert_keys(
+        &header["icon"],
+        &["tag", "token", "color", "size", "img_key"],
+    );
+    for element in value["elements"].as_array().unwrap() {
+        validate_markdown(element);
+    }
+}
+
+fn validate_card_v2(value: &serde_json::Value) {
+    assert_keys(value, &["schema", "config", "header", "body"]);
+    assert_keys(&value["config"], &["update_multi", "width_mode", "summary"]);
+    assert_keys(&value["config"]["summary"], &["content"]);
+    if let Some(header) = value.get("header") {
+        assert_keys(header, &["title", "template", "subtitle"]);
+        assert_keys(&header["title"], &["tag", "content"]);
+    }
+    let body = &value["body"];
+    assert_keys(
+        body,
+        &[
+            "elements",
+            "padding",
+            "vertical_spacing",
+            "direction",
+            "horizontal_spacing",
+            "horizontal_align",
+            "vertical_align",
+        ],
+    );
+    for element in body["elements"].as_array().unwrap() {
+        match element["tag"].as_str() {
+            Some("markdown") => validate_markdown(element),
+            Some("collapsible_panel") => validate_panel(element),
+            Some(tag) => panic!("unexpected element: {tag}"),
+            None => panic!("element tag required"),
+        }
+    }
+}
+
+#[test]
+fn p93b_all_templates_and_cards_conform_to_card_v2_whitelist() {
+    let cases = [
+        (
+            "digest",
+            json!({"title":"D","items":[{"status":"ready","title":"A","summary":"Done"}],"details":"More","footer":"Digest footer"}),
+        ),
+        (
+            "decision",
+            json!({"title":"D","context":"Choose","options":[{"label":"A","title":"Alpha","summary":"Good"}],"reply_hint":"Reply","footer":"Decision footer"}),
+        ),
+        (
+            "diagnosis",
+            json!({"title":"D","verdict":"V","root_cause":"C","action_plan":"P","evidence":"E","footer":"Diagnosis footer"}),
+        ),
+        (
+            "status",
+            json!({"title":"D","stage":"A","stages":[{"label":"A","state":"active"}],"footer":"Status footer"}),
+        ),
+    ];
+    for (kind, data) in cases {
+        let card = render_card_template(kind, &data).unwrap();
+        validate_card_v2(&card);
+        if kind == "status" {
+            let footers = card["body"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|element| element["text_size"] == "notation")
+                .count();
+            assert_eq!(footers, 1);
+        }
+    }
+    validate_card_v2(&plain_with_footer("Body", Some("Footer")));
+    validate_card_v2(&markdown_card(Some("Title"), "Body"));
+    validate_card_v2(&markdown_card(None, "Body"));
 }
 
 #[test]

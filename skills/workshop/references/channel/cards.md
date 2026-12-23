@@ -34,4 +34,4 @@ Routes with `--live-status` open a zero-token status card for routed wake events
 
 ## P-93 delivery controls
 
-Use `--footer-mode auto|card_only|off` on channel configuration. Use `--footer TEXT` for an explicit notation footer, `--raw-text` to force a native text message, and `--preserve-periods` to retain isolated trailing CJK periods. Default outbound text strips isolated trailing `。` while preserving fenced code, inline code, quoted text, and ellipses. Auto mode may upgrade text with metadata to a headless Card v2 with a 60-character summary preview.
+Use `--footer-mode auto|card_only|off` on channel configuration. `card_only` is the default. Use `--footer TEXT` for an explicit notation footer, `--raw-text` to force a native text message, and `--preserve-periods` to retain isolated trailing CJK periods. Default outbound text strips isolated trailing `。` while preserving fenced code, inline code, quoted text, and ellipses. Auto mode may upgrade text with metadata to a headless Card v2 with a 60-character summary preview.

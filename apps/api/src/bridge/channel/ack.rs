@@ -81,7 +81,7 @@ fn status_card(current: &str, stages: &[LiveStageEntry]) -> serde_json::Value {
         "title": "Live status",
         "stage": current,
         "stages": stages
-    })).unwrap_or_else(|_| serde_json::json!({"schema":"2.0","config":{"wide_screen_mode":true},"body":{"elements":[]}}))
+    })).unwrap_or_else(|_| serde_json::json!({"schema":"2.0","config":{"update_multi":true,"width_mode":"default"},"body":{"elements":[]}}))
 }
 
 fn initial_stage() -> LiveStageEntry {

@@ -38,7 +38,7 @@ pub enum FooterMode {
 }
 impl Default for FooterMode {
     fn default() -> Self {
-        Self::Auto
+        Self::CardOnly
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

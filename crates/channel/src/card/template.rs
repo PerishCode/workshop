@@ -61,7 +61,7 @@ fn array<'a>(data: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
 fn frame(title: &str, template: &str, elements: Vec<Value>) -> Value {
     json!({
         "schema": "2.0",
-        "config": {"wide_screen_mode": true, "summary": {"content": preview_summary(elements.first().and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or(title), 60)}},
+        "config": {"update_multi": true, "width_mode": "default", "summary": {"content": preview_summary(elements.first().and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or(title), 60)}},
         "header": {"title": {"tag": "plain_text", "content": title}, "template": template},
         "body": {"elements": elements}
     })
@@ -72,7 +72,7 @@ fn markdown(content: impl Into<String>) -> Value {
 }
 
 fn panel(content: &str) -> Value {
-    json!({"tag":"collapsible_panel","expanded":false,"width":"auto_when_fold","header":{"title":{"tag":"markdown","text_size":"notation","content":"<font color='grey'>Details</font>"},"icon":{"tag":"standard_icon","token":"down-small-ccm_outlined","color":"grey","size":"14px 14px"}},"elements":[{"tag":"markdown","content":content}]})
+    json!({"tag":"collapsible_panel","expanded":false,"padding":"0px","header":{"width":"auto_when_fold","icon_position":"follow_text","icon_expanded_angle":-180,"title":{"tag":"markdown","content":"<font color='grey'>Details</font>"},"icon":{"tag":"standard_icon","token":"down-small-ccm_outlined","color":"grey","size":"14px 14px"}},"elements":[{"tag":"markdown","content":content}]})
 }
 
 fn digest(data: &Value) -> Result<Value> {
@@ -219,13 +219,6 @@ fn status(data: &Value) -> Result<Value> {
             .map(|v| format!("\n{v}"))
             .unwrap_or_default();
         elements.push(markdown(format!("{icon} **{label}**{at}{detail}")));
-    }
-    if let Some(footer) = data
-        .get("footer")
-        .and_then(Value::as_str)
-        .filter(|v| !v.trim().is_empty())
-    {
-        elements.push(markdown(footer));
     }
     Ok(frame(title, "turquoise", elements))
 }
