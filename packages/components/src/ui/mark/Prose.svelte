@@ -3,6 +3,7 @@ import { openlocal, parselocal } from "../../prose/open";
 import type { Inline } from "../../prose/parse";
 
 export type Linknode = Extract<Inline, { kind: "link" }>;
+type Nestednode = Extract<Inline, { kind: "strong" | "em" | "link" }>;
 
 export function reftitle(node: Linknode): string {
   return `${node.href} · Alt/Shift+Click to reveal`;
@@ -59,18 +60,50 @@ async function copycode(event: MouseEvent, idx: number, code: string) {
   <button type="button" class="ref" title={reftitle(node)} onclick={(e) => taplocal(e, node)}>{node.label}</button>
 {/snippet}
 
+{#snippet richref(node: Linknode)}
+  <button type="button" class="ref" title={reftitle(node)} onclick={(e) => taplocal(e, node)}>
+    {@render inline(node)}
+  </button>
+{/snippet}
+
+{#snippet inline(node: Nestednode)}
+  {#if node.children}
+    {@render run(node.children)}
+  {:else if node.kind === "link"}
+    {node.label}
+  {:else}
+    {node.text}
+  {/if}
+{/snippet}
+
 {#snippet run(nodes: Inline[])}
   {#each nodes as node}
     {#if node.kind === "strong"}
-      <strong>{node.text}</strong>
+      {#if node.children}
+        <strong>{@render inline(node)}</strong>
+      {:else}
+        <strong>{node.text}</strong>
+      {/if}
     {:else if node.kind === "em"}
-      <em>{node.text}</em>
+      {#if node.children}
+        <em>{@render inline(node)}</em>
+      {:else}
+        <em>{node.text}</em>
+      {/if}
     {:else if node.kind === "code"}
       <code>{node.text}</code>
     {:else if node.kind === "link" && node.local}
-      {@render localref(node)}
+      {#if node.children}
+        {@render richref(node)}
+      {:else}
+        {@render localref(node)}
+      {/if}
     {:else if node.kind === "link"}
-      <a href={node.href} target="_blank" rel="noopener noreferrer" onclick={tapext}>{node.label}</a>
+      {#if node.children}
+        <a href={node.href} target="_blank" rel="noopener noreferrer" onclick={tapext}>{@render inline(node)}</a>
+      {:else}
+        <a href={node.href} target="_blank" rel="noopener noreferrer" onclick={tapext}>{node.label}</a>
+      {/if}
     {:else}
       {node.text}
     {/if}
@@ -240,6 +273,14 @@ async function copycode(event: MouseEvent, idx: number, code: string) {
     background: var(--code);
     border: var(--stroke) solid var(--edge);
     color: var(--bright);
+  }
+  strong code {
+    background: var(--panel);
+    color: var(--bright);
+    font-weight: 600;
+  }
+  strong a {
+    font-weight: 600;
   }
   button.ref {
     display: inline;

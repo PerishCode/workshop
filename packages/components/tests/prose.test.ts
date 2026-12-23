@@ -371,6 +371,72 @@ it("parses local markdown links and code paths, invokes setopener with reveal, a
   ]);
 });
 
+it("parses nested inline spans with bounded recovery", () => {
+  const parsed = spans(
+    "**Update [item #1](https://example.com/pulls/1) with `alpha-lane` opt-in `worker-channels` + keyring**",
+  );
+  expect(parsed).toHaveLength(1);
+  expect(parsed[0]).toMatchObject({ kind: "strong" });
+  if (parsed[0].kind !== "strong") return;
+  expect(parsed[0].children).toEqual([
+    { kind: "text", text: "Update " },
+    { kind: "link", label: "item #1", href: "https://example.com/pulls/1", local: false },
+    { kind: "text", text: " with " },
+    { kind: "code", text: "alpha-lane" },
+    { kind: "text", text: " opt-in " },
+    { kind: "code", text: "worker-channels" },
+    { kind: "text", text: " + keyring" },
+  ]);
+  expect(parsed[0].children?.map((node) => (node.kind === "link" ? node.label : node.text)).join("")).toBe(
+    "Update item #1 with alpha-lane opt-in worker-channels + keyring",
+  );
+
+  expect(spans("**`code`**")[0]).toMatchObject({
+    kind: "strong",
+    children: [{ kind: "code", text: "code" }],
+  });
+  expect(spans("**prefix `a` mid `b` suffix**")[0]).toMatchObject({
+    kind: "strong",
+    children: [
+      { kind: "text", text: "prefix " },
+      { kind: "code", text: "a" },
+      { kind: "text", text: " mid " },
+      { kind: "code", text: "b" },
+      { kind: "text", text: " suffix" },
+    ],
+  });
+  expect(spans("[**bold** and `code`](https://example.com)")[0]).toMatchObject({
+    kind: "link",
+    children: [
+      { kind: "strong", text: "bold" },
+      { kind: "text", text: " and " },
+      { kind: "code", text: "code" },
+    ],
+  });
+  expect(spans("[`code`](https://example.com)")[0]).toMatchObject({
+    kind: "link",
+    children: [{ kind: "code", text: "code" }],
+  });
+  expect(spans("`**literal**`")).toEqual([{ kind: "code", text: "**literal**" }]);
+  for (const sample of ["Unclosed **bold", "Unclosed [label", "Unclosed `code"]) {
+    expect(spans(sample)).toEqual([{ kind: "text", text: sample }]);
+  }
+
+  for (const sample of ["[" + "a".repeat(20_000), "**" + "a".repeat(20_000), "`" + "a".repeat(20_000)]) {
+    const start = performance.now();
+    spans(sample);
+    expect(performance.now() - start).toBeLessThan(20);
+  }
+  expect(spans("*a **b** c*")[0]).toMatchObject({
+    kind: "em",
+    children: [
+      { kind: "text", text: "a " },
+      { kind: "strong", text: "b" },
+      { kind: "text", text: " c" },
+    ],
+  });
+});
+
 it("parses long unclosed links linearly under 20ms while keeping balanced parens", () => {
   const filelink =
     "[patch](file:///Users/dev/workspace/packages/components/src/ui/layer/very/deep/unclosed/file/path.ts#L10-L20";

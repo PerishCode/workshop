@@ -181,3 +181,7 @@ Active L1 groups labeled `resident` or `inspect:auto` are periodically audited b
 - **4-tier contract & relative pricing**: `1x` Micro (`pi-light`) single-hop grep/watch; `3x` Light (`codex-light` ⇄ `agy-light`) bounded edits and reasoning investigate; `8x` Standard (`agy-standard`) multi-module work; `25x` Heavy (`codex-standard`) heavy surgery. `agy-neon-standard` is strictly non-leaf.
 - **Scout-first & natural auto-compact**: split via `1x` scout -> localization Material -> `--from-material` into a clean short-context `3x/8x` leaf. Same-task leaves and resident seats rely on native Harness auto-compact (preserving warm prefix cache, identity, and wake routes); one-shot leaves retire strictly on task semantic completion (`verify --settle`), and use `1x` `--watch-pr` / `--watch-ci` scouts instead of parking coding seats on CI loops.
 - **Zero-noise board discipline**: pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
+
+## GUI bridge
+
+Use `workshop gui status` to inspect connected self-vision clients. The `windows`, `tree`, `screenshot`, `navigate`, `act`, `logs`, `perf`, and `relaunch` commands send platform-neutral requests to the connected client. Add `--platform <os>` or `--session <id>` when more than one client is connected. Screenshot output requires `--out <path.png>`.

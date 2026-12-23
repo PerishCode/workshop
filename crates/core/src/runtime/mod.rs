@@ -1,3 +1,5 @@
+pub mod gui;
+pub use gui::*;
 pub mod daemon;
 use crate::*;
 

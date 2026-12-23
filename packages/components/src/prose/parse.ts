@@ -4,10 +4,10 @@ export type Align = "left" | "center" | "right";
 
 export type Inline =
   | { kind: "text"; text: string }
-  | { kind: "strong"; text: string }
-  | { kind: "em"; text: string }
+  | { kind: "strong"; text: string; children?: Inline[] }
+  | { kind: "em"; text: string; children?: Inline[] }
   | { kind: "code"; text: string }
-  | { kind: "link"; label: string; href: string; local: boolean; target?: Localtarget };
+  | { kind: "link"; label: string; href: string; local: boolean; target?: Localtarget; children?: Inline[] };
 
 export type Block =
   | { kind: "heading"; level: number; spans: Inline[] }
@@ -18,7 +18,6 @@ export type Block =
   | { kind: "quote"; spans: Inline[] }
   | { kind: "rule" };
 
-const inline = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*([^*\n]+)\*)/g;
 const bareurl =
   /https?:\/\/(?:localhost(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d+)?)(?:[^\s<>"'`。，、；：？！）（】【》《」「』『“”‘’]*)/gi;
 const trailpunct = /[.,;:!?。，、；：？！）】]+$/;
@@ -79,14 +78,16 @@ function safeurl(raw: string): { href: string; local: boolean; target?: Localtar
   return null;
 }
 
-function pushlink(out: Inline[], label: string, raw: string) {
+function pushlink(out: Inline[], label: string, raw: string, depth: number) {
   const found = safeurl(raw);
   if (!found) {
     out.push({ kind: "text", text: label });
     return;
   }
-  if (found.target) out.push({ kind: "link", label, href: found.href, local: true, target: found.target });
-  else out.push({ kind: "link", label, href: found.href, local: false });
+  const nestedchildren = childspans(label, depth);
+  if (found.target)
+    out.push({ kind: "link", label, href: found.href, local: true, target: found.target, children: nestedchildren });
+  else out.push({ kind: "link", label, href: found.href, local: false, children: nestedchildren });
 }
 
 function pushcode(out: Inline[], raw: string) {
@@ -95,21 +96,146 @@ function pushcode(out: Inline[], raw: string) {
   else out.push({ kind: "code", text: raw });
 }
 
-export function spans(text: string): Inline[] {
-  const out: Inline[] = [];
-  let cursor = 0;
-  inline.lastIndex = 0;
-  let match = inline.exec(text);
-  while (match) {
-    if (match.index > cursor) autolink(out, text.slice(cursor, match.index));
-    if (match[2] !== undefined) out.push({ kind: "strong", text: match[2] });
-    else if (match[3] !== undefined) pushcode(out, match[3]);
-    else if (match[4] !== undefined && match[5] !== undefined) pushlink(out, match[4], match[5]);
-    else if (match[6] !== undefined) out.push({ kind: "em", text: match[6] });
-    cursor = match.index + match[0].length;
-    match = inline.exec(text);
+function tickclose(text: string, from: number, count = 1): number {
+  let index = from;
+  while (index < text.length) {
+    if (text[index] === "\n") return -1;
+    if (text[index] === "`") {
+      let run = 0;
+      while (text[index + run] === "`") run += 1;
+      if (run === count) return index;
+      index += run;
+      continue;
+    }
+    index += 1;
   }
-  if (cursor < text.length) autolink(out, text.slice(cursor));
+  return -1;
+}
+
+function markerclose(text: string, from: number, marker: string): number {
+  let index = from;
+  while (index < text.length) {
+    if (text[index] === "\n") return -1;
+    if (text[index] === "`") {
+      const close = tickclose(text, index + 1);
+      if (close === -1) {
+        index += 1;
+        continue;
+      }
+      index = close + 1;
+      continue;
+    }
+    if (marker === "*" && text.startsWith("**", index)) {
+      index += 2;
+      continue;
+    }
+    if (text.startsWith(marker, index)) return index;
+    index += 1;
+  }
+  return -1;
+}
+
+function linkclose(text: string, from: number): { label: string; href: string; end: number } | null {
+  let index = from;
+  let close = -1;
+  while (index < text.length) {
+    if (text[index] === "\n") return null;
+    if (text[index] === "`") {
+      const tick = tickclose(text, index + 1);
+      if (tick === -1) {
+        index += 1;
+        continue;
+      }
+      index = tick + 1;
+      continue;
+    }
+    if (text[index] === "]" && text[index + 1] === "(") {
+      close = index;
+      break;
+    }
+    index += 1;
+  }
+  if (close === -1) return null;
+  index = close + 2;
+  const start = index;
+  let depth = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "\n" || /\s/.test(char)) return null;
+    if (char === "(") {
+      if (depth > 0) return null;
+      depth = 1;
+    } else if (char === ")") {
+      if (depth === 0) return { label: text.slice(from, close), href: text.slice(start, index), end: index + 1 };
+      depth = 0;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function childspans(text: string, depth: number): Inline[] | undefined {
+  if (depth >= 4) return undefined;
+  const children = spans(text, depth + 1);
+  return children.length === 1 && children[0].kind === "text" ? undefined : children;
+}
+
+export function spans(text: string, depth = 0): Inline[] {
+  const out: Inline[] = [];
+  let plain = 0;
+  let index = 0;
+  const flush = (end: number) => {
+    if (end > plain) autolink(out, text.slice(plain, end));
+  };
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "`") {
+      let run = 0;
+      while (text[index + run] === "`") run += 1;
+      const close = tickclose(text, index + run, run);
+      if (close !== -1) {
+        flush(index);
+        pushcode(out, text.slice(index + run, close));
+        index = close + run;
+        plain = index;
+        continue;
+      }
+    }
+    if (text.startsWith("**", index)) {
+      const close = markerclose(text, index + 2, "**");
+      if (close !== -1) {
+        flush(index);
+        const inner = text.slice(index + 2, close);
+        out.push({ kind: "strong", text: inner, children: childspans(inner, depth) });
+        index = close + 2;
+        plain = index;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkclose(text, index + 1);
+      if (link) {
+        flush(index);
+        pushlink(out, link.label, link.href, depth);
+        index = link.end;
+        plain = index;
+        continue;
+      }
+    }
+    if (char === "*" && text[index + 1] !== "*") {
+      const close = markerclose(text, index + 1, "*");
+      if (close !== -1 && text[close + 1] !== "*") {
+        flush(index);
+        const inner = text.slice(index + 1, close);
+        out.push({ kind: "em", text: inner, children: childspans(inner, depth) });
+        index = close + 1;
+        plain = index;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  flush(text.length);
   return out;
 }
 
