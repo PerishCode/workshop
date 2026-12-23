@@ -22,6 +22,7 @@ struct RootSplitView: View {
             }
         }
         .sheet(item: $store.activeFeedbackAnchor) { FeedbackSheet(anchor: $0) }
+        .coordinateSpace(name: "workshopWindow")
     }
 }
 

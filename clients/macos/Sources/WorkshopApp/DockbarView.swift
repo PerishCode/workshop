@@ -13,7 +13,8 @@ struct DockbarView: View {
                 propertyRows(item)
                 TextField("Note", text: $draft.note)
                 Button("Resolve") { resolve(item) }
-            }.padding().background(.regularMaterial).clipShape(.rect(cornerRadius: 12)).padding()
+            }.padding().background(.regularMaterial).clipShape(.rect(cornerRadius: 12)).padding().workshopAnchor(
+                component: "dockbar.root", scope: "dockbar", role: "dockbar")
         }
     }
 

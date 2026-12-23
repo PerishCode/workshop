@@ -9,7 +9,7 @@ struct GroupSidebarView: View {
             ForEach(store.groups) { group in
                 groupRow(group)
             }
-        }.navigationTitle("Groups")
+        }.navigationTitle("Groups").workshopAnchor(component: "sidebar.root", scope: "sidebar", role: "sidebar")
     }
 
     private func groupRow(_ group: GroupSummary) -> some View {
@@ -22,7 +22,7 @@ struct GroupSidebarView: View {
             }.buttonStyle(.plain).workshopAnchor(
                 component: "GroupSidebarView", scope: "group", id: group.id, meta: ["title": group.title])
             if store.selectedGroupId == group.id { agentRows }
-        }
+        }.workshopAnchor(component: "sidebar.groups", scope: "sidebar", role: "groups")
     }
 
     private func groupLabel(_ group: GroupSummary) -> some View {
@@ -30,11 +30,11 @@ struct GroupSidebarView: View {
             Text(group.title)
             Spacer()
             Text("\(store.unread[group.id, default: 0])").badge(store.unread[group.id, default: 0])
-        }
+        }.workshopAnchor(component: "sidebar.agents", scope: "sidebar", role: "agents")
     }
 
     private var agentRows: some View {
-        ForEach(store.detail?.agents ?? []) { agent in
+        ForEach(store.detail?.agents.filter { !$0.isRetired } ?? []) { agent in
             Button {
                 store.selectAgent(agent.id)
             } label: {

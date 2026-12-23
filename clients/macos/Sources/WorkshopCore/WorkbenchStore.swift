@@ -37,7 +37,7 @@ public final class WorkbenchStore: ObservableObject {
     }
 
     public var streamingAgentCount: Int {
-        detail?.agents.filter { $0.turnState == "streaming" || $0.turnState == "started" }.count ?? 0
+        detail?.agents.filter { !$0.isRetired && ($0.turnState == "streaming" || $0.turnState == "started") }.count ?? 0
     }
 
     public func stop() {

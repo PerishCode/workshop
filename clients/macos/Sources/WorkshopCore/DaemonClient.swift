@@ -27,7 +27,7 @@ public actor DaemonClient {
         let v: GroupEnvelope = try await request("/groups?status=all")
         return v.groups
     }
-    public func groupDetail(id: String) async throws -> GroupDetail { try await request("/groups/\(id)") }
+    public func groupDetail(id: String) async throws -> GroupDetail { try await request("/groups/\(id)?slim=true") }
     public func listInteractions() async throws -> [InteractionRecord] {
         let v: InteractionEnvelope = try await request("/interactions")
         return v.interactions

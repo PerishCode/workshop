@@ -15,7 +15,7 @@ struct InspectorPanelView: View {
             if let agent = store.detail?.agents.first(where: { $0.id == store.selectedAgentId }) { agentFields(agent) }
             if let error = store.lastError { Text(error).foregroundStyle(.red) }
             if let status = store.feedbackStatus { Text(status).foregroundStyle(.secondary) }
-        }.padding()
+        }.padding().workshopAnchor(component: "inspector.root", scope: "inspector", role: "inspector")
     }
 
     private func feedback(_ group: GroupSummary) {

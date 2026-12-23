@@ -19,6 +19,8 @@ public struct AgentRecord: Codable, Sendable, Identifiable {
     public var branch: String?
     public var worktreePath: String?
     public var turnState: String?
+    public let retiredAt: String?
+    public var isRetired: Bool { retiredAt != nil }
 }
 
 public struct BoardPost: Codable, Sendable, Identifiable {

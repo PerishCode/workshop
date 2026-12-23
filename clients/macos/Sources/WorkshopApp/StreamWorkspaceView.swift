@@ -19,12 +19,13 @@ struct StreamWorkspaceView: View {
                 Toggle(draft.mode == "board" ? "Wake" : "Steer", isOn: $draft.option).labelsHidden()
                 Button("Send") { send() }.disabled(draft.text.isEmpty)
             }.padding(.top)
-        }.padding()
+        }.padding().workshopAnchor(component: "board.root", scope: "board", role: "board")
     }
 
     private var streamScroll: some View {
         ScrollViewReader { proxy in
-            ScrollView { streamRows }.onChange(of: store.liveTurns.count, perform: scroll(proxy))
+            ScrollView { streamRows }.onChange(of: store.liveTurns.count) { _, _ in scroll(proxy)(store.liveTurns.count)
+            }
         }
     }
 
