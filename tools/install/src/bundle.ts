@@ -119,3 +119,85 @@ export async function installbundle(
   }
   return { installed: true, changed: true };
 }
+
+export function appplist(): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0"><dict>',
+    "<key>CFBundleIdentifier</key><string>work.perish.workshop.app</string>",
+    "<key>CFBundleName</key><string>Workshop</string>",
+    "<key>CFBundleDisplayName</key><string>Workshop</string>",
+    "<key>CFBundleExecutable</key><string>WorkshopApp</string>",
+    "<key>CFBundlePackageType</key><string>APPL</string>",
+    "<key>CFBundleShortVersionString</key><string>0.1.0</string>",
+    "<key>CFBundleVersion</key><string>0.1.0</string>",
+    "<key>LSMinimumSystemVersion</key><string>14.0</string>",
+    "<key>NSHighResolutionCapable</key><true/>",
+    "</dict></plist>",
+    "",
+  ].join("\n");
+}
+
+export async function appbundle(
+  source: string,
+  app: string,
+  manifest: Manifest,
+  sign: Signer | false | undefined,
+  signdeps: Deps | undefined,
+  icon?: string,
+): Promise<{ installed: boolean; changed: boolean }> {
+  const sourcesha = await digestfile(source);
+  if (!sourcesha) return { installed: false, changed: false };
+  const hasicon = Boolean(icon && (await exists(icon)));
+  const plistxml = hasicon
+    ? appplist().replace("</dict>", "<key>CFBundleIconFile</key><string>AppIcon</string></dict>")
+    : appplist();
+  const mode = resolveargmode(sign, signdeps);
+  const targetbin = path.join(app, "Contents", "MacOS", "WorkshopApp");
+  const plist = path.join(app, "Contents", "Info.plist");
+  const targeticon = path.join(app, "Contents", "Resources", "AppIcon.icns");
+  if (mode !== null) {
+    const installedsha = await digestfile(targetbin);
+    const iconmatch = hasicon
+      ? (await digestfile(targeticon)) === (await digestfile(icon!))
+      : !(await exists(targeticon));
+    const valid = !mode.active || verifysignature(signdeps?.run ?? defaultrun, app, bundleid(app));
+    const match =
+      (await digestfile(plist)) === digesttext(plistxml) &&
+      iconmatch &&
+      canskip(manifest[app], sourcesha, installedsha, mode, digesttext(plistxml));
+    if (match && valid) return { installed: true, changed: false };
+  }
+  await mkdir(path.dirname(app), { recursive: true });
+  const staging = await mkdtemp(path.join(path.dirname(app), ".workshop-app-"));
+  try {
+    const staged = path.join(staging, path.basename(app));
+    const macos = path.join(staged, "Contents", "MacOS");
+    const resources = path.join(staged, "Contents", "Resources");
+    await mkdir(macos, { recursive: true });
+    await copyFile(source, path.join(macos, "WorkshopApp"));
+    await chmod(path.join(macos, "WorkshopApp"), 0o755);
+    await writeFile(path.join(staged, "Contents", "Info.plist"), plistxml, { mode: 0o644 });
+    if (hasicon && icon) {
+      await mkdir(resources, { recursive: true });
+      await copyFile(icon, path.join(resources, "AppIcon.icns"));
+    }
+    let signed: Signed | undefined;
+    if (sign !== false) {
+      const signer = sign ?? ((files: string[]) => codesign(files, signdeps));
+      signed = (await signer([staged]))[0];
+    }
+    await swapbundle(staged, app);
+    manifest[app] = {
+      source: sourcesha,
+      installed: (await digestfile(targetbin)) ?? "",
+      plist: await digesttext(plistxml),
+      identity: signed && !signed.skipped ? signed.identity : "",
+      adhoc: signed && !signed.skipped ? signed.adhoc : false,
+    };
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+  return { installed: true, changed: true };
+}

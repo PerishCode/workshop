@@ -9,6 +9,12 @@ fn patch_card(message_id: String, card: Value) -> workshop_channel::DeliveryActi
     workshop_channel::DeliveryAction::PatchCard { message_id, card }
 }
 
+fn close_live_by_message(db: &Store, channel_id: ChannelId, message_id: &str) -> Option<IngressId> {
+    workshop_store::channel::live::close_live_status_by_message_id(db, channel_id, message_id)
+        .ok()
+        .flatten()
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct DraftQuery {
     pub status: Option<DraftStatus>,
@@ -306,16 +312,26 @@ pub async fn publish(
         draft.raw_text,
         draft.preserve_periods,
     );
+    let patched_message_id = match &action {
+        workshop_channel::DeliveryAction::PatchCard { message_id, .. } => Some(message_id.clone()),
+        _ => None,
+    };
     let intent = bridge::deliver(&app, &channel, key, action).await?;
-    if let Some((ingress_id, _)) = live_message
-        && matches!(
-            intent.outcome,
-            workshop_core::DeliveryOutcome::Applied { .. }
-        )
+    if matches!(
+        intent.outcome,
+        workshop_core::DeliveryOutcome::Applied { .. }
+    ) && (live_message.is_some() || patched_message_id.is_some())
     {
         let db = app.db.lock().await;
-        let _ = workshop_store::channel::live::close_live_status(&db, ingress_id);
-        if let Some(event) = db.get_ingress(ingress_id)? {
+        let ingress_id = live_message.map(|value| value.0).or_else(|| {
+            patched_message_id
+                .as_deref()
+                .and_then(|message| close_live_by_message(&db, channel.id, message))
+        });
+        if let Some(ingress_id) = ingress_id {
+            let _ = workshop_store::channel::live::close_live_status(&db, ingress_id);
+        }
+        if let Some(event) = ingress_id.and_then(|value| db.get_ingress(value).ok().flatten()) {
             drop(db);
             crate::bridge::channel::ack::withdraw(&app, &channel, &event.external_id).await;
         }

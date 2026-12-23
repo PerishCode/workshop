@@ -20,6 +20,8 @@ export type Options = {
   build: boolean;
   sign?: Signer | false;
   signdeps?: Deps;
+  macos?: string;
+  macosonly?: boolean;
 };
 
 export type Report = {
@@ -27,6 +29,7 @@ export type Report = {
   app: boolean;
   web: boolean;
   chrome: boolean;
+  macos?: boolean;
   skills: string[];
   merged: string[];
   linked: string[];
@@ -43,6 +46,10 @@ export async function install(options: Options): Promise<Report> {
   }
 
   const source = path.join(options.root, "skills");
+  if (options.macosonly) {
+    const installed = await artifacts(options);
+    return { ...installed, skills: [], merged: [], linked: [], kept: [], pruned: [], conflicts: [] };
+  }
   const skills = (await readdir(source, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -148,19 +155,24 @@ export type Flags = {
   webonly: boolean;
   binonly: boolean;
   upgrade: boolean;
+  macosonly: boolean;
 };
 
 export function parseflags(argv: string[]): Flags {
-  const flags: Flags = { webonly: false, binonly: false, upgrade: false };
+  const flags: Flags = { webonly: false, binonly: false, upgrade: false, macosonly: false };
   for (const arg of argv) {
     if (arg === "--web-only") flags.webonly = true;
     else if (arg === "--bin-only") flags.binonly = true;
     else if (arg === "--upgrade") flags.upgrade = true;
+    else if (arg === "--macos-only") flags.macosonly = true;
     else throw new Error(`unknown install flag: ${arg}`);
   }
   if (flags.webonly && flags.binonly) {
     throw new Error("--web-only cannot be combined with --bin-only");
   }
+  if (flags.webonly && flags.macosonly) throw new Error("--web-only cannot be combined with --macos-only");
+  if (flags.binonly && flags.macosonly) throw new Error("--bin-only cannot be combined with --macos-only");
+  if (flags.upgrade && flags.macosonly) throw new Error("--macos-only cannot be combined with --upgrade");
   return flags;
 }
 
@@ -176,10 +188,16 @@ export function upgradeargs(output: string): string[] {
 
 export async function main(root: string, argv: string[] = []): Promise<number> {
   const flags = parseflags(argv);
+  if (flags.macosonly && process.platform !== "darwin") throw new Error("--macos-only requires macOS");
   const bin = flags.webonly ? undefined : path.join(homedir(), ".local", "bin");
   const app = flags.webonly ? undefined : path.join(path.dirname(state()), "WorkshopDaemon.app");
   const web = flags.binonly ? undefined : path.join(path.dirname(state()), "web");
   const chrome = flags.binonly ? undefined : path.join(path.dirname(state()), "embeds", "chrome");
+  const macos = flags.macosonly
+    ? path.join(homedir(), "Applications", "Workshop.app")
+    : process.platform === "darwin" && process.env.WORKSHOP_SKIP_MACOS_APP !== "1" && !flags.webonly && !flags.binonly
+      ? path.join(homedir(), "Applications", "Workshop.app")
+      : undefined;
   const report = await install({
     root,
     bin,
@@ -190,12 +208,15 @@ export async function main(root: string, argv: string[] = []): Promise<number> {
     agents: agents(),
     verify: true,
     build: true,
+    macos,
+    macosonly: flags.macosonly,
   });
   for (const binary of report.binaries) console.log(`  installed ${binary}`);
   if (report.app && app) console.log(`  installed ${app}`);
   if (report.web && web) console.log(`  installed ${web}`);
   if (report.chrome && chrome) console.log(`  installed ${chrome}`);
-  console.log(`install: ${report.skills.length} skill(s) → ${state()}`);
+  if (report.macos && macos) console.log(`  installed ${macos}`);
+  if (!flags.macosonly) console.log(`install: ${report.skills.length} skill(s) → ${state()}`);
   for (const item of report.merged) console.log(`  merged  ${item}`);
   for (const link of report.linked) console.log(`  linked  ${link}`);
   for (const link of report.pruned) console.log(`  pruned  ${link}`);

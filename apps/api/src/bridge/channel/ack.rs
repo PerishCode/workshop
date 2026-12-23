@@ -158,6 +158,14 @@ pub async fn advance_live(
         let status = workshop_store::channel::live::get_live_status(&db, ingress_id)
             .ok()
             .flatten()?;
+        if status.closed
+            || status
+                .stages
+                .last()
+                .is_some_and(|stage| stage.state == "done")
+        {
+            return None;
+        }
         let channel = db.get_channel(status.channel_id).ok().flatten()?;
         channel
     };

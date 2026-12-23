@@ -39,27 +39,7 @@ pub(crate) async fn wake(app: &App, frame: Wake) {
         live.into_iter().collect(),
         Vec::new(),
     );
-    let live_ingress = if frame.event == "interaction_pending" {
-        workshop_store::channel::live::latest_open_live_for_group(&db, frame.group_id)
-            .ok()
-            .flatten()
-            .map(|status| status.ingress_id)
-    } else {
-        None
-    };
     drop(db);
-    if let Some(ingress_id) = live_ingress {
-        let owned = app.clone();
-        tokio::spawn(async move {
-            crate::bridge::channel::ack::advance_live(
-                &owned,
-                ingress_id,
-                "Awaiting confirmation",
-                None,
-            )
-            .await;
-        });
-    }
     let (Ok(post), Some(agent_id)) = (post, live) else {
         return;
     };
@@ -118,22 +98,6 @@ fn hold(app: &App, db: &Store, mut item: Interaction, now: Clock) {
         }
     }
     save(app, db, &item);
-    if let Some(status) =
-        workshop_store::channel::live::latest_open_live_for_group(db, item.source_group_id)
-            .ok()
-            .flatten()
-    {
-        let owned = app.clone();
-        tokio::spawn(async move {
-            crate::bridge::channel::ack::advance_live(
-                &owned,
-                status.ingress_id,
-                "Awaiting confirmation",
-                None,
-            )
-            .await;
-        });
-    }
 }
 
 fn adopt(app: &App, db: &Store, mut item: Interaction, now: Clock) -> Option<Wake> {

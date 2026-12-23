@@ -85,7 +85,12 @@ pub fn append_live_stage(
     let Some(mut current) = get_live_status(store, ingress_id)? else {
         return Ok(None);
     };
-    if current.closed {
+    if current.closed
+        || current
+            .stages
+            .last()
+            .is_some_and(|stage| stage.state == "done")
+    {
         return Ok(None);
     }
     if current
@@ -134,6 +139,31 @@ pub fn close_live_status(store: &Store, ingress_id: IngressId) -> Result<Option<
         params![timestamp(), ingress_id.to_string()],
     )?;
     get_live_status(store, current.ingress_id)
+}
+
+pub fn close_live_status_by_message_id(
+    store: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Result<Option<IngressId>> {
+    ensure(store)?;
+    let ingress: Option<IngressId> = store
+        .0
+        .query_row(
+            "SELECT ingress_id FROM channel_live_status WHERE channel_id=? AND message_id=? AND closed=0",
+            params![channel_id.to_string(), message_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|value| value.parse().ok());
+    let Some(ingress_id) = ingress else {
+        return Ok(None);
+    };
+    store.0.execute(
+        "UPDATE channel_live_status SET closed=1,updated_at=? WHERE ingress_id=? AND closed=0",
+        params![timestamp(), ingress_id.to_string()],
+    )?;
+    Ok(Some(ingress_id))
 }
 
 #[cfg(test)]

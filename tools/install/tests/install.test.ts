@@ -243,10 +243,19 @@ describe("artifacts", () => {
   });
 
   it("parses scope and upgrade flags cleanly", () => {
-    expect(parseflags([])).toEqual({ webonly: false, binonly: false, upgrade: false });
-    expect(parseflags(["--web-only"])).toEqual({ webonly: true, binonly: false, upgrade: false });
-    expect(parseflags(["--bin-only", "--upgrade"])).toEqual({ webonly: false, binonly: true, upgrade: true });
+    expect(parseflags([])).toEqual({ webonly: false, binonly: false, upgrade: false, macosonly: false });
+    expect(parseflags(["--web-only"])).toEqual({ webonly: true, binonly: false, upgrade: false, macosonly: false });
+    expect(parseflags(["--bin-only", "--upgrade"])).toEqual({
+      webonly: false,
+      binonly: true,
+      upgrade: true,
+      macosonly: false,
+    });
+    expect(parseflags(["--macos-only"])).toEqual({ webonly: false, binonly: false, upgrade: false, macosonly: true });
     expect(() => parseflags(["--web-only", "--bin-only"])).toThrow("--web-only cannot be combined");
+    expect(() => parseflags(["--web-only", "--macos-only"])).toThrow("--web-only cannot be combined");
+    expect(() => parseflags(["--bin-only", "--macos-only"])).toThrow("--bin-only cannot be combined");
+    expect(() => parseflags(["--macos-only", "--upgrade"])).toThrow("--macos-only cannot be combined");
     expect(() => parseflags(["--unknown"])).toThrow("unknown install flag");
   });
 });

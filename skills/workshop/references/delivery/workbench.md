@@ -81,7 +81,7 @@ workshop item integrate --item P-1 --target-branch main --merge-sha <sha> [--pus
 
 ## Upgrades and browser inspection
 
-- Upgrades: frontend/skills-only `node tools/install/bin/install.mjs --web-only`; binary/API `pnpm -C tools/install start` then `workshop daemon upgrade --when-idle` (`--upgrade`). For blocked upgrades, `--force` feasibility, stale host locks, and session recovery, follow [daemon upgrades and recovery](../maintenance/upgrades.md).
+- Upgrades: frontend/skills-only `node tools/install/bin/install.mjs --web-only`; native GUI only `node tools/install/bin/install.mjs --macos-only` updates `~/Applications/Workshop.app` without disrupting the daemon app; set `WORKSHOP_SKIP_MACOS_APP=1` to skip the native app in a full install; binary/API `pnpm -C tools/install start` then `workshop daemon upgrade --when-idle` (`--upgrade`). For blocked upgrades, `--force` feasibility, stale host locks, and session recovery, follow [daemon upgrades and recovery](../maintenance/upgrades.md).
 - Browser (`workshop browser setup` to install extension): `status | tabs | navigate --url <u> | dom --selector main | console | network | screenshot --out <path> | reload` (`--tab <id>`).
 
 ## Valid enums and hard redlines

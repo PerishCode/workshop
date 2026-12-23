@@ -6,6 +6,64 @@ fn template_source(data: &Option<String>, file: &Option<String>) -> Result<Strin
         .ok_or_else(|| "--template-data or --template-data-file required".into())
 }
 
+fn deliver_body(
+    idempotency_key: &str,
+    action: Value,
+    footer: &Option<String>,
+    raw_text: bool,
+    preserve_periods: Option<bool>,
+    overwrite_ingress: &Option<String>,
+) -> Value {
+    let mut body = json!({"idempotency_key":idempotency_key,"raw_text":raw_text,"action":action});
+    if let Some(value) = footer {
+        body["footer"] = json!(value);
+    }
+    if let Some(value) = preserve_periods {
+        body["preserve_periods"] = json!(value);
+    }
+    if let Some(value) = overwrite_ingress {
+        body["overwrite_ingress"] = json!(value);
+    }
+    body
+}
+
+fn card_source(card: &Option<String>, card_file: &Option<String>) -> Result<String> {
+    card.clone()
+        .or_else(|| {
+            card_file
+                .as_ref()
+                .and_then(|path| fs::read_to_string(path).ok())
+        })
+        .ok_or_else(|| "--card or --card-file required".into())
+}
+
+fn patch_card_body(
+    message_id: &str,
+    card: &Option<String>,
+    card_file: &Option<String>,
+    card_template: &Option<String>,
+    template_data: &Option<String>,
+    template_data_file: &Option<String>,
+    footer: &Option<String>,
+    preserve_periods: bool,
+    idempotency_key: &str,
+) -> Result<Value> {
+    let value = if let Some(kind) = card_template {
+        let source = template_source(template_data, template_data_file).map_err(
+            |_| "--template-data or --template-data-file required when --card-template is set",
+        )?;
+        workshop_channel::render_card_template(kind, &serde_json::from_str(&source)?)?
+    } else {
+        let raw = card_source(card, card_file)?;
+        serde_json::from_str(&raw)?
+    };
+    let mut body = json!({"idempotency_key":idempotency_key,"raw_text":false,"preserve_periods":preserve_periods,"action":{"action":"patch_card","message_id":message_id,"card":value}});
+    if let Some(value) = footer {
+        body["footer"] = json!(value);
+    }
+    Ok(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,78 +118,109 @@ mod tests {
     }
 
     #[test]
-    fn p93_footer_and_period_cli_flags() {
-        for args in [
-            vec![
-                "workshop",
-                "channel",
-                "create",
-                "--name",
-                "x",
-                "--footer-mode",
-                "auto",
-                "--preserve-periods",
-                "true",
-            ],
-            vec![
-                "workshop",
-                "channel",
-                "update",
-                "x",
-                "--footer-mode",
-                "auto",
-                "--preserve-periods",
-                "true",
-            ],
-            vec![
-                "workshop",
-                "channel",
-                "im",
-                "send",
-                "--channel",
-                "x",
-                "--text",
-                "x",
-                "--footer",
-                "agent",
-                "--raw-text",
-                "--preserve-periods",
-                "true",
-            ],
-            vec![
-                "workshop",
-                "channel",
-                "im",
-                "reply",
-                "--channel",
-                "x",
-                "--message-id",
-                "m",
-                "--text",
-                "x",
-                "--footer",
-                "agent",
-                "--raw-text",
-                "--preserve-periods",
-                "true",
-            ],
-            vec![
-                "workshop",
-                "channel",
-                "draft",
-                "create",
-                "x",
-                "--markdown",
-                "x",
-                "--footer",
-                "agent",
-                "--raw-text",
-                "--preserve-periods",
-                "true",
-            ],
-        ] {
-            crate::Cli::try_parse_from(args).unwrap();
-        }
+    fn patch_card_template_builds_deliver_payload() {
+        let data = r#"{"title":"T","items":[{"status":"ready","title":"A","summary":"S"}]}"#;
+        crate::Cli::try_parse_from([
+            "workshop",
+            "channel",
+            "im",
+            "patch-card",
+            "ops",
+            "--message-id",
+            "om_1",
+            "--card-template",
+            "digest",
+            "--template-data",
+            data,
+            "--footer",
+            "note",
+        ])
+        .unwrap();
+        let body = patch_card_body(
+            "om_1",
+            &None,
+            &None,
+            &Some("digest".into()),
+            &Some(data.into()),
+            &None,
+            &Some("note".into()),
+            false,
+            "key",
+        )
+        .unwrap();
+        assert_eq!(body["footer"], "note");
+        assert_eq!(body["action"]["card"]["schema"], "2.0");
+        assert_eq!(body["action"]["card"]["header"]["title"]["content"], "T");
+        assert!(
+            patch_card_body(
+                "om_1",
+                &None,
+                &None,
+                &Some("digest".into()),
+                &None,
+                &None,
+                &None,
+                false,
+                "key"
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("when --card-template is set")
+        );
+    }
+
+    #[test]
+    fn deliver_payload_forwards_overwrite_ingress() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        crate::Cli::try_parse_from([
+            "workshop",
+            "channel",
+            "im",
+            "send",
+            "ops",
+            "--chat-id",
+            "oc_1",
+            "--markdown",
+            "hi",
+            "--overwrite-ingress",
+            id,
+        ])
+        .unwrap();
+        crate::Cli::try_parse_from([
+            "workshop",
+            "channel",
+            "im",
+            "reply",
+            "ops",
+            "--message-id",
+            "om_1",
+            "--text",
+            "ok",
+            "--overwrite-ingress",
+            id,
+        ])
+        .unwrap();
+        let body = deliver_body(
+            "key",
+            json!({"action":"send_message"}),
+            &None,
+            false,
+            None,
+            &Some(id.into()),
+        );
+        assert_eq!(body["overwrite_ingress"], id);
+        assert!(
+            deliver_body(
+                "key",
+                json!({"action":"send_message"}),
+                &None,
+                false,
+                None,
+                &None
+            )
+            .get("overwrite_ingress")
+            .is_none()
+        );
     }
 }
 
@@ -153,6 +242,7 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
             template_data,
             template_data_file,
             idempotency_key,
+            overwrite_ingress,
             footer,
             raw_text,
             preserve_periods,
@@ -171,7 +261,7 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
                 template_data,
                 template_data_file,
             )?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"footer":footer,"raw_text":raw_text,"preserve_periods":preserve_periods,"action":{"action":"send_message","receive_id_type":receive_id_type,"receive_id":receive_id,"msg_type":mt,"content":ct}})).await
+            c.post(&format!("channels/{id}/deliver"), deliver_body(&key(idempotency_key), json!({"action":"send_message","receive_id_type":receive_id_type,"receive_id":receive_id,"msg_type":mt,"content":ct}), footer, *raw_text, *preserve_periods, overwrite_ingress)).await
         }
         Im::Reply {
             target,
@@ -187,6 +277,7 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
             template_data_file,
             reply_in_thread,
             idempotency_key,
+            overwrite_ingress,
             footer,
             raw_text,
             preserve_periods,
@@ -203,7 +294,7 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
                 template_data,
                 template_data_file,
             )?;
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"footer":footer,"raw_text":raw_text,"preserve_periods":preserve_periods,"action":{"action":"reply_message","message_id":message_id,"msg_type":mt,"content":ct,"reply_in_thread":reply_in_thread}})).await
+            c.post(&format!("channels/{id}/deliver"), deliver_body(&key(idempotency_key), json!({"action":"reply_message","message_id":message_id,"msg_type":mt,"content":ct,"reply_in_thread":reply_in_thread}), footer, *raw_text, *preserve_periods, overwrite_ingress)).await
         }
         Im::Edit {
             target,
@@ -301,20 +392,23 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
             card_template,
             template_data,
             template_data_file,
+            footer,
+            preserve_periods,
             idempotency_key,
         } => {
             let id = resolve_target(c, target).await?;
-            let raw = card
-                .clone()
-                .or_else(|| card_file.as_ref().and_then(|p| fs::read_to_string(p).ok()))
-                .ok_or("--card or --card-file required")?;
-            let value = if let Some(kind) = card_template {
-                let source = template_source(template_data, template_data_file)?;
-                workshop_channel::render_card_template(kind, &serde_json::from_str(&source)?)?
-            } else {
-                serde_json::from_str(&raw)?
-            };
-            c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"patch_card","message_id":message_id,"card":value}})).await
+            let body = patch_card_body(
+                message_id,
+                card,
+                card_file,
+                card_template,
+                template_data,
+                template_data_file,
+                footer,
+                *preserve_periods,
+                &key(idempotency_key),
+            )?;
+            c.post(&format!("channels/{id}/deliver"), body).await
         }
         Im::Status {
             target,

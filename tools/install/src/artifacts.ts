@@ -1,8 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { installbundle } from "./bundle.js";
-import { bundleid, codesign, defaultrun, signmode, verifysignature, type Mode, type Signed } from "./codesign.js";
+import { appbundle, installbundle } from "./bundle.js";
+import {
+  bundleid,
+  codesign,
+  defaultrun,
+  registerapp,
+  signmode,
+  verifysignature,
+  type Mode,
+  type Signed,
+} from "./codesign.js";
 import type { Options } from "./index.js";
 import { canskip, digestfile, manifestpath, readmanifest, writemanifest, type Manifest } from "./manifest.js";
 
@@ -101,7 +110,29 @@ async function stagebins(bin: string, pending: Pending[], options: Options, mani
 }
 
 export async function artifacts(options: Options) {
-  const { root, bin, app, web, chrome, target, build } = options;
+  const { root, bin, app, web, chrome, target, build, macos } = options;
+  if (options.macosonly && macos) {
+    if (build) run(path.join(root, "apps", "macos"), "swift", ["build", "-c", "release"]);
+    const source = path.join(root, "apps", "macos", ".build", "release", "WorkshopApp");
+    const targetapp = macos;
+    const manifest = await readmanifest(manifestpath(options.state));
+    const packaged = await appbundle(
+      source,
+      targetapp,
+      manifest,
+      options.sign,
+      options.signdeps,
+      path.join(root, "apps", "macos", "Resources", "AppIcon.icns"),
+    );
+    if (packaged.installed && packaged.changed) await writemanifest(manifestpath(options.state), manifest);
+    if (
+      packaged.installed &&
+      (packaged.changed || options.macosonly) &&
+      (options.signdeps?.platform ?? process.platform) === "darwin"
+    )
+      registerapp(targetapp, options.signdeps);
+    return { binaries: [], app: false, macos: packaged.installed, web: false, chrome: false };
+  }
   if (build && (bin || app)) run(root, "cargo", ["build", "--release", "-p", "workshopd", "-p", "workshop"]);
   if (build && web) run(root, "pnpm", ["--filter", "@workshop/web", "build"]);
   if (build && chrome) run(root, "pnpm", ["--filter", "@workshop/chrome", "build"]);
@@ -128,6 +159,25 @@ export async function artifacts(options: Options) {
     bundled = res.installed;
     if (res.changed) dirty = true;
   }
+  let packaged = false;
+  if (
+    macos &&
+    (options.signdeps?.platform ?? process.platform) === "darwin" &&
+    (await present(path.join(root, "apps", "macos", "Package.swift"), false))
+  ) {
+    if (build) run(path.join(root, "apps", "macos"), "swift", ["build", "-c", "release"]);
+    const res = await appbundle(
+      path.join(root, "apps", "macos", ".build", "release", "WorkshopApp"),
+      macos,
+      manifest,
+      options.sign,
+      options.signdeps,
+      path.join(root, "apps", "macos", "Resources", "AppIcon.icns"),
+    );
+    packaged = res.installed;
+    if (res.changed) dirty = true;
+    if (res.changed) registerapp(macos, options.signdeps);
+  }
   if (dirty) await writemanifest(file, manifest);
-  return { binaries, app: bundled, web: Boolean(available), chrome: Boolean(extension) };
+  return { binaries, app: bundled, macos: packaged, web: Boolean(available), chrome: Boolean(extension) };
 }

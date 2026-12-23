@@ -8,6 +8,7 @@ import {
   parseidentity,
   pickidentity,
   requirement,
+  registerapp,
   signmode,
   verifysignature,
   type Command,
@@ -41,11 +42,24 @@ describe("codesign", () => {
     expect(bundleid("/Users/test/.local/bin/workshopd")).toBe("work.perish.workshopd");
     expect(bundleid("/Users/test/.local/bin/workshop")).toBe("work.perish.workshop");
     expect(bundleid("/Users/test/.local/state/workshop/WorkshopDaemon.app")).toBe("work.perish.workshopd");
+    expect(bundleid("/Users/x/Applications/Workshop.app")).toBe("work.perish.workshop.app");
     expect(requirement("work.perish.workshopd", { adhoc: true })).toBeNull();
     expect(requirement("work.perish.workshopd", { adhoc: false, hash: samplehash })).toBe(
       leafreq("work.perish.workshopd", samplehash),
     );
     expect(requirement("work.perish.workshopd", { adhoc: false })).toBe(anchorreq("work.perish.workshopd"));
+  });
+
+  it("registers apps with LaunchServices without failing on errors", () => {
+    const calls: Call[] = [];
+    const warnings: string[] = [];
+    const runner: Runner = (command, args) => (calls.push({ command, args }), ok());
+    expect(registerapp("/tmp/Workshop.app", { run: runner })).toBe(true);
+    expect(calls[0].args).toEqual(["-f", "/tmp/Workshop.app"]);
+    expect(registerapp("/tmp/Workshop.app", { run: () => fail(), warn: (message) => warnings.push(message) })).toBe(
+      false,
+    );
+    expect(warnings).toHaveLength(1);
   });
 
   it("parses valid and untrusted security find-identity output cleanly", () => {

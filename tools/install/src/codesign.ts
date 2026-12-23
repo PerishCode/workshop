@@ -10,6 +10,7 @@ const identifiers: Record<string, string> = {
   workshopd: "work.perish.workshopd",
   workshop: "work.perish.workshop",
   "WorkshopDaemon.app": "work.perish.workshopd",
+  "Workshop.app": "work.perish.workshop.app",
 };
 
 const untrustedhint =
@@ -129,6 +130,16 @@ export function verifysignature(run: Runner, target: string, expectedid: string)
   if (info.status !== 0) return false;
   const combined = `${info.stdout}\n${info.stderr}`;
   return combined.split(/\r?\n/).some((line) => line.trim() === `Identifier=${expectedid}`);
+}
+
+export function registerapp(target: string, deps: Deps = {}): boolean {
+  const run = deps.run ?? defaultrun;
+  const result = run(
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+    ["-f", target],
+  );
+  if (result.status !== 0) (deps.warn ?? console.warn)(`LaunchServices registration failed for ${target}`);
+  return result.status === 0;
 }
 
 function certconfig(name: string): string {

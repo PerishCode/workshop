@@ -41,6 +41,8 @@ pub enum Im {
         #[arg(long)]
         idempotency_key: Option<String>,
         #[arg(long)]
+        overwrite_ingress: Option<String>,
+        #[arg(long)]
         footer: Option<String>,
         #[arg(long)]
         raw_text: bool,
@@ -74,6 +76,8 @@ pub enum Im {
         reply_in_thread: bool,
         #[arg(long)]
         idempotency_key: Option<String>,
+        #[arg(long)]
+        overwrite_ingress: Option<String>,
         #[arg(long)]
         footer: Option<String>,
         #[arg(long)]
@@ -174,6 +178,10 @@ pub enum Im {
         template_data: Option<String>,
         #[arg(long)]
         template_data_file: Option<String>,
+        #[arg(long)]
+        footer: Option<String>,
+        #[arg(long)]
+        preserve_periods: bool,
         #[arg(long)]
         idempotency_key: Option<String>,
     },

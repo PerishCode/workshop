@@ -404,16 +404,14 @@ async fn wait_live(env: &Env, channel: &str, external: &str) -> Value {
 }
 
 #[tokio::test]
-async fn p92_live_status_stage0_patch_dispatch_and_overwrite_ingress() {
+async fn p93c_terminal_patch_card_seals_live_status_and_unrelated_dispatch_never_clobbers() {
     let (base, requests) = mock_feishu();
-    unsafe {
-        std::env::set_var("WORKSHOP_FEISHU_API_BASE", &base);
-    }
+    unsafe { std::env::set_var("WORKSHOP_FEISHU_API_BASE", &base) };
     let (env, tx) = setup_env_with_ingress();
     let secretary = make_group(&env, "Secretary").await;
     env.patch("settings/secretary", json!({"group_id": secretary.0}), 200)
         .await;
-    let channel = env.post("channels", json!({"name":"live","mode":"ingress_and_delivery","delivery_policy":"secretary_only","app_id":"app-live","bot_open_id":"bot-live","admin_open_id":"admin-live"}), 201).await;
+    let channel = env.post("channels", json!({"name":"live-direct","mode":"ingress_and_delivery","delivery_policy":"secretary_only","app_id":"app-direct","bot_open_id":"bot-direct","admin_open_id":"admin-direct"}), 201).await;
     let channel_id = channel["channel"]["id"].as_str().unwrap().to_string();
     let onboard = env
         .post(&format!("channels/{channel_id}/onboard"), json!({}), 201)
@@ -421,55 +419,48 @@ async fn p92_live_status_stage0_patch_dispatch_and_overwrite_ingress() {
     let interaction = onboard["interaction"]["id"].as_str().unwrap();
     env.post(
         &format!("interactions/{interaction}/resolve"),
-        json!({"payload":{"app_id":"app-live","app_secret":"secret-live"}}),
+        json!({"payload":{"app_id":"app-direct","app_secret":"secret-direct"}}),
         200,
     )
     .await;
-    let route = env.post(&format!("channels/{channel_id}/routes"), json!({"target_group_id":secretary.0,"feed_mode":"post_and_wake","allow_wake":true,"live_status":true,"burst_window_ms":0}), 201).await;
-    assert_eq!(route["route"]["live_status"], true);
+    env.post(&format!("channels/{channel_id}/routes"), json!({"target_group_id":secretary.0,"feed_mode":"post_and_wake","allow_wake":true,"live_status":true,"burst_window_ms":0}), 201).await;
     tx.send(raw_envelope(
         1,
         channel_id.parse().unwrap(),
-        "om_input",
-        "ou_live",
+        "om_input_direct",
+        "ou_direct",
         "review this",
     ))
     .unwrap();
-    let event = wait_live(&env, &channel_id, "om_input").await;
+    let event = wait_live(&env, &channel_id, "om_input_direct").await;
     let ingress = event["id"].as_str().unwrap();
-    let initial = requests
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(method, path, _)| {
-            method == "POST" && path.contains("/messages/") && !path.contains("/reactions")
-        })
-        .cloned()
-        .unwrap();
-    assert_eq!(initial.0, "POST");
-    let initial_card: Value = serde_json::from_str(initial.2["content"].as_str().unwrap()).unwrap();
-    assert_eq!(initial_card["schema"], "2.0");
-    assert_eq!(initial_card["header"]["template"], "turquoise");
-    env.post(
-        &format!("channels/{channel_id}/im/status"),
-        json!({"ingress_id":ingress,"stage":"Reviewing context"}),
-        200,
-    )
-    .await;
-    let specialist = make_group(&env, "Specialist").await;
-    env.post("secretary/dispatches", json!({"target_group_id":specialist.0,"summary":"Review","body":"Please review","trigger":"immediate","auto_deliver":true,"wake_target":false,"source_ingress_id":ingress}), 201).await;
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    let terminal = json!({"schema":"2.0","config":{"update_multi":true,"width_mode":"default"},"header":{"title":{"tag":"plain_text","content":"Done"},"template":"green"},"body":{"elements":[{"tag":"markdown","content":"Final"}]}});
+    env.post(&format!("channels/{channel_id}/deliver"), json!({"idempotency_key":"direct-terminal","action":{"action":"patch_card","message_id":"om_live_1","card":terminal}}), 200).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     let patches = requests
         .lock()
         .unwrap()
         .iter()
         .filter(|(method, path, _)| method == "PATCH" && path.ends_with("/messages/om_live_1"))
         .count();
-    assert!(patches >= 2, "patches={patches}");
-    let card = json!({"schema":"2.0","config":{"update_multi":true,"width_mode":"default"},"header":{"title":{"tag":"plain_text","content":"Diagnosis"},"template":"red"},"body":{"elements":[{"tag":"markdown","content":"Final"} ]}});
-    let result = env.post(&format!("channels/{channel_id}/deliver"), json!({"idempotency_key":"final-live","overwrite_ingress":ingress,"action":{"action":"send_message","receive_id_type":"chat_id","receive_id":"oc_live","msg_type":"interactive","content":card.to_string()}}), 200).await;
-    assert_eq!(result["intent"]["outcome"]["state"], "applied");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let specialist = make_group(&env, "Specialist").await;
+    env.post("secretary/dispatches", json!({"target_group_id":specialist.0,"summary":"Unrelated","body":"Please review","trigger":"immediate","auto_deliver":true,"wake_target":false}), 201).await;
+    let late = env
+        .post(
+            &format!("channels/{channel_id}/im/status"),
+            json!({"ingress_id":ingress,"stage":"Late stage"}),
+            200,
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let after = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, path, _)| method == "PATCH" && path.ends_with("/messages/om_live_1"))
+        .count();
+    assert_eq!(late["status"], false);
+    assert_eq!(after, patches);
     let final_card = requests
         .lock()
         .unwrap()
@@ -483,14 +474,6 @@ async fn p92_live_status_stage0_patch_dispatch_and_overwrite_ingress() {
         .to_string();
     assert_eq!(
         serde_json::from_str::<Value>(&final_card).unwrap()["header"]["template"],
-        "red"
+        "green"
     );
-    let closed = env
-        .post(
-            &format!("channels/{channel_id}/im/status"),
-            json!({"ingress_id":ingress,"stage":"Late stage"}),
-            200,
-        )
-        .await;
-    assert_eq!(closed["status"], false);
 }

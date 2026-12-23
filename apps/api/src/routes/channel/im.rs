@@ -29,7 +29,8 @@ fn patch_action(message_id: String, card: Value) -> DeliveryAction {
 async fn close_live_if_applied(
     app: &App,
     channel: &Channel,
-    ingress: IngressId,
+    ingress: Option<IngressId>,
+    message_id: Option<&str>,
     intent: &DeliveryIntent,
 ) {
     if !matches!(
@@ -39,8 +40,17 @@ async fn close_live_if_applied(
         return;
     }
     let db = app.db.lock().await;
-    let event = db.get_ingress(ingress).ok().flatten();
-    let _ = workshop_store::channel::live::close_live_status(&db, ingress);
+    let ingress = ingress.or_else(|| {
+        message_id.and_then(|message| {
+            workshop_store::channel::live::close_live_status_by_message_id(&db, channel.id, message)
+                .ok()
+                .flatten()
+        })
+    });
+    let event = ingress.and_then(|value| db.get_ingress(value).ok().flatten());
+    if let Some(value) = ingress {
+        let _ = workshop_store::channel::live::close_live_status(&db, value);
+    }
     drop(db);
     if let Some(event) = event {
         crate::bridge::channel::ack::withdraw(app, channel, &event.external_id).await;
@@ -160,12 +170,17 @@ pub async fn deliver(
                 patch_action(live.message_id, card),
             )
             .await?;
-            close_live_if_applied(&app, &c, ingress_id, &intent).await;
+            close_live_if_applied(&app, &c, Some(ingress_id), None, &intent).await;
             return Ok(Json(json!({"intent":intent,"overwritten":true})));
         }
     }
     drop(db);
+    let patched_message_id = match &action {
+        DeliveryAction::PatchCard { message_id, .. } => Some(message_id.clone()),
+        _ => None,
+    };
     let intent = bridge::deliver(&app, &c, req.idempotency_key, action).await?;
+    close_live_if_applied(&app, &c, None, patched_message_id.as_deref(), &intent).await;
     if let Some(ingress_id) = req.overwrite_ingress {
         let live = {
             let db = app.db.lock().await;
@@ -183,7 +198,7 @@ pub async fn deliver(
             )
             .await;
             if let Ok(patch_intent) = patch_intent {
-                close_live_if_applied(&app, &c, ingress_id, &patch_intent).await;
+                close_live_if_applied(&app, &c, Some(ingress_id), None, &patch_intent).await;
             }
         }
     }

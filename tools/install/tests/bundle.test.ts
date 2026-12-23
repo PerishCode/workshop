@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { agents } from "@workshop/template";
-import { infoplist } from "@/bundle";
+import { appbundle, infoplist } from "@/bundle";
 import { certname, type Command, type Runner } from "@/codesign";
 import { install, type Options } from "@/index";
 import { manifestpath, readmanifest } from "@/manifest";
@@ -68,6 +68,23 @@ beforeEach(async () => {
 });
 
 describe("bundle and idempotent skip", () => {
+  it("replaces the GUI bundle when its source bytes change", async () => {
+    const source = path.join(base, "WorkshopApp");
+    const app = path.join(base, "Applications", "Workshop.app");
+    const manifest = {};
+    await writeFile(source, "app-v1");
+    expect(await appbundle(source, app, manifest, false, undefined)).toEqual({ installed: true, changed: true });
+    const plist = await readFile(path.join(app, "Contents", "Info.plist"), "utf8");
+    expect(plist).toContain("work.perish.workshop.app");
+    expect(plist).toContain("WorkshopApp");
+    expect(plist).toContain("NSHighResolutionCapable");
+    expect(plist).not.toContain("LSUIElement");
+    expect(await appbundle(source, app, manifest, false, undefined)).toEqual({ installed: true, changed: false });
+    await writeFile(source, "app-v2");
+    expect(await appbundle(source, app, manifest, false, undefined)).toEqual({ installed: true, changed: true });
+    expect(await readFile(path.join(app, "Contents", "MacOS", "WorkshopApp"), "utf8")).toBe("app-v2");
+  });
+
   it("builds valid headless WorkshopDaemon.app bundle and preserves inode on identical reinstall", async () => {
     await setuprelease();
     const bin = path.join(base, "bin");
