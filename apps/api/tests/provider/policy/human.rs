@@ -48,6 +48,8 @@ async fn p71b_human_decision_hint_covers_prompt_and_steer_in_interact_and_snapsh
             created_at: dispatch_at,
             updated_at: dispatch_at,
             delivered_at: Some(dispatch_at),
+            preauthorized_reply: false,
+            reply_agent_id: None,
         })
         .unwrap();
         db.create_turn(&Turn {

@@ -64,6 +64,10 @@ pub struct Dispatch {
     pub delivered_at: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub completed_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub preauthorized_reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_agent_id: Option<AgentId>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -233,6 +233,7 @@ pub(super) fn seed_unified(db: &mut Store) -> (GroupId, AgentId) {
         db.create_interaction(&Interaction {
             id: InteractionId::new(),
             source_group_id: main_gid,
+            consumer_group_id: None,
             source_agent_id: Some(main_aid),
             task_id: None,
             dispatch_id: None,

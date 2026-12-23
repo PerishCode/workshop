@@ -335,6 +335,8 @@ pub struct ChannelIntake {
     pub id: IntakeId,
     pub channel_id: ChannelId,
     pub interaction_id: InteractionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_group_id: Option<crate::GroupId>,
     pub chat_id: String,
     pub target_open_id: String,
     pub title: String,

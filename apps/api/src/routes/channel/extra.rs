@@ -265,6 +265,7 @@ pub async fn onboard(
             .group_id
             .or_else(|| db.list_groups().ok().and_then(|v| v.first().map(|g| g.id)))
             .ok_or(StatusCode::BAD_REQUEST)?,
+        consumer_group_id: None,
         source_agent_id: None,
         task_id: None,
         dispatch_id: None,

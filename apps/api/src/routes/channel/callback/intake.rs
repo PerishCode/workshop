@@ -40,6 +40,8 @@ pub struct CreateIntake {
     pub overwrite_ingress_id: Option<IngressId>,
     #[serde(default)]
     pub notify_agent: Option<String>,
+    #[serde(default)]
+    pub consumer_group_id: Option<GroupId>,
 }
 
 fn bad(msg: impl Into<String>) -> Failure {
@@ -155,6 +157,7 @@ pub async fn create(
             id: InteractionId::new(),
             source_group_id: group_id,
             source_agent_id,
+            consumer_group_id: req.consumer_group_id,
             task_id: None,
             dispatch_id: None,
             material_id: None,
@@ -196,6 +199,7 @@ pub async fn create(
             id: IntakeId::new(),
             channel_id,
             interaction_id: interaction.id,
+            consumer_group_id: req.consumer_group_id,
             chat_id: chat_id.into(),
             target_open_id: target_open_id.into(),
             title: title.into(),

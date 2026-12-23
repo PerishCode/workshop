@@ -145,6 +145,9 @@ pub async fn create_dispatch(
     if input.trigger == DispatchTrigger::Scheduled && input.deliver_after.is_none() {
         return Err(StatusCode::BAD_REQUEST.into());
     }
+    if input.preauthorized_reply && input.source_ingress_id.is_none() {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
     let now = Clock::now_utc();
     let item = Dispatch {
         id: DispatchId::new(),
@@ -166,6 +169,8 @@ pub async fn create_dispatch(
         created_at: now,
         updated_at: now,
         delivered_at: None,
+        preauthorized_reply: input.preauthorized_reply,
+        reply_agent_id: input.reply_agent_id,
     };
     db.create_dispatch(&item)?;
     app.emit(
@@ -277,55 +282,39 @@ pub async fn patch_dispatch(
     Ok(Json(json!({"dispatch":item})))
 }
 
-fn active_dispatch_recipient(db: &Store, gid: GroupId, aid: Option<AgentId>) -> Option<AgentId> {
-    let direct = aid
-        .and_then(|id| db.get_agent(id).ok().flatten())
-        .filter(|a| !a.is_retired() && a.active_lease.is_some());
-    if let Some(agent) = direct {
-        return Some(agent.id);
-    }
-    db.get_group(gid)
-        .ok()
-        .flatten()
-        .and_then(|g| g.leader_agent_id)
-        .and_then(|id| db.get_agent(id).ok().flatten())
-        .filter(|a| !a.is_retired() && a.active_lease.is_some())
-        .map(|a| a.id)
-}
-
 fn collect_dispatch_groups(
     app: &App,
     db: &Store,
     target_group_id: GroupId,
+    kind: &str,
     open: Vec<Dispatch>,
     mark_done: bool,
     wake_enabled: bool,
     skip_target: Option<(GroupId, AgentId)>,
     now: Clock,
-) -> Api<Vec<(GroupId, Vec<AgentId>, Vec<DispatchId>)>> {
-    let mut by_group: Vec<(GroupId, Vec<AgentId>, Vec<DispatchId>)> = Vec::new();
+) -> Api<(Vec<DispatchBucket>, Vec<AgentId>)> {
+    let mut buckets: Vec<DispatchBucket> = Vec::new();
+    let mut suppressed: Vec<AgentId> = Vec::new();
     for mut d in open {
         let Some(igid) = d.issuer_group_id else {
             continue;
         };
+        let (target_aid, preauth) = resolve_dispatch_target(db, kind, &d, igid);
         let recipient = if wake_enabled {
-            active_dispatch_recipient(db, igid, d.issuer_agent_id)
-                .filter(|aid| skip_target != Some((igid, *aid)))
+            target_aid.filter(|aid| skip_target != Some((igid, *aid)))
         } else {
             None
         };
-        let idx = by_group
-            .iter()
-            .position(|(g, _, _)| *g == igid)
-            .unwrap_or_else(|| {
-                by_group.push((igid, Vec::new(), Vec::new()));
-                by_group.len() - 1
-            });
-        by_group[idx].2.push(d.id);
-        if let Some(aid) = recipient
-            && !by_group[idx].1.contains(&aid)
-        {
-            by_group[idx].1.push(aid);
+        if preauth && let Some(aid) = target_aid {
+            collect_suppressed(db, &d, igid, aid, &mut suppressed);
+        }
+        let idx = bucket_index(&mut buckets, igid, preauth);
+        buckets[idx].dispatch_ids.push(d.id);
+        if preauth && let Some(iid) = d.source_ingress_id {
+            push_unique(&mut buckets[idx].ingress_ids, iid);
+        }
+        if let Some(aid) = recipient {
+            push_unique(&mut buckets[idx].agent_ids, aid);
         }
         if mark_done {
             d.completed_at = Some(now);
@@ -334,28 +323,7 @@ fn collect_dispatch_groups(
             app.emit(db, Some(target_group_id), EventPayload::DispatchChanged(d))?;
         }
     }
-    Ok(by_group)
-}
-
-fn dispatch_body(
-    kind: &str,
-    title: &str,
-    target_group_id: GroupId,
-    dids: &[DispatchId],
-    summary: &str,
-    detail: Option<&str>,
-) -> String {
-    let refs = dids
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    match detail.filter(|v| !v.trim().is_empty()) {
-        Some(extra) => {
-            format!("[Dispatch {kind}] {title} ({target_group_id}) [{refs}]\n{summary}\n\n{extra}")
-        }
-        None => format!("[Dispatch {kind}] {title} ({target_group_id}) [{refs}]\n{summary}"),
-    }
+    Ok((buckets, suppressed))
 }
 
 fn enqueue_dispatch_post(app: &App, igid: GroupId, post: &Post, aids: &[AgentId]) {
@@ -386,6 +354,7 @@ pub(crate) async fn notify_completed(
     dispatch_id: Option<DispatchId>,
 ) -> Api<bool> {
     let mut wake_ids = Vec::new();
+    let suppressed_ids;
     let callback_items: Vec<crate::bridge::channel::ack::callback::CallbackItem>;
     {
         let mut db = app.db.lock().await;
@@ -416,18 +385,21 @@ pub(crate) async fn notify_completed(
             dispatch_id,
         );
         let now = Clock::now_utc();
-        let by_group = collect_dispatch_groups(
+        let (buckets, suppressed) = collect_dispatch_groups(
             app,
             &db,
             target_group_id,
+            kind,
             open,
             mark_done,
             wake_enabled,
             skip_target,
             now,
         )?;
-        for (igid, aids, dids) in by_group {
-            let body = dispatch_body(kind, &title, target_group_id, &dids, summary, detail);
+        suppressed_ids = suppressed;
+        for bucket in buckets {
+            let igid = bucket.group_id;
+            let body = dispatch_body(kind, &title, target_group_id, &bucket, summary, detail);
             let post = db.append_post(Post {
                 id: PostId::new(),
                 seq: 0,
@@ -438,13 +410,13 @@ pub(crate) async fn notify_completed(
                 system_event: Some("dispatch_completed".into()),
                 body,
                 mentions: Vec::new(),
-                woke_agent_ids: aids.clone(),
+                woke_agent_ids: bucket.agent_ids.clone(),
                 material_ids: Vec::new(),
                 created_at: now,
             })?;
             app.emit(&db, Some(igid), EventPayload::PostCreated(post.clone()))?;
-            enqueue_dispatch_post(app, igid, &post, &aids);
-            wake_ids.extend(aids);
+            enqueue_dispatch_post(app, igid, &post, &bucket.agent_ids);
+            wake_ids.extend(bucket.agent_ids);
         }
     }
     for aid in wake_ids.iter().copied() {
@@ -454,12 +426,16 @@ pub(crate) async fn notify_completed(
         });
     }
     if !callback_items.is_empty() {
+        let mut callback_woken = wake_ids.clone();
+        for aid in suppressed_ids {
+            push_unique(&mut callback_woken, aid);
+        }
         crate::bridge::channel::ack::callback::on_dispatch_callback(
             app,
             callback_items,
             kind,
             summary,
-            &wake_ids,
+            &callback_woken,
         )
         .await;
     }

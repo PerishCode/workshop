@@ -89,6 +89,30 @@ fn rate(value: u64, total: u64) -> f64 {
     }
 }
 
+fn ensure_dispatch_column(
+    tx: &rusqlite::Connection,
+    column: &str,
+    definition: &str,
+) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare("PRAGMA table_info(dispatches)")?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|name| name == column);
+    if !exists {
+        tx.execute_batch(&format!(
+            "ALTER TABLE dispatches ADD COLUMN {column} {definition};"
+        ))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn migrate(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    ensure_dispatch_column(tx, "preauthorized_reply", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_dispatch_column(tx, "reply_agent_id", "TEXT")?;
+    Ok(())
+}
+
 impl Store {
     pub fn get_secretary_config(&self) -> Result<SecretaryConfig> {
         Ok(one(
@@ -107,10 +131,14 @@ impl Store {
     }
 
     pub fn create_dispatch(&self, item: &Dispatch) -> Result<()> {
-        changed(
-            self.0
-                .execute("INSERT INTO dispatches(data) VALUES (?)", [json(item)?])?,
-        )
+        changed(self.0.execute(
+            "INSERT INTO dispatches(data, preauthorized_reply, reply_agent_id) VALUES (?, ?, ?)",
+            params![
+                json(item)?,
+                item.preauthorized_reply as i64,
+                item.reply_agent_id.map(|id| id.to_string()),
+            ],
+        )?)
     }
 
     pub fn get_dispatch(&self, id: DispatchId) -> Result<Option<Dispatch>> {
@@ -123,8 +151,13 @@ impl Store {
 
     pub fn update_dispatch(&self, item: &Dispatch) -> Result<()> {
         changed(self.0.execute(
-            "UPDATE dispatches SET data=? WHERE id=?",
-            params![json(item)?, item.id.to_string()],
+            "UPDATE dispatches SET data=?, preauthorized_reply=?, reply_agent_id=? WHERE id=?",
+            params![
+                json(item)?,
+                item.preauthorized_reply as i64,
+                item.reply_agent_id.map(|id| id.to_string()),
+                item.id.to_string(),
+            ],
         )?)
     }
 
@@ -387,5 +420,78 @@ mod tests {
         assert_eq!(store.group_last_human_at(group.id).unwrap(), Some(steer_at));
         let encoded = serde_json::to_value(&latest).unwrap();
         assert!(encoded["at"].is_string());
+    }
+
+    #[test]
+    fn dispatch_preauth_migration_and_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workshop.db");
+        let store = Store::open(&path).unwrap();
+        migrate(&store.0).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let group = Group {
+            id: GroupId::new(),
+            parent_group_id: None,
+            title: "Target".into(),
+            goal: None,
+            scope: None,
+            bylaws_rev: 0,
+            labels: Vec::new(),
+            leader_agent_id: None,
+            status: GroupStatus::Active,
+            sort_order: None,
+            retired_at: None,
+            retire_reason: None,
+            hint_muted: false,
+            hint_until_human: false,
+            hint_snoozed_until: None,
+            hint_interval_mins: None,
+            hint_consecutive: 0,
+            last_hint_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        store.create_group(&group).unwrap();
+        let reply_id = AgentId::new();
+        let item = Dispatch {
+            id: DispatchId::new(),
+            target_group_id: group.id,
+            summary: "Check".into(),
+            body: "Run".into(),
+            source_ingress_id: Some(IngressId::new()),
+            material_ids: Vec::new(),
+            trigger: DispatchTrigger::Immediate,
+            deliver_after: None,
+            auto_deliver: true,
+            wake_target: true,
+            status: DispatchStatus::Queued,
+            note: None,
+            delivered_post_id: None,
+            created_at: now,
+            updated_at: now,
+            issuer_group_id: None,
+            issuer_agent_id: None,
+            delivered_at: None,
+            completed_at: None,
+            preauthorized_reply: true,
+            reply_agent_id: Some(reply_id),
+        };
+        store.create_dispatch(&item).unwrap();
+        let loaded = store.get_dispatch(item.id).unwrap().unwrap();
+        assert!(loaded.preauthorized_reply);
+        assert_eq!(loaded.reply_agent_id, Some(reply_id));
+        let (flag, col): (i64, Option<String>) = store
+            .0
+            .query_row(
+                "SELECT preauthorized_reply, reply_agent_id FROM dispatches WHERE id=?",
+                [item.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(flag, 1);
+        assert_eq!(col.as_deref(), Some(reply_id.to_string().as_str()));
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert!(reopened.get_dispatch(item.id).unwrap().is_some());
     }
 }

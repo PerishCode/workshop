@@ -166,6 +166,8 @@ pub enum InteractionAction {
 pub struct Interaction {
     pub id: InteractionId,
     pub source_group_id: GroupId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_group_id: Option<GroupId>,
     pub source_agent_id: Option<AgentId>,
     pub task_id: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

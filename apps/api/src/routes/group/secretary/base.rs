@@ -232,6 +232,10 @@ pub struct CreateDispatch {
     #[serde(default = "default_true")]
     wake_target: bool,
     note: Option<String>,
+    #[serde(default)]
+    preauthorized_reply: bool,
+    #[serde(default)]
+    reply_agent_id: Option<AgentId>,
 }
 fn default_trigger() -> DispatchTrigger {
     DispatchTrigger::WhenIdle

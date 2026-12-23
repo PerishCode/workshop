@@ -1,9 +1,11 @@
+pub mod ack;
 mod breaker;
 pub mod burst;
 pub mod gate;
 mod rule;
 pub mod signal;
 
+pub use ack::pure_ack;
 pub use breaker::{BreakerOutcome, min_quota_pct};
 pub use gate::{gate_action, gate_content, gate_target};
 pub use rule::select_rule;

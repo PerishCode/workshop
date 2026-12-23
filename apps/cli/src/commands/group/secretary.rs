@@ -51,6 +51,10 @@ pub enum Secretary {
         no_wake: bool,
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
+        #[arg(long, requires = "source_ingress")]
+        preauthorized_reply: bool,
+        #[arg(long)]
+        reply_agent: Option<Uuid>,
     },
     Dispatches {
         #[arg(long)]
@@ -139,7 +143,10 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
             wake,
             no_wake,
             note,
+            preauthorized_reply,
+            reply_agent,
         } => {
+            validate_preauth(*preauthorized_reply, *source_ingress)?;
             let to = resolve_group(c, to).await?;
             let source = env::var("WORKSHOP_GROUP_ID")
                 .ok()
@@ -171,6 +178,12 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
             }
             if let Some(v) = source_ingress {
                 value["source_ingress_id"] = json!(v);
+            }
+            if *preauthorized_reply {
+                value["preauthorized_reply"] = json!(true);
+            }
+            if let Some(v) = reply_agent {
+                value["reply_agent_id"] = json!(v);
             }
             c.post("secretary/dispatches", value).await
         }
@@ -391,6 +404,13 @@ fn duration_stamp(secs: u64) -> String {
         .unwrap_or_default()
 }
 
+fn validate_preauth(preauthorized_reply: bool, source_ingress: Option<Uuid>) -> Result<()> {
+    if preauthorized_reply && source_ingress.is_none() {
+        return Err("--preauthorized-reply requires --source-ingress".into());
+    }
+    Ok(())
+}
+
 fn is_config_read(
     group: Option<&str>,
     clear: bool,
@@ -456,5 +476,12 @@ mod tests {
         assert!(super::WAKE_WATCHER_HINT.contains("system:leader"));
         assert!(super::WAKE_WATCHER_HINT.contains("secretary:deputy"));
         assert!(super::WAKE_WATCHER_HINT.contains("secretary:envoy"));
+    }
+
+    #[test]
+    fn dispatch_preauth_requires_source_ingress() {
+        assert!(super::validate_preauth(true, None).is_err());
+        assert!(super::validate_preauth(true, Some(uuid::Uuid::new_v4())).is_ok());
+        assert!(super::validate_preauth(false, None).is_ok());
     }
 }

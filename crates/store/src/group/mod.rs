@@ -495,5 +495,5 @@ mod inspect;
 pub mod intake;
 mod interact;
 pub(crate) mod people;
-mod secretary;
+pub(crate) mod secretary;
 pub(crate) mod template;

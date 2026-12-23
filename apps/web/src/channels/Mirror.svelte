@@ -126,7 +126,7 @@ async function fetchthreads(id: string, cursor?: string, mode: "init" | "more" =
   listmsg = "";
   const query = threadquery.trim();
   const result = await loadthreads(store, id, {
-    limit: 40,
+    limit: 50,
     cursor,
     chat_type: query ? panel : undefined,
     q: query || undefined,
@@ -168,7 +168,7 @@ async function fetchthread(
   pagemsg = "";
   const result = await loadthread(store, id, chat, {
     thread_id: threadid,
-    limit: 50,
+    limit: 40,
     before: mode === "older" ? cursor : undefined,
     after: mode === "more" ? cursor : undefined,
     include_ephemeral: showephemeral,
@@ -192,7 +192,7 @@ async function fetchthread(
     next_cursor: mode === "older" ? pagedata.next_cursor : result.page.next_cursor,
     prev_cursor: mode === "more" ? pagedata.prev_cursor : result.page.prev_cursor,
     has_more: mode === "older" ? pagedata.has_more : result.page.has_more,
-    has_older: result.page.has_older ?? Boolean(result.page.prev_cursor),
+    has_older: mode === "more" ? pagedata.has_older : (result.page.has_older ?? Boolean(result.page.prev_cursor)),
     retention_days: result.page.retention_days ?? pagedata.retention_days ?? 14,
   };
 }
@@ -286,10 +286,10 @@ function selectchat(chatid: string) {
   pagedata = null;
 }
 
-function loadbound(mode: "older" | "more") {
+function loadbound(mode: "older" | "more"): Promise<void> {
   const cursor = mode === "older" ? currentpage?.prev_cursor : currentpage?.next_cursor;
-  if (!cursor) return;
-  void fetchthread(activeid, activechat, activethread?.thread_id ?? undefined, cursor, mode);
+  if (!cursor) return Promise.resolve();
+  return fetchthread(activeid, activechat, activethread?.thread_id ?? undefined, cursor, mode);
 }
 
 $effect(() => {
@@ -435,7 +435,7 @@ $effect(() => {
 {/snippet}
 
 {#snippet centerpane()}
-  <Pane label="会话时间线" skin="ground" head={centerhead}>
+  <Pane label="会话时间线" skin="ground" flow="fill" head={centerhead}>
     {#if pagemsg}
       <Note tone="warn">{pagemsg}</Note>
     {/if}
@@ -444,15 +444,16 @@ $effect(() => {
         key={`${activeid}:${activechat}:${activethread?.thread_id ?? ""}`}
         hasolder={Boolean((currentpage?.has_older ?? currentpage?.prev_cursor) && currentpage?.prev_cursor)}
         loadingolder={loadingpage}
+        hasnewer={Boolean(currentpage?.has_more && currentpage.next_cursor)}
+        loadingnewer={loadingpage}
         olderlabel="加载更早消息"
+        newerlabel="加载更多消息"
         onolder={() => loadbound("older")}
+        onnewer={() => loadbound("more")}
         children={timelinebody}
       />
     {:else}
       <Empty icon="channel" title="暂无消息" hint="请选择其他会话或刷新查看最新事件。" />
-    {/if}
-    {#if currentpage?.has_more && currentpage.next_cursor}
-      <Button size="sm" label="加载更多消息" busy={loadingpage} onclick={() => loadbound("more")} />
     {/if}
   </Pane>
 {/snippet}

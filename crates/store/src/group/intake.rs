@@ -3,6 +3,17 @@ use rusqlite::{Connection, params};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use workshop_core::{ChannelId, ChannelIntake, IntakeId, IntakeStatus};
 
+fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS channel_intakes(
     data TEXT NOT NULL,
@@ -20,7 +31,14 @@ CREATE INDEX IF NOT EXISTS idx_channel_intakes_message ON channel_intakes(channe
 ";
 
 pub fn migrate(tx: &Connection) -> rusqlite::Result<()> {
-    tx.execute_batch(SCHEMA)
+    tx.execute_batch(SCHEMA)?;
+    if !has_column(tx, "channel_intakes", "consumer_group_id")? {
+        tx.execute_batch("ALTER TABLE channel_intakes ADD COLUMN consumer_group_id TEXT;")?;
+    }
+    if !has_column(tx, "interactions", "consumer_group_id")? {
+        tx.execute_batch("ALTER TABLE interactions ADD COLUMN consumer_group_id TEXT;")?;
+    }
+    Ok(())
 }
 
 impl Store {

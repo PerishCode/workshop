@@ -128,6 +128,7 @@ pub async fn create(State(app): State<App>, mode: Mode, Json(req): Json<Create>)
         let item = Interaction {
             id: InteractionId::new(),
             source_group_id: group_id,
+            consumer_group_id: None,
             source_agent_id: lease.as_ref().map(|l| l.agent_id),
             task_id: req.task_id,
             dispatch_id: req.dispatch_id,

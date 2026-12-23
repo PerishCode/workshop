@@ -1,5 +1,6 @@
 mod list;
 mod profile;
+mod retention;
 mod tags;
 mod timeline;
 pub(crate) use profile::{CHAT_SELECT, decode_chat, migrate_chat_profile};
@@ -261,6 +262,23 @@ mod tests {
         }
     }
 
+    fn before_page(store: &Store, channel: ChannelId, cursor: &str) -> ThreadTimeline {
+        store
+            .get_channel_thread_timeline_for_actor(
+                channel,
+                "page-chat",
+                None,
+                None,
+                2,
+                None,
+                Some(cursor),
+                None,
+                false,
+                false,
+            )
+            .unwrap()
+    }
+
     #[test]
     fn thread_actor_attribution_and_filters_match_wire_contract() {
         let dir = tempfile::tempdir().unwrap();
@@ -366,6 +384,8 @@ mod tests {
                 Some(ActorKind::User),
                 20,
                 None,
+                None,
+                None,
                 false,
                 false,
             )
@@ -379,6 +399,8 @@ mod tests {
                 Some(ActorKind::Bot),
                 20,
                 None,
+                None,
+                None,
                 false,
                 false,
             )
@@ -387,5 +409,56 @@ mod tests {
         let legacy_val = serde_json::to_value(&tl_bot_legacy.items[0]).unwrap();
         assert_eq!(legacy_val["actor_kind"], "bot");
         assert!(legacy_val["delegated_by"].is_null());
+    }
+
+    #[test]
+    fn timeline_initial_load_and_before_walk_are_bottom_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().join("state")).unwrap();
+        let ch = mk_channel();
+        db.save_channel(&ch).unwrap();
+        let now = OffsetDateTime::now_utc();
+        for index in 0..5 {
+            let mut delivery = mk_delivery(
+                ch.id,
+                &format!("page-{index}"),
+                serde_json::json!({"kind":"send_message","chat_id":"page-chat","rendered_text":format!("{index}")}),
+            );
+            delivery.created_at = now - time::Duration::minutes((4 - index) as i64);
+            db.create_channel_delivery(&delivery).unwrap();
+        }
+        let first = db
+            .get_channel_thread_timeline(ch.id, "page-chat", None, 2, None, false, false)
+            .unwrap();
+        assert_eq!(first.items.len(), 2);
+        assert!(first.items[0].at() < first.items[1].at());
+        assert!(first.has_older);
+        assert!(
+            first
+                .prev_cursor
+                .as_deref()
+                .unwrap()
+                .ends_with(first.items[0].id())
+        );
+        assert!(!first.has_more);
+        assert!(first.next_cursor.is_none());
+        assert_eq!(first.retention_days, 14);
+        let mut cursor = first.prev_cursor;
+        let mut seen = first
+            .items
+            .iter()
+            .map(|item| item.id().to_string())
+            .collect::<Vec<_>>();
+        while let Some(value) = cursor {
+            let page = before_page(&db, ch.id, &value);
+            seen.extend(page.items.iter().map(|item| item.id().to_string()));
+            cursor = page.prev_cursor;
+            if !page.has_older {
+                assert!(cursor.is_none());
+            }
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 5);
     }
 }

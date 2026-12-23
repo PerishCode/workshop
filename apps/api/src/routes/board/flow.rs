@@ -175,6 +175,10 @@ fn gone(message: &str) -> Failure {
     Failure(StatusCode::GONE, message.into())
 }
 
+fn may_consume(item: &Interaction, group_id: GroupId) -> bool {
+    item.source_group_id == group_id || item.consumer_group_id == Some(group_id)
+}
+
 pub async fn consume(
     State(app): State<App>,
     mode: Mode,
@@ -185,7 +189,7 @@ pub async fn consume(
     let mut item = load(&mode, &db, id)?;
     if mode
         .lease(&db)?
-        .is_some_and(|l| l.group_id != item.source_group_id)
+        .is_some_and(|l| !may_consume(&item, l.group_id))
     {
         return Err(StatusCode::FORBIDDEN.into());
     }
@@ -226,10 +230,68 @@ pub async fn consume(
     item.secret_burned = true;
     item.updated_at = now;
     db.update_interaction(&item)?;
+    let lease = mode.lease(&db)?;
+    crate::bridge::log::log_line(
+        "interact",
+        &json!({
+            "interaction_id": id,
+            "source_group_id": item.source_group_id,
+            "consumer_group_id": lease
+                .as_ref()
+                .map_or_else(|| "operator".to_string(), |value| value.group_id.to_string()),
+            "agent_id": lease
+                .map_or_else(|| "operator".to_string(), |value| value.agent_id.to_string()),
+        })
+        .to_string(),
+    );
     let payload = EventPayload::InteractionChanged(item.clone());
     app.emit(&db, Some(item.source_group_id), payload)?;
     if plain.is_empty() {
         return Err(gone("secrets expired"));
     }
     Ok(Json(json!({"values": values})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consumer_group_matches_source_or_grant() {
+        let source = GroupId::new();
+        let consumer = GroupId::new();
+        let item = Interaction {
+            id: InteractionId::new(),
+            source_group_id: source,
+            consumer_group_id: Some(consumer),
+            source_agent_id: None,
+            task_id: None,
+            dispatch_id: None,
+            material_id: None,
+            target: InteractionTarget::Leader,
+            holder_group_id: None,
+            route: InteractionRoute::Direct,
+            priority: InteractionPriority::Normal,
+            title: "secret".into(),
+            facts: Vec::new(),
+            schema: json!({}),
+            ttl_secs: 1,
+            expires_at: Clock::now_utc(),
+            on_timeout: TimeoutPolicy::Expire,
+            action: None,
+            status: InteractionStatus::Resolved,
+            discuss: false,
+            redacted_payload: None,
+            secret_digests: BTreeMap::new(),
+            secret_burned: false,
+            note: None,
+            resolved_by: None,
+            created_at: Clock::now_utc(),
+            updated_at: Clock::now_utc(),
+            resolved_at: None,
+        };
+        assert!(may_consume(&item, source));
+        assert!(may_consume(&item, consumer));
+        assert!(!may_consume(&item, GroupId::new()));
+    }
 }

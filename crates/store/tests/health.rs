@@ -345,6 +345,7 @@ fn seed_pending(db: &Store, gid: GroupId, aid: AgentId, now: OffsetDateTime) {
     db.create_interaction(&Interaction {
         id: InteractionId::new(),
         source_group_id: gid,
+        consumer_group_id: None,
         source_agent_id: Some(aid),
         task_id: None,
         dispatch_id: None,

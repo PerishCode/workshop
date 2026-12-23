@@ -23,6 +23,8 @@ pub enum Intake {
         overwrite_ingress: Option<String>,
         #[arg(long)]
         notify_agent: Option<String>,
+        #[arg(long)]
+        consumer_group: Option<String>,
     },
     Show {
         id: String,
@@ -44,6 +46,7 @@ fn build_create_body(
     source_ingress: Option<&str>,
     overwrite_ingress: Option<&str>,
     notify_agent: Option<&str>,
+    consumer_group: Option<&str>,
 ) -> Value {
     let mut body = Map::new();
     body.insert("chat_id".into(), json!(to_chat));
@@ -63,6 +66,9 @@ fn build_create_body(
     }
     if let Some(value) = notify_agent {
         body.insert("notify_agent".into(), json!(value));
+    }
+    if let Some(value) = consumer_group {
+        body.insert("consumer_group_id".into(), json!(value));
     }
     Value::Object(body)
 }
@@ -87,6 +93,7 @@ pub async fn execute(c: &Client, cmd: &Intake) -> Result {
             source_ingress,
             overwrite_ingress,
             notify_agent,
+            consumer_group,
         } => {
             let id = super::super::resolve(c, channel).await?;
             let body = build_create_body(
@@ -99,6 +106,7 @@ pub async fn execute(c: &Client, cmd: &Intake) -> Result {
                 source_ingress.as_deref(),
                 overwrite_ingress.as_deref(),
                 notify_agent.as_deref(),
+                consumer_group.as_deref(),
             );
             c.post(&format!("channels/{id}/intakes"), body).await
         }
@@ -173,6 +181,7 @@ mod tests {
             None,
             None,
             notify_agent.as_deref(),
+            None,
         );
         assert_eq!(body["ttl_secs"], 600);
         assert_eq!(body["on_timeout"], "expire");
@@ -189,5 +198,25 @@ mod tests {
             panic!("expected intake show command");
         };
         assert_eq!(id, "intake-1");
+    }
+
+    #[test]
+    fn intake_create_includes_consumer_group() {
+        let body = build_create_body(
+            "oc_sample",
+            "ou_alice",
+            "Submit credential",
+            None,
+            &["token:secret:SERVICE_TOKEN:required".into()],
+            600,
+            None,
+            None,
+            None,
+            Some("00000000-0000-0000-0000-000000000001"),
+        );
+        assert_eq!(
+            body["consumer_group_id"],
+            "00000000-0000-0000-0000-000000000001"
+        );
     }
 }

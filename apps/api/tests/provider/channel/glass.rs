@@ -2,6 +2,37 @@ use super::*;
 use reqwest::Method as M;
 use serde_json::json;
 
+#[tokio::test]
+async fn pure_ack_ingress_is_archived_without_wake() {
+    let (env, tx) = setup_env_with_ingress();
+    let (gid, _) = make_group(&env, "Triage").await;
+    let ch = env
+        .post("channels", json!({"name":"ack-filter"}), 201)
+        .await;
+    let cid_str = ch["channel"]["id"].as_str().unwrap().to_string();
+    let cid: ChannelId = cid_str.parse().unwrap();
+    env.post(
+        &format!("channels/{cid_str}/routes"),
+        json!({"target_group_id": gid, "feed_mode": "post_and_wake"}),
+        201,
+    )
+    .await;
+    tx.send(raw_envelope(1, cid, "om_thanks", "ou_1", "谢谢!"))
+        .unwrap();
+    let thanks = wait_ingress(&env, &cid_str, "om_thanks").await;
+    assert_eq!(thanks["status"], "handled_0token");
+    assert_eq!(thanks["disposition_reason"], "pure_ack_0token");
+    assert_eq!(channel_post_count(&env, &gid).await, 0);
+    tx.send(raw_envelope(2, cid, "om_question", "ou_1", "收到？"))
+        .unwrap();
+    let question = wait_ingress(&env, &cid_str, "om_question").await;
+    assert_ne!(question["disposition_reason"], "pure_ack_0token");
+    tx.send(raw_envelope(3, cid, "om_cold", "ou_1", "好的"))
+        .unwrap();
+    let cold = wait_ingress(&env, &cid_str, "om_cold").await;
+    assert_ne!(cold["disposition_reason"], "pure_ack_0token");
+}
+
 fn raw_in_chat(
     seq: u64,
     channel_id: ChannelId,

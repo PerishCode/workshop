@@ -33,6 +33,8 @@ pub struct ThreadQuery {
     pub cursor: Option<String>,
     pub order: Option<String>,
     pub include_ephemeral: Option<bool>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 fn parse_actor(raw: Option<&str>) -> Api<Option<ActorKind>> {
@@ -196,8 +198,10 @@ pub async fn thread(
         chat,
         query.thread_id.as_deref(),
         actor,
-        query.limit.unwrap_or(100).min(500),
+        query.limit.unwrap_or(40).clamp(1, 500),
         query.cursor.as_deref(),
+        query.before.as_deref(),
+        query.after.as_deref(),
         desc,
         query.include_ephemeral.unwrap_or(false),
     )?;

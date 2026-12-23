@@ -22,6 +22,19 @@ fn decode_delivery(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelDelivery>
 }
 
 impl Store {
+    pub fn has_recent_channel_outbound(
+        &self,
+        channel: ChannelId,
+        chat_id: &str,
+        since: &str,
+    ) -> Result<bool> {
+        self.0.query_row("SELECT EXISTS(SELECT 1 FROM channel_deliveries WHERE channel_id=? AND json_extract(data,'$.created_at')>=? AND json_extract(data,'$.data.chat_id')=?)", (channel.to_string(), since, chat_id), |row| row.get(0)).map_err(Into::into)
+    }
+
+    pub fn has_pending_channel_intake(&self, channel: ChannelId, chat_id: &str) -> Result<bool> {
+        self.0.query_row("SELECT EXISTS(SELECT 1 FROM channel_intakes WHERE channel_id=? AND status='pending' AND json_extract(data,'$.chat_id')=?)", (channel.to_string(), chat_id), |row| row.get(0)).map_err(Into::into)
+    }
+
     pub fn has_outbound_message(&self, channel: ChannelId, external_id: &str) -> Result<bool> {
         let delivery = self.0.query_row("SELECT EXISTS(SELECT 1 FROM channel_deliveries WHERE channel_id=? AND json_extract(data,'$.data.external_message_id')=?)", (channel.to_string(), external_id), |row| row.get(0))?;
         if delivery {
@@ -300,5 +313,83 @@ impl Store {
                 .and_then(|v| v.parse().map_err(|_| Error::Conflict))
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+    fn stamp(at: OffsetDateTime) -> String {
+        at.format(&Rfc3339).unwrap()
+    }
+
+    #[test]
+    fn channel_ack_context_queries_match_stored_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().join("state")).unwrap();
+        db.0.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        let channel = ChannelId::new();
+        let now = OffsetDateTime::now_utc();
+        let delivery = |chat: &str, at: OffsetDateTime| {
+            serde_json::json!({
+                "id": DeliveryId::new(),
+                "channel_id": channel,
+                "idempotency_key": format!("key-{}", DeliveryId::new()),
+                "status": "applied",
+                "created_at": stamp(at),
+                "updated_at": stamp(at),
+                "data": {"chat_id": chat}
+            })
+        };
+        db.0.execute(
+            "INSERT INTO channel_deliveries(data,delivery_kind) VALUES (?, 'message')",
+            [serde_json::to_string(&delivery("chat", now - Duration::hours(2))).unwrap()],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO channel_deliveries(data,delivery_kind) VALUES (?, 'message')",
+            [serde_json::to_string(&delivery("other", now - Duration::hours(2))).unwrap()],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO channel_deliveries(data,delivery_kind) VALUES (?, 'message')",
+            [serde_json::to_string(&delivery("chat", now - Duration::hours(25))).unwrap()],
+        )
+        .unwrap();
+        let since = stamp(now - Duration::hours(24));
+        assert!(
+            db.has_recent_channel_outbound(channel, "chat", &since)
+                .unwrap()
+        );
+        assert!(
+            !db.has_recent_channel_outbound(channel, "missing", &since)
+                .unwrap()
+        );
+
+        let intake = |chat: &str, status: &str| {
+            serde_json::json!({
+                "id": IntakeId::new(), "channel_id": channel, "interaction_id": InteractionId::new(),
+                "chat_id": chat, "status": status, "expires_at": stamp(now + Duration::hours(1))
+            })
+        };
+        db.0.execute(
+            "INSERT INTO channel_intakes(data) VALUES (?)",
+            [serde_json::to_string(&intake("chat", "pending")).unwrap()],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO channel_intakes(data) VALUES (?)",
+            [serde_json::to_string(&intake("other", "pending")).unwrap()],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO channel_intakes(data) VALUES (?)",
+            [serde_json::to_string(&intake("chat", "cancelled")).unwrap()],
+        )
+        .unwrap();
+        assert!(db.has_pending_channel_intake(channel, "chat").unwrap());
+        assert!(!db.has_pending_channel_intake(channel, "missing").unwrap());
     }
 }

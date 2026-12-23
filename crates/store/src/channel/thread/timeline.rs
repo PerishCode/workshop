@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{Result, Store, channel::live};
 use std::collections::HashMap;
+use time::{Duration, OffsetDateTime as Clock};
 use workshop_core::{
     ActiveLiveStatus, ActorKind, ChannelDelivery, ChannelDraft, ChannelId, ChannelSecurityEvent,
     DeliveryKind, IngressEvent, SealedSecretSummary, ThreadItem, ThreadTimeline,
@@ -260,6 +261,8 @@ impl Store {
             None,
             limit,
             cursor,
+            None,
+            None,
             desc,
             include_ephemeral,
         )
@@ -274,10 +277,14 @@ impl Store {
         actor: Option<ActorKind>,
         limit: u32,
         cursor: Option<&str>,
+        before: Option<&str>,
+        after: Option<&str>,
         desc: bool,
         include_ephemeral: bool,
     ) -> Result<ThreadTimeline> {
         let filter_thread = thread_id.map(str::trim).filter(|s| !s.is_empty());
+        let retention_days = workshop_core::channel_retention_days();
+        let cutoff = Clock::now_utc() - Duration::days(retention_days as i64);
         let ingress = self.list_ingress_filtered(Some(channel), None, Some(chat_id), None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
         let chats = self.list_channel_chats(channel)?;
@@ -300,15 +307,23 @@ impl Store {
         let security_events: Vec<ChannelSecurityEvent> = self
             .list_security_events(channel, Some(chat_id), 1000)?
             .into_iter()
-            .filter(|ev| matches_thread(ev.thread_id.as_deref(), filter_thread))
+            .filter(|ev| {
+                ev.created_at >= cutoff && matches_thread(ev.thread_id.as_deref(), filter_thread)
+            })
             .collect();
         let mut items = Vec::new();
         for ev in ingress {
+            if ev.created_at < cutoff {
+                continue;
+            }
             if matches_thread(ev.root_id.as_deref(), filter_thread) {
                 items.push(ingress_item(ev, &maps));
             }
         }
         for dlv in &deliveries {
+            if dlv.created_at < cutoff {
+                continue;
+            }
             if let Some((chat, thread)) = delivery_chat(dlv, &maps)
                 && chat == chat_id
                 && matches_thread(thread.as_deref(), filter_thread)
@@ -317,6 +332,9 @@ impl Store {
             }
         }
         for draft in &drafts {
+            if draft.created_at < cutoff {
+                continue;
+            }
             if let Some(id) = draft.delivery_id.as_deref()
                 && intents.contains(id)
             {
@@ -336,7 +354,43 @@ impl Store {
         items.sort_by(|a, b| a.at().cmp(&b.at()).then_with(|| a.id().cmp(b.id())));
         let cap = limit.clamp(1, 500) as usize;
         let parsed = parse_cursor(cursor);
-        if desc {
+        let before_parsed = parse_cursor(before);
+        let after_parsed = parse_cursor(after);
+        if let Some((at, id)) = before_parsed {
+            let has_newer = items
+                .iter()
+                .any(|i| i.at() > at || (i.at() == at && i.id() >= id.as_str()));
+            items.retain(|i| i.at() < at || (i.at() == at && i.id() < id.as_str()));
+            let has_older = items.len() > cap;
+            if has_older {
+                let skip = items.len() - cap;
+                items.drain(0..skip);
+            }
+            let prev_cursor = has_older
+                .then(|| items.first().map(|i| format_cursor(i.at(), i.id())))
+                .flatten();
+            let next_cursor = items.last().map(|i| format_cursor(i.at(), i.id()));
+            let cached = maps.chats.get(chat_id);
+            let peer_profile = resolve_peer_profile(cached, chat_id, &items, &maps);
+            return Ok(ThreadTimeline {
+                channel_id: channel,
+                chat_id: chat_id.into(),
+                thread_id: filter_thread.map(String::from),
+                items,
+                security_events,
+                next_cursor,
+                has_more: has_newer,
+                has_older,
+                prev_cursor,
+                retention_days,
+                chat_profile: cached.and_then(|c| c.profile_summary()),
+                peer_profile,
+                tags: cached.map(|c| c.tags.clone()).unwrap_or_default(),
+            });
+        }
+        if let Some((at, id)) = after_parsed {
+            items.retain(|i| i.at() > at || (i.at() == at && i.id() > id.as_str()));
+        } else if desc {
             items.reverse();
             if let Some((at, id)) = parsed {
                 items.retain(|i| i.at() < at || (i.at() == at && i.id() < id.as_str()));
@@ -344,10 +398,13 @@ impl Store {
         } else if let Some((at, id)) = parsed {
             items.retain(|i| i.at() > at || (i.at() == at && i.id() > id.as_str()));
         }
-        let has_more = items.len() > cap;
-        if !desc && cursor.is_none() && has_more {
-            let skip = items.len() - cap;
-            items.drain(0..skip);
+        let initial = cursor.is_none() && before.is_none() && after.is_none() && !desc;
+        let has_more = !initial && items.len() > cap;
+        let has_older = initial && items.len() > cap;
+        if initial {
+            if has_older {
+                items.drain(0..(items.len() - cap));
+            }
         } else {
             items.truncate(cap);
         }
@@ -355,8 +412,11 @@ impl Store {
         let chat_profile = cached.and_then(|c| c.profile_summary());
         let tags = cached.map(|c| c.tags.clone()).unwrap_or_default();
         let peer_profile = resolve_peer_profile(cached, chat_id, &items, &maps);
-        let next_cursor = has_more
+        let next_cursor = (!initial && has_more)
             .then(|| items.last().map(|i| format_cursor(i.at(), i.id())))
+            .flatten();
+        let prev_cursor = has_older
+            .then(|| items.first().map(|i| format_cursor(i.at(), i.id())))
             .flatten();
         Ok(ThreadTimeline {
             channel_id: channel,
@@ -366,6 +426,9 @@ impl Store {
             security_events,
             next_cursor,
             has_more,
+            has_older,
+            prev_cursor,
+            retention_days,
             chat_profile,
             peer_profile,
             tags,

@@ -348,12 +348,26 @@ pub struct ThreadTimeline {
     pub security_events: Vec<ChannelSecurityEvent>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
+    #[serde(default)]
+    pub has_older: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_cursor: Option<String>,
+    #[serde(default)]
+    pub retention_days: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_profile: Option<ChatProfileSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer_profile: Option<PersonProfileSummary>,
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+pub fn channel_retention_days() -> u32 {
+    std::env::var("WORKSHOP_CHANNEL_RETENTION_DAYS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(14)
+        .clamp(1, 365)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -99,7 +99,9 @@ pub(crate) fn visible(mode: &Mode, db: &Store, item: &Interaction) -> Api<bool> 
         return Ok(true);
     }
     let holds = item.holder_group_id == Some(lease.group_id);
-    Ok(lease.group_id == item.source_group_id || holds)
+    Ok(lease.group_id == item.source_group_id
+        || item.consumer_group_id == Some(lease.group_id)
+        || holds)
 }
 
 pub(crate) fn holder_agent(db: &Store, item: &Interaction) -> Api<Option<(GroupId, AgentId)>> {

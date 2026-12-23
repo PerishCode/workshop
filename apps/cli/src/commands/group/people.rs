@@ -80,28 +80,24 @@ pub async fn execute(c: &Client, command: &People) -> Result {
             trust,
             inferred,
         } => {
-            let wire_trust = if *inferred {
-                "inferred"
-            } else {
-                trust.as_deref().unwrap_or("verified")
-            };
-            let body = json!({
-                "name": name,
-                "nickname": nickname,
-                "clear_nickname": clear_nickname,
-                "pronoun": pronoun,
-                "role": role,
-                "domains": (!domains.is_empty()).then_some(domains),
-                "add_domains": add_domains,
-                "clear_domains": clear_domains,
-                "collaboration_scope": collaboration_scope,
-                "feishu_open_id": feishu_open_id,
-                "feishu_p2p_chat_id": feishu_p2p_chat_id,
-                "forgejo_login": forgejo,
-                "github_login": github,
-                "email": email,
-                "trust": wire_trust,
-            });
+            let body = build_set_body(
+                name,
+                nickname,
+                *clear_nickname,
+                pronoun,
+                role,
+                domains,
+                add_domains,
+                *clear_domains,
+                collaboration_scope,
+                feishu_open_id,
+                feishu_p2p_chat_id,
+                forgejo,
+                github,
+                email,
+                trust,
+                *inferred,
+            );
             c.put(&format!("people/{handle}"), body).await
         }
         People::List {
@@ -140,5 +136,126 @@ pub async fn execute(c: &Client, command: &People) -> Result {
         }
         People::Show { key } => c.get(&format!("people/{key}")).await,
         People::Remove { handle } => c.delete(&format!("people/{handle}")).await,
+    }
+}
+
+fn build_set_body(
+    name: &Option<String>,
+    nickname: &Option<String>,
+    clear_nickname: bool,
+    pronoun: &Option<String>,
+    role: &Option<String>,
+    domains: &[String],
+    add_domains: &[String],
+    clear_domains: bool,
+    collaboration_scope: &Option<String>,
+    feishu_open_id: &Option<String>,
+    feishu_p2p_chat_id: &Option<String>,
+    forgejo: &Option<String>,
+    github: &Option<String>,
+    email: &Option<String>,
+    trust: &Option<String>,
+    inferred: bool,
+) -> serde_json::Value {
+    let wire_trust = if inferred {
+        "inferred"
+    } else {
+        trust.as_deref().unwrap_or("verified")
+    };
+    let mut body = serde_json::Map::new();
+    for (key, value) in [
+        ("name", name),
+        ("pronoun", pronoun),
+        ("role", role),
+        ("collaboration_scope", collaboration_scope),
+        ("feishu_open_id", feishu_open_id),
+        ("feishu_p2p_chat_id", feishu_p2p_chat_id),
+        ("forgejo_login", forgejo),
+        ("github_login", github),
+        ("email", email),
+    ] {
+        if let Some(value) = value {
+            body.insert(key.into(), json!(value));
+        }
+    }
+    if clear_nickname {
+        body.insert("clear_nickname".into(), json!(true));
+    } else if let Some(value) = nickname {
+        body.insert("nickname".into(), json!(value));
+    }
+    if !domains.is_empty() {
+        body.insert("domains".into(), json!(domains));
+    }
+    body.insert("add_domains".into(), json!(add_domains));
+    body.insert("clear_domains".into(), json!(clear_domains));
+    body.insert("trust".into(), json!(wire_trust));
+    serde_json::Value::Object(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn people_set_payload_handles_nickname_modes() {
+        let none = build_set_body(
+            &None,
+            &None,
+            false,
+            &None,
+            &None,
+            &[],
+            &[],
+            false,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            false,
+        );
+        assert!(none.get("nickname").is_none());
+        let ali = "ali".to_string();
+        let present = build_set_body(
+            &None,
+            &Some(ali),
+            false,
+            &None,
+            &None,
+            &[],
+            &[],
+            false,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            false,
+        );
+        assert_eq!(present["nickname"], "ali");
+        let cleared = build_set_body(
+            &None,
+            &None,
+            true,
+            &None,
+            &None,
+            &[],
+            &[],
+            false,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            &None,
+            false,
+        );
+        assert_eq!(cleared["clear_nickname"], true);
+        assert!(cleared.get("nickname").is_none());
     }
 }

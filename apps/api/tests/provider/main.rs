@@ -4,6 +4,7 @@ mod intake;
 mod interact;
 mod org;
 mod policy;
+mod retention;
 mod runtime;
 
 pub(crate) use harness::*;

@@ -21,6 +21,7 @@ let {
   loadingolder = false,
   loadingnewer = false,
   olderlabel = "Load older",
+  newerlabel = "Load newer",
   onolder,
   onnewer,
   children,
@@ -34,6 +35,7 @@ let {
   loadingolder?: boolean;
   loadingnewer?: boolean;
   olderlabel?: string;
+  newerlabel?: string;
   onolder?: () => void | Promise<unknown>;
   onnewer?: () => void | Promise<unknown>;
   children: Snippet;
@@ -274,7 +276,7 @@ $effect(() => {
       <div class="column" bind:this={column}>
         {@render edge(hasolder, loadingolder, loadingolder ? "Loading older…" : olderlabel, triggerolder)}
         <div class="items" bind:this={list}>{@render children()}</div>
-        {@render edge(hasnewer, loadingnewer, loadingnewer ? "Loading newer…" : "Load newer", triggernewer)}
+        {@render edge(hasnewer, loadingnewer, loadingnewer ? "Loading newer…" : newerlabel, triggernewer)}
       </div>
     </div>
     <div class="jump" class:hidden={sticky || (!far && !hasnewer)} aria-hidden={sticky || (!far && !hasnewer)}>

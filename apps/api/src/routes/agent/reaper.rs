@@ -416,7 +416,17 @@ pub(crate) fn list_agents(db: &Store, id: GroupId, q: ListQuery) -> Api {
 
 async fn run_disk_pass(app: &App) {
     if !app.upgrade.draining().await {
-        cleanup_stale_disk_at(app, Clock::now_utc()).await;
+        let now = Clock::now_utc();
+        cleanup_stale_disk_at(app, now).await;
+        let pruned = {
+            let mut db = app.db.lock().await;
+            db.prune_expired_channel_history(now, workshop_core::channel_retention_days())
+                .map(|stats| stats.total())
+                .unwrap_or(0)
+        };
+        if pruned > 0 {
+            bridge::log::log_line("reaper", &format!("pruned {pruned} expired channel row(s)"));
+        }
     }
 }
 

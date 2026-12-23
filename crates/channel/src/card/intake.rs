@@ -343,6 +343,10 @@ pub fn render_intake_template(data: &Value) -> Result<Value> {
             .unwrap_or_default(),
         channel_id: Default::default(),
         interaction_id: Default::default(),
+        consumer_group_id: data
+            .get("consumer_group_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok()),
         chat_id: get_str("chat_id", "oc_sample"),
         target_open_id: get_str("target_open_id", "ou_alice"),
         title: title.into(),
