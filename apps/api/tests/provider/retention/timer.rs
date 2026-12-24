@@ -313,3 +313,124 @@ async fn scheduler_fires_due_timer_and_posts_structured_wake() {
     assert_eq!(timers["timers"][0]["status"], "completed");
     assert_eq!(timers["timers"][0]["run_count"], 1);
 }
+
+#[tokio::test]
+async fn secretary_radar_includes_active_timers_and_preserves_alarms() {
+    let env = setup_env_with(&[
+        ("WORKSHOP_TIMER_MIN_ONESHOT_SECS", "1"),
+        ("WORKSHOP_TIMER_QUOTA_FLOOR_PCT", "0"),
+    ]);
+    let (sec_id, _, sec_tok) = spawn_group(&env, "Secretary").await;
+    env.patch("settings/secretary", json!({"group_id": sec_id}), 200)
+        .await;
+    let (g1_id, _, g1_tok) = spawn_group(&env, "Alpha").await;
+    let (g2_id, _, g2_tok) = spawn_group(&env, "Beta").await;
+
+    let (wake_code, wake) = post_as(
+        &env,
+        &sec_tok,
+        &format!("groups/{sec_id}/wakes"),
+        json!({"delay_secs": 300, "note": "legacy alarm"}),
+    )
+    .await;
+    assert_eq!(wake_code, 201);
+    let wake_id = wake["alarm"]["id"].as_str().unwrap();
+
+    let (sec_code, sec_timer) = post_as(
+        &env,
+        &sec_tok,
+        "timers",
+        json!({"delay_secs": 600, "prompt": "sec check"}),
+    )
+    .await;
+    assert_eq!(sec_code, 201);
+    let sec_tid = sec_timer["timer"]["id"].as_str().unwrap();
+
+    let (g1_late_code, g1_late) = post_as(
+        &env,
+        &g1_tok,
+        "timers",
+        json!({"delay_secs": 900, "prompt": "g1 late"}),
+    )
+    .await;
+    assert_eq!(g1_late_code, 201);
+    let g1_late_id = g1_late["timer"]["id"].as_str().unwrap();
+
+    let (g1_early_code, g1_early) = post_as(
+        &env,
+        &g1_tok,
+        "timers",
+        json!({"delay_secs": 300, "prompt": "g1 early"}),
+    )
+    .await;
+    assert_eq!(g1_early_code, 201);
+    let g1_early_id = g1_early["timer"]["id"].as_str().unwrap();
+    let g1_early_at = g1_early["timer"]["next_fire_at"].as_str().unwrap();
+
+    let (g1_cancel_code, g1_cancel) = post_as(
+        &env,
+        &g1_tok,
+        "timers",
+        json!({"delay_secs": 180, "prompt": "g1 cancel"}),
+    )
+    .await;
+    assert_eq!(g1_cancel_code, 201);
+    let g1_cancel_id = g1_cancel["timer"]["id"].as_str().unwrap();
+    let (del_code, _) = delete_as(&env, &g1_tok, &format!("timers/{g1_cancel_id}")).await;
+    assert_eq!(del_code, 200);
+
+    let (g2_done_code, g2_done) = post_as(
+        &env,
+        &g2_tok,
+        "timers",
+        json!({"delay_secs": 1, "prompt": "g2 done"}),
+    )
+    .await;
+    assert_eq!(g2_done_code, 201);
+    let g2_done_id = g2_done["timer"]["id"].as_str().unwrap();
+    let g2_url = format!("{}/timers?group_id={g2_id}&include_inactive=true", env.api);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let g2_timers = env.send(env.client.get(&g2_url), 200).await;
+        if g2_timers["timers"][0]["status"] == "completed" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timer did not finish"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    let (radar_code, radar_text) = get_as(&env, &sec_tok, "secretary/radar").await;
+    assert_eq!(radar_code, 200);
+    let radar: Value = serde_json::from_str(&radar_text).unwrap();
+
+    let alarms = radar["alarms"].as_array().unwrap();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["id"], wake_id);
+
+    let timers = radar["timers"].as_array().unwrap();
+    let ids = timers
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![g1_early_id, sec_tid, g1_late_id]);
+    assert!(timers.iter().all(|t| t["status"] == "active"));
+    assert!(!ids.contains(&g1_cancel_id));
+    assert!(!ids.contains(&g2_done_id));
+    assert!(
+        !alarms
+            .iter()
+            .any(|a| ids.contains(&a["id"].as_str().unwrap()))
+    );
+
+    let groups = radar["groups"].as_array().unwrap();
+    assert!(!groups.iter().any(|g| g["id"] == sec_id));
+    let g1_row = groups.iter().find(|g| g["id"] == g1_id).unwrap();
+    assert_eq!(g1_row["active_timers"], 2);
+    assert_eq!(g1_row["next_timer_at"], g1_early_at);
+    let g2_row = groups.iter().find(|g| g["id"] == g2_id).unwrap();
+    assert_eq!(g2_row["active_timers"], 0);
+    assert!(g2_row["next_timer_at"].is_null());
+}

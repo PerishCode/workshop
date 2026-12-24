@@ -106,6 +106,7 @@ pub async fn radar(State(app): State<App>, mode: Mode, Query(q): Query<RadarQuer
     let mut groups = Vec::new();
     let mut decisions = Vec::new();
     let now = Clock::now_utc();
+    let timers = db.list_timers(None, false, 200)?;
     for group in db
         .list_groups()?
         .into_iter()
@@ -174,7 +175,14 @@ pub async fn radar(State(app): State<App>, mode: Mode, Query(q): Query<RadarQuer
             .map(|a| json!({"id":a.id,"name":a.name,"harness":a.harness,"model":a.model,"turn_state":a.turn_state}))
             .collect::<Vec<_>>();
         let sync = charter::group_sync(&db, &group, charter.rev)?;
-        groups.push(json!({"id":group.id,"title":group.title,"goal":group.goal,"scope":group.scope,"bylaws_rev":group.bylaws_rev,"labels":group.labels,"in_sync_leases":sync.in_sync,"stale_leases":sync.stale,"status":group.status,"leader_agent_id":group.leader_agent_id,"leader_turn_state":leader.as_ref().map(|a|a.turn_state),"busy":busy,"active_seats":active_seats,"has_open_work":db.group_has_open_work(group.id)?,"last_activity_at":rfc3339(db.group_last_activity(&group)?),"last_human_at":human.map(rfc3339),"active_agents":agents.len(),"active_children":child_count,"queued_dispatches":db.list_dispatches(Some(DispatchStatus::Queued),Some(group.id),200)?.len(),"pending_decisions":pending,"operator_mentions":mentions,"error_agents":errors}));
+        let active_timers = timers.iter().filter(|t| t.group_id == group.id).count();
+        let next_timer_at = timers
+            .iter()
+            .filter(|t| t.group_id == group.id)
+            .map(|t| t.next_fire_at)
+            .min()
+            .map(rfc3339);
+        groups.push(json!({"id":group.id,"title":group.title,"goal":group.goal,"scope":group.scope,"bylaws_rev":group.bylaws_rev,"labels":group.labels,"in_sync_leases":sync.in_sync,"stale_leases":sync.stale,"status":group.status,"leader_agent_id":group.leader_agent_id,"leader_turn_state":leader.as_ref().map(|a|a.turn_state),"busy":busy,"active_seats":active_seats,"has_open_work":db.group_has_open_work(group.id)?,"last_activity_at":rfc3339(db.group_last_activity(&group)?),"last_human_at":human.map(rfc3339),"active_agents":agents.len(),"active_children":child_count,"queued_dispatches":db.list_dispatches(Some(DispatchStatus::Queued),Some(group.id),200)?.len(),"pending_decisions":pending,"operator_mentions":mentions,"error_agents":errors,"active_timers":active_timers,"next_timer_at":next_timer_at}));
     }
     decisions.sort_by(|a, b| b["created_at"].as_str().cmp(&a["created_at"].as_str()));
     let dispatches = db.list_dispatches(Some(DispatchStatus::Queued), None, 200)?;
@@ -191,7 +199,7 @@ pub async fn radar(State(app): State<App>, mode: Mode, Query(q): Query<RadarQuer
         .map(crate::routes::board::interact::summary)
         .collect::<Vec<_>>();
     drop(db);
-    let mut out = json!({"secretary_group_id":cfg.group_id,"charter_rev":charter.rev,"groups":groups,"decisions":decisions,"dispatches":dispatches,"alarms":alarms,"open_signals":open_signals,"interactions":interactions});
+    let mut out = json!({"secretary_group_id":cfg.group_id,"charter_rev":charter.rev,"groups":groups,"decisions":decisions,"dispatches":dispatches,"alarms":alarms,"timers":timers,"open_signals":open_signals,"interactions":interactions});
     if q.include_quota {
         let Json(shown) = crate::routes::dashboard::quota::show(app).await?;
         out["quota"] = shown["quota"].clone();
