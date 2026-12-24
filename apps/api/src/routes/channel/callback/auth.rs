@@ -61,7 +61,7 @@ fn map_error(err: ChannelError) -> Failure {
 pub async fn status(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     {
         let db = app.db.lock().await;
-        reader(&mode, &db)?;
+        secretary_reader(&mode, &db)?;
         db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     }
     let oauth = bridge::feishu_oauth(&app.config.dir)?;

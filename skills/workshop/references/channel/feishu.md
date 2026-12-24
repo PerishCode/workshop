@@ -4,6 +4,24 @@ Use `workshop channel feishu` for typed workspace operations across Docs, Wiki, 
 
 All subcommands accept optional `[CHANNEL]` or `--channel <name|uuid>` (defaulting to the single active Feishu channel or `WORKSHOP_DEFAULT_CHANNEL`) and `--as bot|user` (default `bot`).
 
+## IM Read & Messaging
+
+```sh
+workshop channel feishu im chats [--channel <name|uuid>] [--query <keyword>] [--limit <n>]
+workshop channel feishu im messages --chat-id <oc_...> [--limit <n>] [--start-time <ts>] [--end-time <ts>]
+workshop channel feishu im threads --thread-id <omt_...> [--limit <n>]
+workshop channel feishu im resources --message-id <om_...> --file-key <key> --type image|file --out <path>
+workshop channel ingress list [--channel <name|uuid>] [--group <group_id>] [--limit <n>]
+workshop channel ingress show <ingress_id>
+workshop channel threads <channel> [--chat <oc_...>] [--thread <omt_...>] [--limit <n>]
+workshop channel chat show <channel> <chat_id>
+```
+
+RBAC & rate-limit contract:
+- Controlled `--as bot` IM read and ingress/thread read endpoints are open to all active Workshop members (Leaders and Workers across all groups) with zero credential exposure.
+- Dual sliding-window limits apply to every non-Operator read caller: `25 req / 60s` per Session/Lease (`WORKSHOP_CHANNEL_READ_SESSION_LIMIT`) and `60 req / 60s` per Group (`WORKSHOP_CHANNEL_READ_GROUP_LIMIT`, window `WORKSHOP_CHANNEL_READ_WINDOW_SECS`). Exceeding either returns `429 Too Many Requests` with `Retry-After` and JSON `retry_after_secs`, recording a bounded `channel_read_rate_limited` security event.
+- Outbound IM writes (`send`/`reply`/`edit`/`react`), `--as user` reads and writes, thread tag/profile mutations, and `feishu api` remain strictly restricted (`403`).
+
 ## Docs
 
 ```sh

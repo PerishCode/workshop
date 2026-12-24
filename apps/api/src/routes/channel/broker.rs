@@ -33,7 +33,7 @@ pub struct AuditQuery {
 
 pub async fn rules(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let recent_audits = db.list_broker_audits(id, 20)?;
     drop(db);
@@ -55,7 +55,7 @@ pub async fn audits(
     Query(query): Query<AuditQuery>,
 ) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let audits = db.list_broker_audits(id, limit)?;
@@ -84,7 +84,7 @@ pub async fn execute(
     } else if is_write {
         executive(&mode, &db)?;
     } else {
-        reader(&mode, &db)?;
+        secretary_reader(&mode, &db)?;
     }
     let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if channel.is_retired() || !channel.has_credentials {

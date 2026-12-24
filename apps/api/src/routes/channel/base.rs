@@ -2,7 +2,7 @@ mod admission;
 mod broker;
 pub(crate) mod callback;
 mod draft;
-mod im;
+pub(crate) mod im;
 mod metrics;
 mod office;
 pub(super) use crate::bridge::channel::alert::{check_user_write, wants_user_identity};
@@ -223,13 +223,7 @@ pub(super) fn executive(mode: &Mode, db: &Store) -> Api<()> {
     mode.secretary_executive(db)?;
     Ok(())
 }
-pub(super) fn reader(mode: &Mode, db: &Store) -> Api<()> {
-    if matches!(mode, Mode::Operator) || mode.secretary_member(db).is_ok() {
-        Ok(())
-    } else {
-        Err(StatusCode::FORBIDDEN.into())
-    }
-}
+pub(super) use im::auth::{enforce_read_limit, member_reader, secretary_reader};
 pub(super) fn isolated_envoy(mode: &Mode, db: &Store) -> Api<Option<String>> {
     if matches!(mode, Mode::Operator) {
         return Ok(None);
@@ -392,7 +386,7 @@ pub fn router() -> Router<App> {
 }
 pub async fn list(State(app): State<App>, mode: Mode, Query(page): Query<PageQuery>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    member_reader(&mode, &db)?;
     crate::routes::system::page::channels_response(db.list_channels()?, &page)
 }
 pub async fn create(

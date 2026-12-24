@@ -1,4 +1,6 @@
-use super::{isolated_envoy, reader, reject_unscoped_envoy, *};
+use super::{
+    enforce_read_limit, isolated_envoy, member_reader, reject_unscoped_envoy, secretary_reader, *,
+};
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 
@@ -74,7 +76,7 @@ pub async fn overview(
         )
     })?;
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let (summary, channels) = db.channel_overview(window)?;
     Ok(Json(
         json!({"window": window.label(), "summary": summary, "channels": channels}),
@@ -90,7 +92,7 @@ pub async fn threads(
     let actor = parse_actor(query.actor.as_deref())?;
     let chat_type = parse_chat_type(query.chat_type.as_deref())?;
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    let caller = member_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let chat = query
         .chat_id
@@ -107,6 +109,7 @@ pub async fn threads(
             "envoy_unscoped_threads",
         ));
     }
+    enforce_read_limit(&app, &db, Some(id), &caller)?;
     let page = db.list_channel_threads_with_type(
         id,
         chat,
@@ -135,7 +138,7 @@ pub async fn set_thread_tags(
     let normalized = workshop_store::channel::thread::normalize_chat_tags(&req.tags)
         .map_err(|msg| Failure(StatusCode::BAD_REQUEST, msg))?;
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let saved = db.set_chat_tags_with_trust(
         id,
@@ -162,7 +165,7 @@ pub async fn set_thread_profile(
             .map_err(|msg| Failure(StatusCode::BAD_REQUEST, msg))?;
     }
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     let saved = db.set_chat_profile(id, chat, &patch, ProfileTrust::Verified)?;
     app.emit(&db, None, EventPayload::ChannelChanged(channel))?;
@@ -191,8 +194,9 @@ pub async fn thread(
     };
     let actor = parse_actor(query.actor.as_deref())?;
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    let caller = member_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    enforce_read_limit(&app, &db, Some(id), &caller)?;
     let timeline = db.get_channel_thread_timeline_for_actor(
         id,
         chat,

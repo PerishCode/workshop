@@ -35,6 +35,7 @@ fn test_app(dir: &std::path::Path) -> App {
         gui: Default::default(),
         upgrade,
         quota: Default::default(),
+        read_limit: Default::default(),
     })
 }
 

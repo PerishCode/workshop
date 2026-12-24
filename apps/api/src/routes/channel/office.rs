@@ -43,7 +43,7 @@ pub async fn execute(
     } else if is_write {
         executive(&mode, &db)?;
     } else {
-        reader(&mode, &db)?;
+        secretary_reader(&mode, &db)?;
     }
     let channel = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if channel.is_retired() || !channel.has_credentials {

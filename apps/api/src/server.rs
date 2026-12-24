@@ -80,6 +80,7 @@ pub async fn run(mut config: Config) -> Result<RunOutcome> {
         gui: Default::default(),
         upgrade: upgrade::Upgrade::new(&config),
         quota: Arc::new(routes::dashboard::quota::QuotaCache::new(quota_enabled)),
+        read_limit: Arc::new(routes::channel::im::ReadLimiter::from_env()),
         config,
     });
     tokio::spawn(upgrade::recover(app.clone(), handoff));

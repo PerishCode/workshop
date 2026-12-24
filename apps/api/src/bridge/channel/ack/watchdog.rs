@@ -381,7 +381,6 @@ mod tests {
         };
         let bridge = crate::bridge::Runtime::new(&mut cfg);
         let upgrade = crate::upgrade::Upgrade::new(&cfg);
-        let quota = Arc::new(crate::routes::dashboard::quota::QuotaCache::new(false));
         let app = Arc::new(crate::Context {
             db: Mutex::new(db),
             bus: broadcast::channel(64).0,
@@ -392,7 +391,8 @@ mod tests {
             browser: Default::default(),
             gui: Default::default(),
             upgrade,
-            quota,
+            quota: Arc::new(crate::routes::dashboard::quota::QuotaCache::new(false)),
+            read_limit: Default::default(),
             config: cfg,
         });
         Fixture {

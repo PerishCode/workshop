@@ -79,7 +79,7 @@ pub async fn list(
     Query(query): Query<DraftQuery>,
 ) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(
         json!({"drafts": db.list_channel_drafts(id, query.status, query.limit.unwrap_or(100))?}),
@@ -190,7 +190,7 @@ pub async fn show(
     Path((id, did)): Path<(ChannelId, ChannelDraftId)>,
 ) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let draft = db
         .get_channel_draft(did)?
         .filter(|value| value.channel_id == id)

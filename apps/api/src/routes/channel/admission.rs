@@ -1,4 +1,4 @@
-use super::{admin, now, reader};
+use super::{admin, now, secretary_reader};
 use crate::{auth::Mode, bridge::channel, *};
 use axum::extract::{Path, State};
 use serde::Deserialize;
@@ -127,7 +127,7 @@ pub async fn get_circuit(State(app): State<App>, mode: Mode, Path(id): Path<Chan
     let t = now();
     let (cfg, counts) = {
         let db = app.db.lock().await;
-        reader(&mode, &db)?;
+        secretary_reader(&mode, &db)?;
         db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
         let cfg = db.channel_breaker_or_default(id)?;
         let counts = db.channel_admission_counts_today(id, t)?;
@@ -176,7 +176,7 @@ pub async fn patch_circuit(
 
 pub async fn list_rules(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({ "rules": db.list_channel_rules(id)? })))
 }

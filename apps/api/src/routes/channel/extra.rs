@@ -1,6 +1,6 @@
 pub async fn show(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    member_reader(&mode, &db)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(
         json!({"channel":c,"routes":db.list_channel_routes(Some(id))?}),
@@ -8,7 +8,7 @@ pub async fn show(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>)
 }
 pub async fn routes(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(json!({"routes":db.list_channel_routes(Some(id))?})))
 }
@@ -305,7 +305,7 @@ pub async fn onboard(
 }
 pub async fn ingress(State(app): State<App>, mode: Mode, Query(q): Query<IngressQuery>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    let caller = member_reader(&mode, &db)?;
     let chat = q
         .chat_id
         .as_deref()
@@ -322,6 +322,7 @@ pub async fn ingress(State(app): State<App>, mode: Mode, Query(q): Query<Ingress
             "envoy_unscoped_ingress",
         ));
     }
+    enforce_read_limit(&app, &db, q.channel_id, &caller)?;
     Ok(Json(json!({
         "events": db.list_ingress_filtered(
             q.channel_id,
@@ -334,8 +335,9 @@ pub async fn ingress(State(app): State<App>, mode: Mode, Query(q): Query<Ingress
 }
 pub async fn event(State(app): State<App>, mode: Mode, Path(id): Path<IngressId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    let caller = member_reader(&mode, &db)?;
     let e = db.get_ingress(id)?.ok_or(StatusCode::NOT_FOUND)?;
+    enforce_read_limit(&app, &db, Some(e.channel_id), &caller)?;
     let profile = db
         .get_person_by_channel(
             Some(&e.sender_id),

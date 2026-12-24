@@ -31,6 +31,7 @@ struct Context {
     gui: bridge::gui::Relay,
     upgrade: upgrade::Upgrade,
     quota: Arc<routes::dashboard::quota::QuotaCache>,
+    read_limit: Arc<routes::channel::im::ReadLimiter>,
 }
 impl Context {
     async fn prompt_lock(&self, id: LeaseId) -> OwnedMutexGuard<()> {
@@ -68,7 +69,16 @@ impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let body =
             serde_json::from_str::<Value>(&self.1).unwrap_or_else(|_| json!({"error": self.1}));
-        (self.0, Json(body)).into_response()
+        let mut response = (self.0, Json(body.clone())).into_response();
+        if self.0 == StatusCode::TOO_MANY_REQUESTS
+            && let Some(secs) = body.get("retry_after_secs").and_then(Value::as_u64)
+            && let Ok(val) = axum::http::HeaderValue::from_str(&secs.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, val);
+        }
+        response
     }
 }
 impl From<StatusCode> for Failure {
@@ -193,6 +203,7 @@ mod tests {
             gui: Default::default(),
             upgrade,
             quota: Default::default(),
+            read_limit: Default::default(),
         })
     }
     fn seed_agent(db: &mut Store, with_lease: bool) -> (GroupId, Agent, Option<LeaseId>) {

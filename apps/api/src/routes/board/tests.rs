@@ -64,6 +64,7 @@ async fn task_create_progress_transition_and_steer_routes() {
         gui: Default::default(),
         upgrade,
         quota: Default::default(),
+        read_limit: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

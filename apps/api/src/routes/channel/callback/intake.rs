@@ -263,7 +263,7 @@ pub async fn show(
     Path((channel_id, iid)): Path<(ChannelId, IntakeId)>,
 ) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let intake = db
         .get_intake(iid)?
         .filter(|item| item.channel_id == channel_id)
@@ -276,7 +276,7 @@ pub async fn show(
 
 pub async fn show_any(State(app): State<App>, mode: Mode, Path(iid): Path<IntakeId>) -> Api {
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    secretary_reader(&mode, &db)?;
     let intake = db.get_intake(iid)?.ok_or(StatusCode::NOT_FOUND)?;
     let burned = db
         .get_interaction(intake.interaction_id)?

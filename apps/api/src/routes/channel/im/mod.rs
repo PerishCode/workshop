@@ -1,3 +1,7 @@
+pub(crate) mod auth;
+pub(crate) mod limit;
+pub(crate) use limit::ReadLimiter;
+
 use super::*;
 use crate::bridge::channel::im as bridge;
 use axum::{
@@ -336,11 +340,13 @@ pub async fn read(
         ActorKind::Bot
     };
     let db = app.db.lock().await;
-    reader(&mode, &db)?;
+    let caller = auth::member_reader(&mode, &db)?;
+    auth::check_user_read(&mode, &db, id, &caller, is_user)?;
     let c = db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if c.is_retired() || !c.has_credentials {
         return Err(StatusCode::FORBIDDEN.into());
     }
+    auth::enforce_read_limit(&app, &db, Some(id), &caller)?;
     drop(db);
     Ok(Json(
         json!({"data": bridge::read_with_actor(&app, &c, req.query, actor_kind).await?}),

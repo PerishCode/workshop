@@ -452,8 +452,12 @@ async fn verify_channel(e: &Env, cid: &str, sid: &str, oid: &str, t: [&str; 5]) 
         );
     }
     for tok in [oth, wrk] {
-        for p in ["channels/ingress", filt.as_str(), miss.as_str()] {
-            assert_eq!(rc(e, Method::GET, tok, p, None).await, 403);
+        for (p, want) in [
+            ("channels/ingress", 200),
+            (filt.as_str(), 200),
+            (miss.as_str(), 404),
+        ] {
+            assert_eq!(rc(e, Method::GET, tok, p, None).await, want);
         }
     }
 }

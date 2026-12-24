@@ -109,6 +109,7 @@ mod tests {
             gui: Default::default(),
             upgrade,
             quota: Default::default(),
+            read_limit: Default::default(),
         })
     }
 
