@@ -69,7 +69,8 @@ pub async fn create(
     mode: Mode,
     Json(input): Json<Create>,
 ) -> Api<(StatusCode, Json<Value>)> {
-    mode.operator()?;
+    let db = app.db.lock().await;
+    mode.secretary_leader(&db)?;
     let name = validate_name(&input.name)?;
     validate_harness(input.harness, input.wire_api)?;
     let base_url = validate_base_url(&input.base_url)?;
@@ -77,7 +78,6 @@ pub async fn create(
     if key.is_empty() {
         return Err(Failure(StatusCode::BAD_REQUEST, "api_key required".into()));
     }
-    let db = app.db.lock().await;
     if db.find_provider(&name)?.is_some() {
         return Err(Failure(
             StatusCode::CONFLICT,
@@ -137,8 +137,8 @@ pub async fn patch(
     Path(id): Path<ProviderId>,
     Json(input): Json<Patch>,
 ) -> Api {
-    mode.operator()?;
     let db = app.db.lock().await;
+    mode.secretary_leader(&db)?;
     let mut item = db.get_provider(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if let Some(raw) = input.name {
         let name = validate_name(&raw)?;
@@ -178,8 +178,8 @@ pub async fn patch(
 }
 
 pub async fn remove(State(app): State<App>, mode: Mode, Path(id): Path<ProviderId>) -> Api {
-    mode.operator()?;
     let db = app.db.lock().await;
+    mode.secretary_leader(&db)?;
     db.get_provider(id)?.ok_or(StatusCode::NOT_FOUND)?;
     ensure_unused(&db, id)?;
     db.delete_provider(id)?;

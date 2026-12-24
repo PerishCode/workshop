@@ -177,7 +177,7 @@ pub async fn test(
     let input = body.map(|Json(v)| v).unwrap_or_default();
     let (item, wire_api, model, api_key) = {
         let db = app.db.lock().await;
-        mode.l1_leader(&db)?;
+        mode.secretary_leader(&db)?;
         let item = db.get_provider(id)?.ok_or(StatusCode::NOT_FOUND)?;
         let wire_api = input.wire_api.unwrap_or(item.wire_api);
         provider::validate_harness(item.harness, wire_api)?;
