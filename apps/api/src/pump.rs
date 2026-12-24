@@ -73,6 +73,9 @@ pub(crate) async fn process(app: &App, event: Event) -> Option<(AgentId, bool)> 
         }
     };
     drop(db);
+    for candidate in result.alerts {
+        let _ = bridge::alert::fire(app, candidate).await;
+    }
     if let Some((agent, reminder)) = result.steer {
         let _ = app.bridge.prompt(&agent, reminder, true).await;
     }
@@ -300,6 +303,14 @@ fn record_turn(db: &Store, agent: &Agent, lease: &Lease, state: TurnState) -> Ap
 struct ApplyResult {
     ready: Option<(AgentId, bool)>,
     steer: Option<(Agent, String)>,
+    alerts: Vec<bridge::alert::AlertCandidate>,
+}
+
+fn with_alerts(alerts: Vec<bridge::alert::AlertCandidate>) -> ApplyResult {
+    ApplyResult {
+        alerts,
+        ..ApplyResult::default()
+    }
 }
 
 fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
@@ -340,6 +351,7 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
     let group = Some(lease.group_id);
     let mut ready = None;
     let mut steer = None;
+    let mut alerts = Vec::new();
     let payload = match event {
         Event::TurnState {
             agent_id,
@@ -358,8 +370,9 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
             app.emit(db, group, EventPayload::AgentChanged(agent))?;
             if terminal(state) {
                 log_turn_completed(&turn);
-                let flush = matches!(state, TurnState::Completed | TurnState::Cancelled);
-                ready = Some((agent_id, flush));
+                let clean = matches!(state, TurnState::Completed | TurnState::Cancelled);
+                bridge::alert::tool::on_turn_end(db, agent_id, Clock::now_utc(), clean);
+                ready = Some((agent_id, clean));
             }
             EventPayload::TurnChanged(turn)
         }
@@ -371,12 +384,14 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
             EventPayload::TurnDelta { lease_id, delta }
         }
         Event::Tool { lease_id, item } => {
+            alerts =
+                bridge::alert::tool::check_agent_tool(db, lease.agent_id, &item, Clock::now_utc());
             let Some((tool, detail)) = summarize_tool(&item) else {
-                return Ok(ApplyResult::default());
+                return Ok(with_alerts(alerts));
             };
             let (recorded, item) = routing::record_tool(db, lease_id, &tool, &detail)?;
             if !recorded {
-                return Ok(ApplyResult::default());
+                return Ok(with_alerts(alerts));
             }
             steer = item;
             EventPayload::ToolActivity {
@@ -419,7 +434,11 @@ fn apply(app: &App, db: &mut Store, event: Event) -> Api<ApplyResult> {
         Event::Heartbeat { .. } | Event::Exited { .. } => return Ok(ApplyResult::default()),
     };
     app.emit(db, group, payload)?;
-    Ok(ApplyResult { ready, steer })
+    Ok(ApplyResult {
+        ready,
+        steer,
+        alerts,
+    })
 }
 
 fn record_tool_output(db: &mut Store, lid: LeaseId, tool: &str, bytes: u64) -> Api<()> {

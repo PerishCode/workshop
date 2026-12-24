@@ -94,7 +94,6 @@ impl Store {
     pub fn get_hint_config(&self) -> Result<HintConfig> {
         Ok(one(&self.0, "SELECT data FROM settings WHERE key='hint'", [])?.unwrap_or_default())
     }
-
     pub fn save_hint_config(&self, cfg: &HintConfig) -> Result<()> {
         changed(self.0.execute(
             "INSERT OR REPLACE INTO settings(key,data) VALUES ('hint',?)",
@@ -161,21 +160,18 @@ impl Store {
                 .execute("DELETE FROM groups WHERE id=?", [id.to_string()])?,
         )
     }
-
     pub fn create_group(&self, item: &Group) -> Result<()> {
         changed(
             self.0
                 .execute("INSERT INTO groups(data) VALUES (?)", [json(item)?])?,
         )
     }
-
     pub fn update_group(&self, item: &Group) -> Result<()> {
         changed(self.0.execute(
             "UPDATE groups SET data=? WHERE id=?",
             params![json(item)?, item.id.to_string()],
         )?)
     }
-
     pub fn get_template(&self, id: TemplateId) -> Result<Option<Template>> {
         one(
             &self.0,
@@ -183,29 +179,24 @@ impl Store {
             [id.to_string()],
         )
     }
-
     pub fn find_template(&self, name: &str) -> Result<Option<Template>> {
         one(&self.0, "SELECT data FROM templates WHERE name=?", [name])
     }
-
     pub fn list_templates(&self) -> Result<Vec<Template>> {
         many(&self.0, "SELECT data FROM templates ORDER BY rowid", [])
     }
-
     pub fn create_template(&self, item: &Template) -> Result<()> {
         changed(
             self.0
                 .execute("INSERT INTO templates(data) VALUES (?)", [json(item)?])?,
         )
     }
-
     pub fn update_template(&self, item: &Template) -> Result<()> {
         changed(self.0.execute(
             "UPDATE templates SET data=? WHERE id=?",
             params![json(item)?, item.id.to_string()],
         )?)
     }
-
     pub fn delete_template(&self, id: TemplateId) -> Result<()> {
         changed(
             self.0
@@ -220,29 +211,24 @@ impl Store {
             [id.to_string()],
         )
     }
-
     pub fn find_provider(&self, name: &str) -> Result<Option<Provider>> {
         one(&self.0, "SELECT data FROM providers WHERE name=?", [name])
     }
-
     pub fn list_providers(&self) -> Result<Vec<Provider>> {
         many(&self.0, "SELECT data FROM providers ORDER BY rowid", [])
     }
-
     pub fn create_provider(&self, item: &Provider) -> Result<()> {
         changed(
             self.0
                 .execute("INSERT INTO providers(data) VALUES (?)", [json(item)?])?,
         )
     }
-
     pub fn update_provider(&self, item: &Provider) -> Result<()> {
         changed(self.0.execute(
             "UPDATE providers SET data=? WHERE id=?",
             params![json(item)?, item.id.to_string()],
         )?)
     }
-
     pub fn delete_provider(&self, id: ProviderId) -> Result<()> {
         changed(
             self.0
@@ -490,6 +476,13 @@ fn read_counter(db: &rusqlite::Connection, agent: &str) -> Result<String> {
     )
 }
 
+pub(crate) fn migrate(tx: &Connection) -> rusqlite::Result<()> {
+    intake::migrate(tx)?;
+    timer::schema::migrate(tx)?;
+    alert::schema::migrate(tx)
+}
+
+pub mod alert;
 mod charter;
 mod inspect;
 pub mod intake;
@@ -497,3 +490,4 @@ mod interact;
 pub(crate) mod people;
 pub(crate) mod secretary;
 pub(crate) mod template;
+pub(crate) mod timer;

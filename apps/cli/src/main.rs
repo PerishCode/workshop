@@ -75,6 +75,8 @@ enum Action {
     Group(Group),
     #[command(subcommand)]
     People(commands::group::people::People),
+    #[command(subcommand)]
+    Alert(commands::group::alert::Alert),
     Org,
     Identity,
     #[command(subcommand)]
@@ -150,6 +152,8 @@ enum Action {
     },
     #[command(subcommand)]
     Preferences(commands::group::preferences::Preferences),
+    #[command(subcommand)]
+    Timer(commands::group::timer::Timer),
     #[command(subcommand)]
     Workspace(workspace::Workspace),
     #[command(subcommand)]
@@ -377,6 +381,11 @@ mod markdown_args_tests {
             vec!["workshop", "org", "--json"],
             vec!["workshop", "identity"],
             vec!["workshop", "identity", "--json"],
+            vec![
+                "workshop", "alert", "list", "--state", "firing", "--limit", "10",
+            ],
+            vec!["workshop", "alert", "show", id],
+            vec!["workshop", "alert", "resolve", id, "--reason", "- resolved"],
         ] {
             Cli::try_parse_from(args).unwrap();
         }

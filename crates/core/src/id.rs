@@ -57,5 +57,7 @@ ids!(
     DeliveryId,
     ProjectionId,
     IntakeId,
-    PersonId
+    PersonId,
+    AlertId,
+    TimerId
 );

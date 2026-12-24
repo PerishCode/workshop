@@ -304,7 +304,7 @@ async fn failed_turn_triggers_single_fallback_and_closes() {
     assert_eq!(del[0].delivery_kind, DeliveryKind::EphemeralStatus);
     assert!(del[0].idempotency_key.ends_with(":fallback"));
     assert_eq!(ps.len(), 1);
-    assert_eq!(ps[0].system_event.as_deref(), Some("channel_alert"));
+    assert_eq!(ps[0].system_event.as_deref(), Some("internal_alert"));
     assert!(ps[0].woke_agent_ids.contains(&f.agent_id));
     tick_at(&f.app, f.base + secs(240)).await;
     assert_eq!((deliveries(&f).await.len(), posts(&f).await.len()), (1, 1));

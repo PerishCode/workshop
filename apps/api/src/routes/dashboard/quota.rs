@@ -52,6 +52,11 @@ impl QuotaCache {
         current
     }
 
+    #[cfg(test)]
+    pub async fn set_snapshot(&self, snapshot: QuotaSnapshot) {
+        *self.snapshot.write().await = snapshot;
+    }
+
     pub async fn refresh(&self, agy: &FsPath, codex: &FsPath) -> QuotaSnapshot {
         if !self.enabled {
             return self.snapshot().await;

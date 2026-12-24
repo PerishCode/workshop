@@ -33,6 +33,10 @@ For decision-card budgets, material attachments, deferral, and scope guards, use
 
 For the collaborator directory CLI, use [People](references/people.md).
 
+For self-service control-plane timers and anti-burn guardrails, use [Timers](references/ops/timers.md).
+
+For control-plane internal alerts, detectors, deputy routing, and `workshop alert`, use [Internal alerts](references/ops/alerts.md).
+
 ## Escalation policy
 
 - When an upstream or human decision or approval is needed, ALWAYS create a structured card with `workshop interact create --route hierarchical` (alias for `escalate`). NEVER use free-text `@operator` board mentions.

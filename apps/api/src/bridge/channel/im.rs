@@ -57,6 +57,7 @@ async fn update_record(
     }
     row.updated_at = OffsetDateTime::now_utc();
     let _ = db.update_channel_delivery(&row);
+    crate::bridge::alert::channel::on_delivery_updated(&db, cid, &row);
 }
 
 fn reply_meta(

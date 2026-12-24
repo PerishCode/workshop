@@ -171,6 +171,7 @@ pub async fn retire(
             db.update_wake_alarm(&alarm)?;
             app.emit(&db, Some(id), EventPayload::WakeChanged(alarm))?;
         }
+        let _ = db.expire_timers_for_group(id, now);
         for mut item in db.list_dispatches(Some(DispatchStatus::Queued), Some(id), 200)? {
             item.status = DispatchStatus::Cancelled;
             item.updated_at = now;

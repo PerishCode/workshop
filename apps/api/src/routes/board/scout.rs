@@ -73,9 +73,11 @@ fn retire_with(app: &App, db: &Store, group: GroupId, mut agent: Agent, reason: 
     if agent.is_retired() {
         return;
     }
-    agent.retired_at = Some(Clock::now_utc());
+    let now = Clock::now_utc();
+    agent.retired_at = Some(now);
     agent.retire_reason = Some(reason.into());
     if db.update_agent(&agent).is_ok() {
+        let _ = db.expire_timers_for_agent(agent.id, now);
         let _ = app.emit(db, Some(group), EventPayload::AgentChanged(agent));
     }
 }

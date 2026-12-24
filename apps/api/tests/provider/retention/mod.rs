@@ -1,5 +1,8 @@
 use super::*;
 
+mod alert;
+mod timer;
+
 #[tokio::test]
 async fn channel_thread_retention_wire_defaults_are_present() {
     let env = setup_env();

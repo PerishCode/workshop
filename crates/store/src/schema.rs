@@ -410,7 +410,7 @@ pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     }
     crate::channel::broker::migrate(&tx)?;
     crate::channel::identity::ensure_chat_tags(&tx)?;
-    crate::group::intake::migrate(&tx)?;
+    crate::group::migrate(&tx)?;
     crate::dashboard::migrate_turns(&tx)?;
     crate::group::people::migrate(&tx)?;
     tx.execute_batch(&format!(

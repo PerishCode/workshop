@@ -27,11 +27,14 @@ struct Claim(AgentId);
 
 impl Claim {
     fn take(agent_id: AgentId) -> Option<Self> {
-        let mut set = IN_FLIGHT
-            .get_or_init(|| SyncMutex::new(HashSet::new()))
-            .lock()
-            .unwrap();
-        set.insert(agent_id).then_some(Self(agent_id))
+        let inserted = {
+            let mut set = IN_FLIGHT
+                .get_or_init(|| SyncMutex::new(HashSet::new()))
+                .lock()
+                .unwrap();
+            set.insert(agent_id)
+        };
+        inserted.then(|| Self(agent_id))
     }
 }
 

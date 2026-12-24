@@ -1,14 +1,11 @@
-use crate::{
-    App,
-    bridge::channel::{im, notify},
-};
+use crate::{App, bridge::channel::im};
 use std::time::Duration;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::watch;
 use workshop_channel::DeliveryAction;
 use workshop_core::{
-    AgentId, Channel, DeliveryKind, DispatchStatus, GroupId, IngressEvent, IngressStatus,
-    InteractionStatus, LiveStageEntry, TurnState,
+    AgentId, AlertKind, AlertSeverity, Channel, DeliveryKind, DispatchStatus, GroupId,
+    IngressEvent, IngressStatus, InteractionStatus, LiveStageEntry, TurnState,
 };
 use workshop_store::{Store, channel::live::LiveStatus};
 
@@ -310,22 +307,36 @@ async fn apply_decision(
     if !fallback {
         return;
     }
-    let detail = format!(
-        "ingress_id={} chat_id={} message_id={}",
-        status.ingress_id, status.chat_id, status.message_id
-    );
-    let _ = notify::dispatch_alert(
+    let _ = crate::bridge::alert::fire_at(
         app,
-        notify::ChannelAlert {
-            channel_id: channel.id,
-            channel_name: channel.name.clone(),
-            alert_agent_id: channel.alert_agent_id,
-            category: "live_status_fallback".into(),
-            severity: notify::AlertSeverity::High,
-            summary: format!("Live status card stalled for >= {FALLBACK_SECS}s"),
-            detail,
-            force_leader_fallback: true,
+        crate::bridge::alert::AlertCandidate {
+            kind: AlertKind::ChannelLiveStatusStalled,
+            severity: AlertSeverity::High,
+            fingerprint: format!(
+                "channel_live_status_stalled:{}:{}",
+                channel.id, status.ingress_id
+            ),
+            cooldown_secs: crate::bridge::alert::DEFAULT_COOLDOWN_SECS,
+            source_group_id: status.group_id,
+            source_agent_id: None,
+            subject_id: Some(status.ingress_id.to_string()),
+            preferred_agent_id: channel.alert_agent_id,
+            summary: format!(
+                "Live status card stalled for >= {FALLBACK_SECS}s on {}",
+                channel.name
+            ),
+            suggested_action: "Inspect active handler turn or dispatch progress and send a reply."
+                .into(),
+            evidence_json: serde_json::json!({
+                "channel_id": channel.id,
+                "channel_name": channel.name,
+                "ingress_id": status.ingress_id,
+                "chat_id": status.chat_id,
+                "message_id": status.message_id,
+                "fallback_secs": FALLBACK_SECS,
+            }),
         },
+        now,
     )
     .await;
 }
@@ -390,6 +401,7 @@ pub(crate) async fn tick_at(app: &App, now: OffsetDateTime) {
     for (channel, status, decision) in items {
         apply_decision(app, &channel, &status, decision, now).await;
     }
+    crate::bridge::alert::channel::sweep_unreplied_ingress(app, now).await;
 }
 
 pub async fn watch(app: App, mut stop: watch::Receiver<bool>) {

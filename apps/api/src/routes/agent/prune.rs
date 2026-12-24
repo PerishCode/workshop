@@ -158,9 +158,11 @@ pub(crate) async fn retire_finished(
         pump::retire(app, &mut db, lease, false)?;
         current.active_lease = None;
     }
-    current.retired_at = Some(Clock::now_utc());
+    let now = Clock::now_utc();
+    current.retired_at = Some(now);
     current.retire_reason = Some(reason.to_string());
     db.update_agent(&current)?;
+    let _ = db.expire_timers_for_agent(aid, now);
     app.emit(&db, Some(id), EventPayload::AgentChanged(current.clone()))?;
     Ok((current, action))
 }

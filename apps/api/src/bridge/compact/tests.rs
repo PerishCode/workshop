@@ -443,3 +443,13 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
     seed_turn(&app, s5, 225_000, 1, TurnOrigin::Board, None);
     assert!(maybe_trigger_milestone(&app, s5.1).await);
 }
+
+#[test]
+fn claim_take_duplicate_returns_none_without_deadlock() {
+    let agent_id = AgentId::new();
+    let first = Claim::take(agent_id);
+    assert!(first.is_some());
+    assert!(Claim::take(agent_id).is_none());
+    drop(first);
+    assert!(Claim::take(agent_id).is_some());
+}

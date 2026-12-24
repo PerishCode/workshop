@@ -209,6 +209,7 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
         Action::Template(t) => preset::template::execute(c, t).await,
         Action::Group(g) => group::execute(c, g).await,
         Action::People(p) => group::people::execute(c, p).await,
+        Action::Alert(a) => group::alert::execute(c, a).await,
         Action::Charter(cmd) => group::charter::execute_charter(c, cmd).await,
         Action::Secretary(s) => group::secretary::execute(c, s).await,
         Action::Agent(a) => agent::execute(c, a).await,
@@ -281,6 +282,7 @@ pub async fn execute(c: &Client, cmd: &Action) -> Result {
                 .await
         }
         Action::Preferences(p) => group::preferences::execute(c, p).await,
+        Action::Timer(t) => group::timer::execute(c, t).await,
         _ => Err("unsupported command".into()),
     }
 }

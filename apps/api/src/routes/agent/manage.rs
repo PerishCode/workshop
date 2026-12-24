@@ -31,10 +31,13 @@ fn mark_retired(
     reason: Option<String>,
 ) -> Api<Agent> {
     let mut updated = agent(db, id, aid)?;
-    updated.retired_at = Some(Clock::now_utc());
+    let now = Clock::now_utc();
+    updated.retired_at = Some(now);
     updated.retire_reason = reason.clone();
     db.update_agent(&updated)?;
+    let _ = db.expire_timers_for_agent(aid, now);
     app.emit(db, Some(id), EventPayload::AgentChanged(updated.clone()))?;
+    crate::bridge::alert::tool::on_agent_retire(aid);
     let body = match reason {
         Some(r) => format!("Session @{} retired ({r})", updated.name),
         None => format!("Session @{} retired", updated.name),

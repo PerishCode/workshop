@@ -1,9 +1,11 @@
+pub mod alert;
 pub mod browser;
 pub mod channel;
 pub mod compact;
 pub mod gui;
 pub mod host;
 pub mod log;
+pub mod timer;
 use crate::*;
 use std::{
     collections::HashMap,

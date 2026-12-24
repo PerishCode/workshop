@@ -262,6 +262,7 @@ async fn retire_with_guard(
     current.retired_at = Some(now);
     current.retire_reason = Some(action.reason().to_string());
     db.update_agent(&current)?;
+    let _ = db.expire_timers_for_agent(aid, now);
     app.emit(&db, Some(id), EventPayload::AgentChanged(current))?;
     Ok(true)
 }
