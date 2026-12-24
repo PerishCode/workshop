@@ -92,6 +92,16 @@ public struct UsageBucketRecord: Codable, Sendable, Equatable, Identifiable {
     public var successRate: Double
     public var billableTokens: Int64
     public var wastedTokens: Int64
+    public var cacheHitPct: Double?
+    public var quotaWeight: Double?
+    public var weightedQuotaUnits: Double?
+    public var effectiveWeight: Double?
+    public var coordTurns: Int64?
+    public var execTurns: Int64?
+    public var coordBillable: Int64?
+    public var execBillable: Int64?
+    public var zeroToolTurns: Int64?
+    public var oneToolTurns: Int64?
 
     public init(
         key: String,
@@ -103,7 +113,17 @@ public struct UsageBucketRecord: Codable, Sendable, Equatable, Identifiable {
         endedTurns: Int64 = 0,
         successRate: Double = 0,
         billableTokens: Int64 = 0,
-        wastedTokens: Int64 = 0
+        wastedTokens: Int64 = 0,
+        cacheHitPct: Double? = nil,
+        quotaWeight: Double? = nil,
+        weightedQuotaUnits: Double? = nil,
+        effectiveWeight: Double? = nil,
+        coordTurns: Int64? = nil,
+        execTurns: Int64? = nil,
+        coordBillable: Int64? = nil,
+        execBillable: Int64? = nil,
+        zeroToolTurns: Int64? = nil,
+        oneToolTurns: Int64? = nil
     ) {
         self.key = key
         self.label = label
@@ -115,6 +135,16 @@ public struct UsageBucketRecord: Codable, Sendable, Equatable, Identifiable {
         self.successRate = successRate
         self.billableTokens = billableTokens
         self.wastedTokens = wastedTokens
+        self.cacheHitPct = cacheHitPct
+        self.quotaWeight = quotaWeight
+        self.weightedQuotaUnits = weightedQuotaUnits
+        self.effectiveWeight = effectiveWeight
+        self.coordTurns = coordTurns
+        self.execTurns = execTurns
+        self.coordBillable = coordBillable
+        self.execBillable = execBillable
+        self.zeroToolTurns = zeroToolTurns
+        self.oneToolTurns = oneToolTurns
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,6 +159,16 @@ public struct UsageBucketRecord: Codable, Sendable, Equatable, Identifiable {
         successRate = try container.decodeIfPresent(Double.self, forKey: .successRate) ?? 0
         billableTokens = try container.decodeIfPresent(Int64.self, forKey: .billableTokens) ?? 0
         wastedTokens = try container.decodeIfPresent(Int64.self, forKey: .wastedTokens) ?? 0
+        cacheHitPct = try container.decodeIfPresent(Double.self, forKey: .cacheHitPct)
+        quotaWeight = try container.decodeIfPresent(Double.self, forKey: .quotaWeight)
+        weightedQuotaUnits = try container.decodeIfPresent(Double.self, forKey: .weightedQuotaUnits)
+        effectiveWeight = try container.decodeIfPresent(Double.self, forKey: .effectiveWeight)
+        coordTurns = try container.decodeIfPresent(Int64.self, forKey: .coordTurns)
+        execTurns = try container.decodeIfPresent(Int64.self, forKey: .execTurns)
+        coordBillable = try container.decodeIfPresent(Int64.self, forKey: .coordBillable)
+        execBillable = try container.decodeIfPresent(Int64.self, forKey: .execBillable)
+        zeroToolTurns = try container.decodeIfPresent(Int64.self, forKey: .zeroToolTurns)
+        oneToolTurns = try container.decodeIfPresent(Int64.self, forKey: .oneToolTurns)
     }
 }
 
@@ -139,8 +179,12 @@ public struct UsageMetricsRecord: Codable, Sendable, Equatable {
     public var byHarness: [UsageBucketRecord]
     public var byModel: [UsageBucketRecord]
     public var byGroup: [UsageBucketRecord]
+    public var byRole: [UsageBucketRecord]
+    public var coordinationByOrigin: [UsageBucketRecord]
+    public var breakdown: UsageBreakdownRecord?
     public var uncachedInput: Int64
     public var billableTokens: Int64
+    public var exactQuotaUnits: Double?
 
     public init(
         total: TokenUsageRecord = TokenUsageRecord(),
@@ -149,8 +193,12 @@ public struct UsageMetricsRecord: Codable, Sendable, Equatable {
         byHarness: [UsageBucketRecord] = [],
         byModel: [UsageBucketRecord] = [],
         byGroup: [UsageBucketRecord] = [],
+        byRole: [UsageBucketRecord] = [],
+        coordinationByOrigin: [UsageBucketRecord] = [],
+        breakdown: UsageBreakdownRecord? = nil,
         uncachedInput: Int64 = 0,
-        billableTokens: Int64 = 0
+        billableTokens: Int64 = 0,
+        exactQuotaUnits: Double? = nil
     ) {
         self.total = total
         self.cacheHitRate = cacheHitRate
@@ -158,8 +206,12 @@ public struct UsageMetricsRecord: Codable, Sendable, Equatable {
         self.byHarness = byHarness
         self.byModel = byModel
         self.byGroup = byGroup
+        self.byRole = byRole
+        self.coordinationByOrigin = coordinationByOrigin
+        self.breakdown = breakdown
         self.uncachedInput = uncachedInput
         self.billableTokens = billableTokens
+        self.exactQuotaUnits = exactQuotaUnits
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,24 +222,50 @@ public struct UsageMetricsRecord: Codable, Sendable, Equatable {
         byHarness = try container.decodeIfPresent([UsageBucketRecord].self, forKey: .byHarness) ?? []
         byModel = try container.decodeIfPresent([UsageBucketRecord].self, forKey: .byModel) ?? []
         byGroup = try container.decodeIfPresent([UsageBucketRecord].self, forKey: .byGroup) ?? []
+        let nested = try container.decodeIfPresent(UsageBreakdownRecord.self, forKey: .breakdown)
+        let topRoles = try container.decodeIfPresent([UsageBucketRecord].self, forKey: .byRole)
+        let topOrigins = try container.decodeIfPresent([UsageBucketRecord].self, forKey: .coordinationByOrigin)
+        breakdown = nested
+        byRole = nested?.byRole ?? topRoles ?? []
+        coordinationByOrigin = nested?.coordinationByOrigin ?? topOrigins ?? []
         uncachedInput = try container.decodeIfPresent(Int64.self, forKey: .uncachedInput) ?? 0
         billableTokens = try container.decodeIfPresent(Int64.self, forKey: .billableTokens) ?? 0
+        exactQuotaUnits = try container.decodeIfPresent(Double.self, forKey: .exactQuotaUnits)
     }
 }
 
 public struct DashboardRecord: Codable, Sendable, Equatable {
     public var usage: UsageMetricsRecord
     public var window: String
+    public var fleet: FleetRecord?
+    public var quality: QualityRecord?
+    public var efficiency: EfficiencyRecord?
+    public var operations: OperationsRecord?
 
-    public init(usage: UsageMetricsRecord = UsageMetricsRecord(), window: String = "6h") {
+    public init(
+        usage: UsageMetricsRecord = UsageMetricsRecord(),
+        window: String = "6h",
+        fleet: FleetRecord? = nil,
+        quality: QualityRecord? = nil,
+        efficiency: EfficiencyRecord? = nil,
+        operations: OperationsRecord? = nil
+    ) {
         self.usage = usage
         self.window = window
+        self.fleet = fleet
+        self.quality = quality
+        self.efficiency = efficiency
+        self.operations = operations
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         usage = try container.decodeIfPresent(UsageMetricsRecord.self, forKey: .usage) ?? UsageMetricsRecord()
         window = try container.decodeIfPresent(String.self, forKey: .window) ?? "all"
+        fleet = try container.decodeIfPresent(FleetRecord.self, forKey: .fleet)
+        quality = try container.decodeIfPresent(QualityRecord.self, forKey: .quality)
+        efficiency = try container.decodeIfPresent(EfficiencyRecord.self, forKey: .efficiency)
+        operations = try container.decodeIfPresent(OperationsRecord.self, forKey: .operations)
     }
 }
 
@@ -203,6 +281,17 @@ public struct ModelUsageRow: Equatable, Sendable, Identifiable {
     public let total: Int64
     public let billable: Int64
     public let cacheHitPct: Double
+    public let turnsSharePct: Double
+    public let billableSharePct: Double
+    public let rawSharePct: Double
+    public let quotaWeight: Double
+    public let effectiveWeight: Double
+    public let weightedQuotaUnits: Double
+    public let quotaSharePct: Double
+    public let coordTurns: Int64?
+    public let execTurns: Int64?
+    public let coordBillable: Int64?
+    public let execBillable: Int64?
 
     public init(
         key: String,
@@ -214,7 +303,18 @@ public struct ModelUsageRow: Equatable, Sendable, Identifiable {
         output: Int64,
         total: Int64,
         billable: Int64,
-        cacheHitPct: Double
+        cacheHitPct: Double,
+        turnsSharePct: Double = 0,
+        billableSharePct: Double = 0,
+        rawSharePct: Double = 0,
+        quotaWeight: Double = 1.0,
+        effectiveWeight: Double = 1.0,
+        weightedQuotaUnits: Double = 0,
+        quotaSharePct: Double = 0,
+        coordTurns: Int64? = nil,
+        execTurns: Int64? = nil,
+        coordBillable: Int64? = nil,
+        execBillable: Int64? = nil
     ) {
         self.key = key
         self.harness = harness
@@ -226,5 +326,16 @@ public struct ModelUsageRow: Equatable, Sendable, Identifiable {
         self.total = total
         self.billable = billable
         self.cacheHitPct = cacheHitPct
+        self.turnsSharePct = turnsSharePct
+        self.billableSharePct = billableSharePct
+        self.rawSharePct = rawSharePct
+        self.quotaWeight = quotaWeight
+        self.effectiveWeight = effectiveWeight
+        self.weightedQuotaUnits = weightedQuotaUnits
+        self.quotaSharePct = quotaSharePct
+        self.coordTurns = coordTurns
+        self.execTurns = execTurns
+        self.coordBillable = coordBillable
+        self.execBillable = execBillable
     }
 }

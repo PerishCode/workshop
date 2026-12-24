@@ -378,6 +378,8 @@ pub(crate) fn aggregate_operations(
         buckets,
         by_category,
         top_streaks: tops,
+        repeated_prefix_alerts_24h: 0,
+        firing_prefix_alerts: 0,
     }
 }
 

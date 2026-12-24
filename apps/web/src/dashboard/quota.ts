@@ -15,7 +15,7 @@ export const costmodes: { label: string; value: Costmode }[] = [
   { label: "Est. Quota Units", value: "quota" },
 ];
 
-export const quotalegend = "1x pi-light (micro) · 3x light · 8x standard · 25x heavy";
+export const quotalegend = "1x micro (pi-light/pi-check) · 3x light · 8x standard (agy/sol) · 25x heavy";
 
 export interface Quotavelocity {
   remaining: number;
@@ -75,10 +75,14 @@ export function quotaweight(input: Weightinput): number {
   if (
     harness === "pi" ||
     text.includes("pi-light") ||
+    text.includes("pi-check") ||
     text.includes("deepseek-flash") ||
     (text.includes("deepseek") && (tier === "micro" || tier === "light"))
   ) {
     return 1;
+  }
+  if (text.includes("codex-sol-standard") || (text.includes("gpt-6.2-sol") && tier === "standard")) {
+    return 8;
   }
   if (
     text.includes("gpt-6.3-astra") ||

@@ -21,6 +21,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/telemetry", post(ingest).get(summary))
         .route("/telemetry/summary", get(summary))
+        .route("/dashboard/telemetry", get(super::telemetry))
 }
 pub async fn ingest(State(app): State<App>, mode: Mode, Json(batch): Json<Batch>) -> Api {
     if !matches!(mode, Mode::Operator | Mode::Lease(_)) {

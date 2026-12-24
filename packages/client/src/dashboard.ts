@@ -29,6 +29,8 @@ export interface Fleet {
   "total_agents": number;
   "streaming_agents": number;
   "error_agents": number;
+  "working_agents"?: number;
+  "idle_agents"?: number;
   "live_leases"?: number;
   "active_agents"?: number;
   "retired_agents"?: number;
@@ -46,6 +48,16 @@ export interface Bucket {
   "ended_turns"?: number;
   "success_rate"?: number;
   "billable_tokens"?: number;
+  "cache_hit_pct"?: number;
+  "quota_weight"?: number;
+  "weighted_quota_units"?: number;
+  "effective_weight"?: number;
+  "coord_turns"?: number;
+  "exec_turns"?: number;
+  "coord_billable"?: number;
+  "exec_billable"?: number;
+  "zero_tool_turns"?: number;
+  "one_tool_turns"?: number;
   "settled_tasks"?: number;
   "first_pass_tasks"?: number;
   "repair_tasks"?: number;
@@ -60,6 +72,8 @@ export interface Usagemetrics {
   "by_model": Bucket[];
   "by_group": Bucket[];
   "by_role"?: Bucket[];
+  "coordination_by_origin"?: Bucket[];
+  breakdown?: Usagebreakdown;
   "by_tier"?: Bucket[];
   "by_lane"?: Bucket[];
   "by_lane_tier"?: Bucket[];
@@ -67,8 +81,14 @@ export interface Usagemetrics {
   "avg_tokens_per_step"?: number;
   "uncached_input"?: number;
   "billable_tokens"?: number;
+  "exact_quota_units"?: number;
   "max_context_tokens"?: number;
   "p90_tokens_per_step"?: number;
+}
+
+export interface Usagebreakdown {
+  "by_role"?: Bucket[];
+  "coordination_by_origin"?: Bucket[];
 }
 
 export interface Efficiency {
@@ -85,6 +105,8 @@ export interface Efficiency {
   "leader_direct_edits"?: number;
   "total_edits"?: number;
   "leader_edit_ratio"?: number;
+  "coordination_quota_share"?: number;
+  "exec_tokens_per_completed_task"?: number;
 }
 
 export interface Quality {
@@ -101,6 +123,10 @@ export interface Quality {
   "wasted_ms"?: number;
   "wasted_time_ratio"?: number;
   "wasted_tokens"?: number;
+  "active_open_tasks"?: number;
+  "awaiting_review_tasks"?: number;
+  "verified_tasks"?: number;
+  "terminal_settlement_rate"?: number;
 }
 
 export interface Streakbucket {
@@ -142,6 +168,8 @@ export interface Operationsmetrics {
   "ge4_duration_ratio": number;
   "avg_serial_waves": number;
   "serial_streak_ops_ratio": number;
+  "repeated_prefix_alerts_24h"?: number;
+  "firing_prefix_alerts"?: number;
   buckets: Streakbucket[];
   "by_category": Categorystats[];
   "top_streaks": Topstreak[];
@@ -275,6 +303,7 @@ export interface Dashboard {
   "canary_comparison"?: Canarycomparison;
   "tier_overprovisioning_alerts"?: Tieralert[];
   "stalled_groups"?: Stalledgroup[];
+  command?: Command;
 }
 
 export type Diagkind =
@@ -362,4 +391,76 @@ export async function diagnostics(base: string, batch: Diagbatch, options: Diago
     throw new Error(typeof msg === "string" && msg ? msg : `HTTP ${response.status}`);
   }
   return value as Diagreceipt;
+}
+
+export interface Deputyalert {
+  "agent_id": string;
+  "agent_name": string;
+  "group_id"?: string | null;
+  "firing_total"?: number;
+  "firing_count"?: number;
+  "firing_high"?: number;
+  "high_count"?: number;
+  "resolved_window"?: number;
+  "resolved_count"?: number;
+}
+export interface Firingalert {
+  id: string;
+  severity: string;
+  kind: string;
+  summary: string;
+  occurrences?: number;
+  "group_id"?: string | null;
+  "group_title"?: string | null;
+  "deputy_agent_id"?: string | null;
+  "deputy_name"?: string | null;
+  "routed_agent_id"?: string | null;
+  "routed_agent_name"?: string | null;
+  "created_at"?: string | null;
+  "fired_at"?: string | null;
+  "last_seen_at"?: string | null;
+  "updated_at"?: string | null;
+}
+export interface Commandalerts {
+  "firing_total"?: number;
+  "firing_high"?: number;
+  "firing_warn"?: number;
+  "resolved_window"?: number;
+  "suppressed_occurrences_window"?: number;
+  "by_deputy"?: Deputyalert[];
+  "recent_firing"?: Firingalert[];
+}
+export interface Commanddispatch {
+  id: string;
+  title?: string | null;
+  summary?: string | null;
+  status?: string | null;
+  "group_id"?: string | null;
+  "group_title"?: string | null;
+  "target_group_id"?: string | null;
+  "target_group_title"?: string | null;
+  "created_at"?: string | null;
+  "updated_at"?: string | null;
+}
+export interface Commandgroup {
+  "group_id"?: string | null;
+  id?: string | null;
+  title: string;
+  "latest_dispatch_summary"?: string | null;
+  "latest_dispatch"?: Commanddispatch | null;
+  "active_open_tasks"?: number;
+  "working_agents"?: number;
+  "blocked_tasks"?: number;
+  "firing_alerts"?: number;
+  "awaiting_review_tasks"?: number;
+  "updated_at"?: string | null;
+}
+export interface Commandinitiatives {
+  "pending_interactions"?: number;
+  "active_dispatches"?: Commanddispatch[];
+  "active_groups"?: Commandgroup[];
+}
+export interface Command {
+  alerts?: Commandalerts;
+  initiatives?: Commandinitiatives;
 }

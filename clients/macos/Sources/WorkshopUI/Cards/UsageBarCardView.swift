@@ -16,6 +16,14 @@ public struct UsageBarItem: Sendable, Equatable, Identifiable {
     public let cachedLabel: String
     public let outputLabel: String
     public let cacheHitLabel: String
+    public let turnsShareLabel: String?
+    public let rawLabel: String?
+    public let billableShareLabel: String?
+    public let quotaUnitsLabel: String?
+    public let quotaShareLabel: String?
+    public let quotaWeightLabel: String?
+    public let coordExecLabel: String?
+    public let barFraction: Double?
 
     public init(
         id: String,
@@ -32,7 +40,15 @@ public struct UsageBarItem: Sendable, Equatable, Identifiable {
         uncachedLabel: String,
         cachedLabel: String,
         outputLabel: String,
-        cacheHitLabel: String
+        cacheHitLabel: String,
+        turnsShareLabel: String? = nil,
+        rawLabel: String? = nil,
+        billableShareLabel: String? = nil,
+        quotaUnitsLabel: String? = nil,
+        quotaShareLabel: String? = nil,
+        quotaWeightLabel: String? = nil,
+        coordExecLabel: String? = nil,
+        barFraction: Double? = nil
     ) {
         self.id = id
         self.harness = harness
@@ -49,6 +65,14 @@ public struct UsageBarItem: Sendable, Equatable, Identifiable {
         self.cachedLabel = cachedLabel
         self.outputLabel = outputLabel
         self.cacheHitLabel = cacheHitLabel
+        self.turnsShareLabel = turnsShareLabel
+        self.rawLabel = rawLabel
+        self.billableShareLabel = billableShareLabel
+        self.quotaUnitsLabel = quotaUnitsLabel
+        self.quotaShareLabel = quotaShareLabel
+        self.quotaWeightLabel = quotaWeightLabel
+        self.coordExecLabel = coordExecLabel
+        self.barFraction = barFraction
     }
 }
 
@@ -68,6 +92,9 @@ public struct UsageBarCardView: View {
             headerRow
             stackedBar
             detailRow
+            if hasShareStrip {
+                shareStrip
+            }
         }
         .padding(WorkshopTokens.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,6 +110,9 @@ public struct UsageBarCardView: View {
                 .font(WorkshopTokens.Typography.bodyMedium)
                 .foregroundStyle(WorkshopTokens.Surface.textPrimary)
                 .lineLimit(1)
+            if let weight = item.quotaWeightLabel {
+                CompactBadge(weight, tone: weightTone(weight), monospaced: true)
+            }
             Spacer(minLength: WorkshopTokens.Spacing.xs)
             Text(item.primaryLabel)
                 .font(WorkshopTokens.Typography.mono)
@@ -90,11 +120,32 @@ public struct UsageBarCardView: View {
         }
     }
 
+    private func weightTone(_ label: String) -> CompactBadge.Tone {
+        if label == "25x" || label == "15x" { return .warning }
+        if label == "3x" || label == "5x" { return .info }
+        return .neutral
+    }
+
     private var stackedBar: some View {
         GeometryReader { proxy in
-            barRow(totalWidth: max(0, proxy.size.width))
+            if let fraction = item.barFraction {
+                singleBarRow(fraction: fraction, totalWidth: max(0, proxy.size.width))
+            } else {
+                barRow(totalWidth: max(0, proxy.size.width))
+            }
         }
         .frame(height: 8)
+    }
+
+    private func singleBarRow(fraction: Double, totalWidth: CGFloat) -> some View {
+        let clamped = min(max(fraction, 0), 1)
+        let width = clamped > 0 ? min(totalWidth, max(3, totalWidth * CGFloat(clamped))) : 0
+        return HStack(spacing: 0) {
+            segment(width: width, fill: WorkshopTokens.Surface.accent)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 8)
+        .background(WorkshopTokens.Surface.subtle, in: Capsule())
     }
 
     private func barRow(totalWidth: CGFloat) -> some View {
@@ -127,6 +178,39 @@ public struct UsageBarCardView: View {
                 .font(WorkshopTokens.Typography.monoSmall)
                 .foregroundStyle(WorkshopTokens.Surface.textTertiary)
         }
+    }
+
+    private var hasShareStrip: Bool {
+        item.turnsShareLabel != nil || item.quotaShareLabel != nil || item.coordExecLabel != nil
+    }
+
+    private var shareStrip: some View {
+        HStack(spacing: WorkshopTokens.Spacing.sm) {
+            if let turnsShare = item.turnsShareLabel {
+                shareBadge("Turns", turnsShare)
+            }
+            if let raw = item.rawLabel {
+                shareBadge("Raw", raw)
+            }
+            shareBadge("Cache", item.cacheHitLabel)
+            if let billShare = item.billableShareLabel {
+                shareBadge("Billable", billShare)
+            }
+            if let qUnits = item.quotaUnitsLabel, let qShare = item.quotaShareLabel {
+                shareBadge("Quota", "\(qUnits) (\(qShare))")
+            }
+            Spacer(minLength: WorkshopTokens.Spacing.xs)
+            if let split = item.coordExecLabel {
+                CompactBadge(split, tone: .info, monospaced: true)
+            }
+        }
+    }
+
+    private func shareBadge(_ label: String, _ value: String) -> some View {
+        Text("\(label) \(value)")
+            .font(WorkshopTokens.Typography.monoSmall)
+            .foregroundStyle(WorkshopTokens.Surface.textSecondary)
+            .lineLimit(1)
     }
 
     private func legendLabel(_ title: String, value: String, color: Color) -> some View {

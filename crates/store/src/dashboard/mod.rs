@@ -21,22 +21,10 @@ pub(super) fn is_non_leaf(agent: &Agent) -> bool {
 
 pub(super) fn role_of(
     agent: Option<&Agent>,
+    group: Option<&Group>,
     secretary_group_id: Option<GroupId>,
 ) -> (&'static str, &'static str) {
-    let Some(a) = agent else {
-        return ("worker", "Worker");
-    };
-    if a.is_leader() {
-        if secretary_group_id == Some(a.group_id) {
-            ("chief", "Chief")
-        } else {
-            ("leader", "Leader")
-        }
-    } else if is_deputy(a) {
-        ("deputy", "Deputy")
-    } else {
-        ("worker", "Worker")
-    }
+    role_short(classify_role(agent, group, secretary_group_id))
 }
 
 pub(crate) fn duration_ms(start: OffsetDateTime, end: OffsetDateTime) -> u64 {
@@ -93,6 +81,8 @@ fn bucket(
     turn: &Turn,
     usage: &TokenUsage,
     dur: u64,
+    meta: &TurnMeta,
+    bucket_weight: f64,
 ) {
     let entry = map.entry(key.clone()).or_insert_with(|| UsageBucket {
         key,
@@ -108,12 +98,8 @@ fn bucket(
     }
     entry.success_rate = ratio(entry.completed_turns, entry.ended_turns);
     entry.usage.add(usage);
-    entry.billable_tokens = entry.billable_tokens.saturating_add(
-        usage
-            .input
-            .saturating_sub(usage.cached)
-            .saturating_add(usage.output),
-    );
+    entry.billable_tokens = entry.billable_tokens.saturating_add(meta.billable);
+    record_bucket_meta(entry, meta, bucket_weight);
     if matches!(
         turn.state,
         TurnState::Failed
@@ -254,19 +240,28 @@ impl Store {
             .collect();
         let titles: BTreeMap<GroupId, String> =
             groups.iter().map(|g| (g.id, g.title.clone())).collect();
+        let group_map: HashMap<GroupId, &Group> = groups.iter().map(|g| (g.id, g)).collect();
         let agent_map: HashMap<AgentId, &Agent> = agents.iter().map(|a| (a.id, a)).collect();
         let summaries = ops::resolve_summaries(&self.0, group_id, &turns, now)?;
-        let operations = ops::aggregate_operations(&turns, &summaries, &agent_map);
+        let mut operations = ops::aggregate_operations(&turns, &summaries, &agent_map);
         let control = control::aggregate(&self.0, group_id, &turns, &summaries, &agent_map, now)?;
+        let cmd = control::command::aggregate(
+            &self.0,
+            group_id,
+            &groups,
+            &agents,
+            &agent_map,
+            &tasks,
+            &turns,
+            secretary_group_id,
+            cutoff,
+            now,
+        )?;
+        operations.repeated_prefix_alerts_24h = cmd.repeated_prefix_alerts_24h;
+        operations.firing_prefix_alerts = cmd.firing_prefix_alerts;
         let mut total = TokenUsage::default();
-        let mut by_harness = BTreeMap::new();
-        let mut by_model = BTreeMap::new();
-        let mut by_group = BTreeMap::new();
-        let mut by_role = BTreeMap::new();
-        let mut by_tier = BTreeMap::new();
-        let mut by_lane = BTreeMap::new();
-        let mut by_lane_tier = BTreeMap::new();
-        let mut by_provider = BTreeMap::new();
+        let mut maps = UsageMaps::default();
+        let mut breakdown = BreakdownAcc::default();
         let providers = self.list_providers()?;
         let provider_names: HashMap<ProviderId, String> =
             providers.into_iter().map(|p| (p.id, p.name)).collect();
@@ -274,95 +269,98 @@ impl Store {
         let mut total_edits: u64 = 0;
         let mut leader_direct_edits: u64 = 0;
         let mut max_context: u64 = 0;
+        let mut exact_billable: u64 = 0;
+        let mut exact_quota_units: u64 = 0;
+        let mut coord_quota_units: u64 = 0;
+        let mut exec_billable: u64 = 0;
         let mut step_loads: Vec<u64> = Vec::with_capacity(turns.len());
         let mut turns_by_agent: HashMap<AgentId, Vec<&Turn>> = HashMap::new();
         for (turn, summary) in turns.iter().zip(summaries.iter()) {
             turns_by_agent.entry(turn.agent_id).or_default().push(turn);
             let dur = duration_ms(turn.started_at, turn.ended_at.unwrap_or(now));
             let usage = normalized_usage(turn);
+            let agent = agent_map.get(&turn.agent_id).copied();
+            let group = group_map.get(&turn.group_id).copied();
+            let meta = TurnMeta::from_turn(turn, summary, &usage, agent, group, secretary_group_id);
+            exact_billable = exact_billable.saturating_add(meta.billable);
+            exact_quota_units = exact_quota_units.saturating_add(meta.units);
+            if meta.is_coord() {
+                coord_quota_units = coord_quota_units.saturating_add(meta.units);
+            } else {
+                exec_billable = exec_billable.saturating_add(meta.billable);
+            }
+            breakdown.record(&meta, &usage);
             total.add(&usage);
             max_context = max_context.max(turn.usage.context_used);
             step_loads.push(usage.total / summary.total_ops.max(1));
             total_ms = total_ms.saturating_add(dur);
             total_edits = total_edits.saturating_add(summary.edit_ops);
-            let hkey = turn.harness.slug().to_string();
-            bucket(&mut by_harness, hkey.clone(), hkey, turn, &usage, dur);
-            let mkey = format!("{}:{}", turn.harness.slug(), turn.model);
-            bucket(&mut by_model, mkey, turn.model.clone(), turn, &usage, dur);
-            let gkey = turn.group_id.to_string();
-            let glabel = titles
-                .get(&turn.group_id)
-                .cloned()
-                .unwrap_or_else(|| gkey.clone());
-            bucket(&mut by_group, gkey, glabel, turn, &usage, dur);
-            let agent = agent_map.get(&turn.agent_id).copied();
             if agent.is_some_and(is_non_leaf) {
                 leader_direct_edits = leader_direct_edits.saturating_add(summary.edit_ops);
             }
-            let (rkey, rlabel) = role_of(agent, secretary_group_id);
-            bucket(&mut by_role, rkey.into(), rlabel.into(), turn, &usage, dur);
-            let (lkey, llabel) = lane(agent, Some(turn));
-            bucket(&mut by_lane, lkey.into(), llabel.into(), turn, &usage, dur);
-            let Some(a) = agent else { continue };
-            let tier = a.tier;
-            bucket_lane_tier(&mut by_lane_tier, lkey, llabel, tier, turn, &usage, dur);
-            bucket_provider(
-                &mut by_provider,
+            maps.record_turn(
+                turn,
+                &usage,
+                dur,
                 agent,
-                Some(turn),
+                group,
+                &titles,
                 &provider_names,
-                Some((turn, &usage, dur)),
+                secretary_group_id,
+                &meta,
             );
-            let tkey = tier.slug().to_string();
-            let tlabel = tier_label(a.tier).to_string();
-            bucket(&mut by_tier, tkey, tlabel, turn, &usage, dur);
         }
         for task in &tasks {
             let Some(agent) = agent_map.get(&task.assignee_agent_id).copied() else {
                 continue;
             };
             let matched = resolve_task_turn(task, &turns_by_agent, now);
-            let harness = matched.map_or(agent.harness, |t| t.harness);
-            let model = matched.map_or(&agent.model, |t| &t.model);
-            let hkey = harness.slug().to_string();
-            task_at(&mut by_harness, hkey.clone(), hkey, task);
-            let mkey = format!("{}:{}", harness.slug(), model);
-            task_at(&mut by_model, mkey, model.clone(), task);
-            let gkey = task.group_id.to_string();
-            let glabel = titles
-                .get(&task.group_id)
-                .cloned()
-                .unwrap_or_else(|| gkey.clone());
-            task_at(&mut by_group, gkey, glabel, task);
-            let (rkey, rlabel) = role_of(Some(agent), secretary_group_id);
-            task_at(&mut by_role, rkey.into(), rlabel.into(), task);
-            let tkey = agent.tier.slug().to_string();
-            task_at(&mut by_tier, tkey, tier_label(agent.tier).into(), task);
-            let (lkey, llabel) = lane(Some(agent), matched);
-            task_at(&mut by_lane, lkey.into(), llabel.into(), task);
-            let ltkey = format!("{lkey}:{}", agent.tier.slug());
-            task_at(
-                &mut by_lane_tier,
-                ltkey,
-                format!("{llabel} · {}", tier_label(agent.tier)),
+            let group = group_map.get(&agent.group_id).copied();
+            maps.record_task(
                 task,
+                agent,
+                group,
+                matched,
+                &titles,
+                &provider_names,
+                secretary_group_id,
             );
-            if let Some(pkey) = provider_key(Some(agent), matched) {
-                let plabel = provider_label(Some(agent), &pkey, &provider_names);
-                task_at(&mut by_provider, pkey, plabel, task);
-            }
         }
-        let mut tiers: Vec<UsageBucket> = by_tier.into_values().collect();
+        let mut by_harness: Vec<UsageBucket> = maps.harness.into_values().collect();
+        let mut by_model = sort_buckets(maps.model);
+        let mut by_group = sort_buckets(maps.group);
+        let mut by_role: Vec<UsageBucket> = maps.role.into_values().collect();
+        let mut tiers: Vec<UsageBucket> = maps.tier.into_values().collect();
         tiers.sort_by_key(|b| tier_order(&b.key));
-        let mut lanes: Vec<UsageBucket> = by_lane.into_values().collect();
+        let mut lanes: Vec<UsageBucket> = maps.lane.into_values().collect();
         lanes.sort_by_key(|bucket| if bucket.key == "subscription" { 0 } else { 1 });
-        let mut lane_tiers: Vec<UsageBucket> = by_lane_tier.into_values().collect();
+        let mut lane_tiers: Vec<UsageBucket> = maps.lane_tier.into_values().collect();
         lane_tiers.sort_by_key(lane_sort_key);
+        let mut by_provider: Vec<UsageBucket> = maps.provider.into_values().collect();
+        for list in [
+            &mut by_harness,
+            &mut by_model,
+            &mut by_group,
+            &mut by_role,
+            &mut tiers,
+            &mut lanes,
+            &mut lane_tiers,
+            &mut by_provider,
+        ] {
+            finalize_buckets(list);
+        }
         let turn_count = turns.len() as u64;
         let settled_count = tasks
             .iter()
             .filter(|t| t.status == TaskStatus::Settled)
             .count() as u64;
+        let verified_count = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Verified)
+            .count() as u64;
+        let exec_tokens_per_completed_task = exec_billable
+            .checked_div(settled_count.saturating_add(verified_count))
+            .unwrap_or(0);
         let par = cycle::parallelism(&turns, total_ms, now);
         let cyc = cycle::task_cycles(&self.0, group_id, &tasks)?;
         let inbox_timeouts = self.count_inbox_timeouts(group_id, cutoff)?;
@@ -381,6 +379,7 @@ impl Store {
             fleet: fleet::fleet(
                 &groups,
                 &agents,
+                &group_map,
                 &agent_map,
                 &turns,
                 &summaries,
@@ -392,19 +391,21 @@ impl Store {
                 cache_hit_rate: ratio(total.cached.min(total.input), total.input),
                 total: total.clone(),
                 turns: turn_count,
-                by_harness: by_harness.into_values().collect(),
-                by_model: sort_buckets(by_model),
-                by_group: sort_buckets(by_group),
-                by_role: by_role.into_values().collect(),
+                by_harness,
+                by_model,
+                by_group,
+                by_role,
                 by_tier: tiers,
                 by_lane: lanes,
                 by_lane_tier: lane_tiers,
-                by_provider: by_provider.into_values().collect(),
+                by_provider,
                 avg_tokens_per_step: total.total.checked_div(operations.total_ops).unwrap_or(0),
                 uncached_input,
-                billable_tokens: uncached_input.saturating_add(total.output),
+                billable_tokens: exact_billable,
+                exact_quota_units,
                 max_context_tokens: max_context,
                 p90_tokens_per_step: percentile90(&mut step_loads),
+                breakdown: breakdown.finish(),
             },
             efficiency: EfficiencyMetrics {
                 avg_turn_ms: total_ms.checked_div(turn_count).unwrap_or(0),
@@ -420,6 +421,8 @@ impl Store {
                 leader_direct_edits,
                 total_edits,
                 leader_edit_ratio: ratio(leader_direct_edits, total_edits),
+                coordination_quota_share: ratio(coord_quota_units, exact_quota_units),
+                exec_tokens_per_completed_task,
             },
             quality: fleet::quality(&tasks, &turns, total_ms, now),
             operations,
@@ -430,6 +433,7 @@ impl Store {
             canary_comparison,
             tier_overprovisioning_alerts,
             stalled_groups,
+            command: cmd.command,
         })
     }
 }

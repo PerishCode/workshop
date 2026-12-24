@@ -136,6 +136,6 @@ function selecttab(next: string) {
   {:else if activetab === "governance"}
     <Governance {store} {data} {dashboard} {opengroup} {openharnesses} {opentemplates} />
   {:else}
-    <Overview {store} {data} {dashboard} {window} {opengroup} {openchannels} opentab={selecttab} />
+    <Overview {store} {data} {dashboard} {window} {opengroup} {openagent} {openchannels} opentab={selecttab} />
   {/if}
 </Pane>

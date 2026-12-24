@@ -434,7 +434,7 @@ it("switches Global Dashboard 4-tab lazy IA, persists tabs, and mounts each pane
   const overview = render(Dashboard, {
     props: { store, data: store.data, dashboard: richdash, tab: "overview", openchannels: vi.fn(), refresh: vi.fn() },
   }).body;
-  for (const label of "Overview|Telemetry|Operations|Governance|Bots &amp; Channels|Open Channels|Key Decisions Radar|Self-Scheduled Wake Alarms|Friction &amp; Anomaly Callouts".split(
+  for (const label of "Overview|Telemetry|Operations|Governance|Bots &amp; Channels|Open Channels|Key Decisions Radar|Self-Scheduled Wake Alarms".split(
     "|",
   )) {
     expect(overview).toContain(label);

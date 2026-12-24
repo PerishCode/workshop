@@ -210,9 +210,25 @@ fn sanitize_excerpt(body: &str) -> String {
     }
 }
 
+pub(super) fn is_working(agent: &Agent) -> bool {
+    matches!(
+        agent.turn_state,
+        TurnState::Accepted | TurnState::Started | TurnState::Streaming
+    )
+}
+
+fn is_error(agent: &Agent) -> bool {
+    matches!(
+        agent.turn_state,
+        TurnState::Failed | TurnState::Limited | TurnState::Auth
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fleet(
     groups: &[Group],
     agents: &[Agent],
+    group_map: &HashMap<GroupId, &Group>,
     agent_map: &HashMap<AgentId, &Agent>,
     turns: &[Turn],
     summaries: &[TurnOpsSummary],
@@ -226,24 +242,13 @@ pub(super) fn fleet(
         .count();
     let active: Vec<&Agent> = agents.iter().filter(|a| a.retired_at.is_none()).collect();
     let live_leases = active.iter().filter(|a| a.active_lease.is_some()).count();
-    let streaming_agents = active
+    let streaming_agents = active.iter().filter(|a| is_working(a)).count();
+    let error_agents = active.iter().filter(|a| is_error(a)).count();
+    let working_agents = streaming_agents as u64;
+    let idle_agents = active
         .iter()
-        .filter(|a| {
-            matches!(
-                a.turn_state,
-                TurnState::Accepted | TurnState::Started | TurnState::Streaming
-            )
-        })
-        .count();
-    let error_agents = active
-        .iter()
-        .filter(|a| {
-            matches!(
-                a.turn_state,
-                TurnState::Failed | TurnState::Limited | TurnState::Auth
-            )
-        })
-        .count();
+        .filter(|a| a.active_lease.is_some() && !is_working(a) && !is_error(a))
+        .count() as u64;
     let mut stalled_turns: Vec<StalledTurn> = turns
         .iter()
         .zip(summaries.iter())
@@ -257,7 +262,8 @@ pub(super) fn fleet(
             let agent_name = agent
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| t.agent_id.to_string());
-            let role = super::role_of(agent.copied(), secretary_group_id).0;
+            let group = group_map.get(&t.group_id).copied();
+            let role = super::role_of(agent.copied(), group, secretary_group_id).0;
             Some(StalledTurn {
                 turn_id: t.id,
                 group_id: t.group_id,
@@ -283,6 +289,8 @@ pub(super) fn fleet(
         live_leases,
         active_agents: active.len(),
         retired_agents: agents.len() - active.len(),
+        working_agents,
+        idle_agents,
         inbox_timeouts,
         stalled_turns,
     }
@@ -299,6 +307,27 @@ pub(super) fn quality(
         .filter(|t| t.status == TaskStatus::Settled)
         .collect();
     let open_tasks = tasks.iter().filter(|t| t.status.is_open_work()).count();
+    let active_open_tasks = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Open)
+        .count() as u64;
+    let awaiting_review_tasks = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Submitted)
+        .count() as u64;
+    let verified_tasks = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Verified)
+        .count() as u64;
+    let rejected_tasks = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Rejected)
+        .count() as u64;
+    let cancelled_tasks = tasks
+        .iter()
+        .filter(|t| t.status == TaskStatus::Cancelled)
+        .count() as u64;
+    let terminal_den = settled.len() as u64 + rejected_tasks + cancelled_tasks;
     let first_pass = settled.iter().filter(|t| t.repair_count == 0).count() as u64;
     let total_repairs: u64 = tasks.iter().map(|t| t.repair_count as u64).sum();
     let mut failed_turns: u64 = 0;
@@ -334,6 +363,12 @@ pub(super) fn quality(
         total_tasks: tasks.len(),
         open_tasks,
         settled_tasks: settled.len(),
+        active_open_tasks,
+        awaiting_review_tasks,
+        verified_tasks,
+        rejected_tasks,
+        cancelled_tasks,
+        terminal_settlement_rate: ratio(settled.len() as u64, terminal_den),
         first_pass_rate: ratio(first_pass, settled.len() as u64),
         total_repairs,
         failed_turns,

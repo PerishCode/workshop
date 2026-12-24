@@ -1,3 +1,7 @@
+pub(super) mod command;
+#[cfg(test)]
+mod tests;
+
 use crate::dashboard::{duration_ms, ops, ratio};
 use crate::store::Result;
 use rusqlite::{Connection, params};

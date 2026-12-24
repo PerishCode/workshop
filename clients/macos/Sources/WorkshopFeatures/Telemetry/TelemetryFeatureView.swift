@@ -20,7 +20,10 @@ public struct TelemetryFeatureView: View {
                 trailingCaptionBanner(caption)
             }
             summaryRow
+            additiveMetrics
+            coordExecSection
             usageSection
+            coordOriginSection
         }
         .padding(WorkshopTokens.Spacing.xl)
         .frame(maxWidth: 960, alignment: .leading)
@@ -114,7 +117,15 @@ public struct TelemetryFeatureView: View {
             metricTile("All Tokens", TelemetryMath.formatTokens(total))
             metricTile("Cache Hit", TelemetryMath.formatPercent(hitRate))
             metricTile("Turns", String(turns))
+            metricTile("Quota Units", TelemetryMath.formatQuotaUnits(usage.map(TelemetryMath.totalQuotaUnits) ?? 0))
         }
+    }
+
+    private var additiveMetrics: some View {
+        TelemetryMetricBadgesView(
+            dashboard: container.telemetry.dashboard,
+            split: container.telemetry.coordExecSplit
+        )
     }
 
     private func metricTile(_ label: String, _ value: String) -> some View {
@@ -136,10 +147,22 @@ public struct TelemetryFeatureView: View {
         )
     }
 
+    private var coordExecSection: some View {
+        CoordExecSplitCardView(item: TelemetryPresentation.coordExecItem(container.telemetry.coordExecSplit))
+            .accessibilityIdentifier("telemetry.coordExecSplit")
+            .uiAnchor(id: "telemetry.coordExecSplit", role: "group", label: "Coordination vs Execution split")
+    }
+
+    private var coordOriginSection: some View {
+        CoordOriginCardView(items: container.telemetry.originRelayRows.map(TelemetryPresentation.originItem))
+            .accessibilityIdentifier("telemetry.coordOrigin")
+            .uiAnchor(id: "telemetry.coordOrigin", role: "group", label: "Coordination trigger origins")
+    }
+
     private var usageSection: some View {
         VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.md) {
             usageHeader
-            tokenModeToggle
+            metricModeToggle
             usageContent
         }
     }
@@ -162,18 +185,19 @@ public struct TelemetryFeatureView: View {
         }
     }
 
-    private var tokenModeToggle: some View {
-        Picker("Token mode", selection: tokenModeBinding) {
-            ForEach(TokenDisplayMode.allCases) { Text($0.label).tag($0) }
+    private var metricModeToggle: some View {
+        Picker("Model metric", selection: modelMetricBinding) {
+            ForEach(ModelMetricMode.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(maxWidth: 420)
+        .frame(maxWidth: 520)
+        .accessibilityIdentifier("telemetry.modelMetricPicker")
         .uiAnchor(
-            id: "telemetry.tokenMode",
+            id: "telemetry.modelMetricPicker",
             role: "switcher",
-            label: "Token display mode",
-            onAction: { action, value in handleTokenModeAction(action: action, value: value) }
+            label: "Model metric switcher",
+            onAction: { action, value in handleModelMetricAction(action: action, value: value) }
         )
     }
 
@@ -207,25 +231,33 @@ public struct TelemetryFeatureView: View {
 
     private var usageRows: some View {
         let rows = container.telemetry.modelRows
-        let isBillable = container.telemetry.tokenMode == .billable
+        let metric = container.telemetry.modelMetric
+        let isBillable = metric != .raw
         let maxValue = rows.map { isBillable ? $0.billable : $0.total }.max() ?? 1
+        let maxQuota = rows.map(\.weightedQuotaUnits).max() ?? 1
+        let maxTurns = rows.map(\.turns).max() ?? 1
         return VStack(spacing: WorkshopTokens.Spacing.sm) {
-            ForEach(rows) { rowView($0, maxValue: maxValue, isBillable: isBillable) }
+            ForEach(rows) {
+                rowView($0, metric: metric, maxValue: maxValue, maxQuota: maxQuota, maxTurns: maxTurns)
+            }
         }
     }
 
-    private func rowView(_ row: ModelUsageRow, maxValue: Int64, isBillable: Bool) -> some View {
-        UsageBarCardView(
-            item: TelemetryPresentation.usageItem(row, isBillable: isBillable),
-            maxValue: maxValue,
-            isBillableMode: isBillable
-        )
+    private func rowView(
+        _ row: ModelUsageRow,
+        metric: ModelMetricMode,
+        maxValue: Int64,
+        maxQuota: Double,
+        maxTurns: Int64
+    ) -> some View {
+        let item = TelemetryPresentation.usageItem(row, metric: metric, maxQuotaUnits: maxQuota, maxTurns: maxTurns)
+        return UsageBarCardView(item: item, maxValue: maxValue, isBillableMode: metric != .raw)
     }
 
-    private var tokenModeBinding: Binding<TokenDisplayMode> {
+    private var modelMetricBinding: Binding<ModelMetricMode> {
         Binding(
-            get: { container.telemetry.tokenMode },
-            set: { container.telemetry.selectTokenMode($0) }
+            get: { container.telemetry.modelMetric },
+            set: { container.telemetry.selectModelMetric($0) }
         )
     }
 
@@ -235,12 +267,12 @@ public struct TelemetryFeatureView: View {
         return true
     }
 
-    private func handleTokenModeAction(action: String, value: String?) -> Bool {
+    private func handleModelMetricAction(action: String, value: String?) -> Bool {
         guard
-            let next = TelemetryPresentation.nextTokenMode(
-                action: action, value: value, current: container.telemetry.tokenMode)
+            let next = TelemetryPresentation.nextModelMetric(
+                action: action, value: value, current: container.telemetry.modelMetric)
         else { return false }
-        container.telemetry.selectTokenMode(next)
+        container.telemetry.selectModelMetric(next)
         return true
     }
 

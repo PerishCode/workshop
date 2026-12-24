@@ -4,17 +4,10 @@ import type { Dashboard, Quotasnapshot, Dashboardwindow } from "@workshop/client
 import { Empty, Grid, Line, Meter, Segment, Stack, Tag, Text } from "@workshop/components";
 import { duration, percent, tokens } from "../lib/format";
 import Trackmix from "../views/group/Trackmix.svelte";
+import Fleetstrip from "./sub/Fleetstrip.svelte";
+import Breakdown from "./sub/Breakdown.svelte";
 import { rolemeter, rolename, roletone, sortroles } from "../views/group/sub/metrics";
-import {
-  costmodes,
-  costusage,
-  formatcost,
-  harnesscost,
-  quotalegend,
-  quotaratio,
-  quotavalue,
-  type Costmode,
-} from "./quota";
+import { costmodes, costusage, formatcost, harnesscost, quotalegend, quotaratio, type Costmode } from "./quota";
 import {
   efficiencyoption,
   groupoption,
@@ -32,6 +25,21 @@ import {
 } from "../views/group/charts";
 import { quotavelocity } from "./quota";
 import { trailingcaption } from "../window/kpi";
+import {
+  billable,
+  cachepct,
+  metricmodes,
+  metricvalue,
+  originrows,
+  quotaunits,
+  effectiveweight,
+  exactquota,
+  relaypct,
+  rolesplit,
+  share,
+  usagebreakdown,
+  type Metricmode,
+} from "./telemetry";
 
 let {
   dashboard,
@@ -54,6 +62,7 @@ let {
 } = $props();
 
 let billing = $state<Billingmode>("billable");
+let metric = $state<Metricmode>("billable");
 
 let active = $derived(hasusage(dashboard));
 let quota = $derived(mode === "quota");
@@ -61,9 +70,7 @@ let ratio = $derived(quota ? quotaratio(dashboard) : 1);
 let total = $derived(costusage(dashboard, mode));
 let tokentag = $derived(formatcost(total.total, mode) + " · " + percent(dashboard.usage.cache_hit_rate) + " cache");
 let pertask = $derived(
-  quota
-    ? quotavalue(dashboard.efficiency.tokens_per_settled_task, ratio)
-    : dashboard.efficiency.tokens_per_settled_task,
+  quota ? dashboard.efficiency.tokens_per_settled_task * ratio : dashboard.efficiency.tokens_per_settled_task,
 );
 let spendtag = $derived(dashboard.usage.turns + " turns · " + formatcost(pertask, mode) + "/task");
 let streaktag = $derived((dashboard.operations?.total_ops ?? 0) + " ops");
@@ -78,13 +85,27 @@ let hasquality = $derived(dashboard.usage.by_harness.length > 0 || dashboard.qua
 let hasgroups = $derived(dashboard.usage.by_group.length > 0);
 let haseff = $derived(dashboard.usage.turns > 0 || dashboard.efficiency.total_active_ms > 0);
 let hasmetrics = $derived(Boolean(dashboard.usage.turns || dashboard.fleet.total_groups));
-let byrole = $derived(sortroles(dashboard.usage.by_role ?? []));
+let byrole = $derived(sortroles(usagebreakdown(dashboard.usage).roles));
+let split = $derived(rolesplit(dashboard));
+let splititems = $derived(
+  split
+    ? [
+        { label: "Turns", values: split.turns },
+        { label: "Billable Tokens", values: split.billable },
+        { label: "Est. Quota Units", values: split.quota },
+      ]
+    : [],
+);
+let origins = $derived(originrows(dashboard));
+let modelrows = $derived(dashboard.usage.by_model.length ? dashboard.usage.by_model : dashboard.usage.by_harness);
+let modeltotal = $derived(modelrows.reduce((sum, row) => sum + metricvalue(row, metric), 0));
+let modelbillable = $derived(modelrows.reduce((sum, row) => sum + billable(row), 0));
+let modelquota = $derived(modelrows.reduce((sum, row) => sum + quotaunits(row), 0));
+let origintotal = $derived(origins.reduce((sum, row) => sum + billable(row), 0));
 type Harnessrow = ReturnType<typeof harnessrows>[number];
-let rolecost = (value: number) => (quota ? quotavalue(value, ratio) : value);
 let costfmt = (value: number) => formatcost(value, mode);
-let maxrole = $derived(Math.max(1, ...byrole.map((row) => rolecost(row.usage.total))));
+let maxrole = $derived(Math.max(1, ...byrole.map((row) => (quota ? quotaunits(row) : row.usage.total))));
 let roletag = $derived(byrole.length + " roles");
-let mixnote = $derived("~" + ratio.toFixed(1) + "x fleet mix");
 let velocity = $derived(quotavelocity(quotaSnapshot, quotaHistory));
 let velocitylabel = $derived(
   velocity?.burn
@@ -92,6 +113,11 @@ let velocitylabel = $derived(
     : "Velocity unavailable",
 );
 let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% remaining` : "Quota unavailable");
+let prefixlabel = $derived(`Prefix alerts 24h ${dashboard.operations?.repeated_prefix_alerts_24h ?? 0}`);
+let firinglabel = $derived(`Firing ${dashboard.operations?.firing_prefix_alerts ?? 0}`);
+let billablelabel = $derived(
+  `Billable ${percent(share(dashboard.usage.billable_tokens ?? dashboard.usage.total.input - dashboard.usage.total.cached + dashboard.usage.total.output, dashboard.usage.total.total))}`,
+);
 </script>
 
 {#snippet streakhighlights()}
@@ -119,6 +145,13 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
     <Tag tone={(dashboard.quality.wasted_tokens ?? 0) ? "warn" : "neutral"}>
       Wasted {tokens(dashboard.quality.wasted_tokens ?? 0)}
     </Tag>
+    <Tag tone="accent">Harness {percent(dashboard.quality.first_pass_rate)} completion</Tag>
+    <Tag tone="ok"
+      >Terminal {percent(dashboard.quality.terminal_settlement_rate ?? dashboard.quality.first_pass_rate)}</Tag
+    >
+    <Tag tone="warn"
+      >Review backlog {(dashboard.quality.awaiting_review_tasks ?? 0) + (dashboard.quality.verified_tasks ?? 0)}</Tag
+    >
   </Line>
 {/snippet}
 
@@ -126,6 +159,9 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   <Line flow="fold" gap="0.3rem">
     <Tag>Active {duration(dashboard.efficiency.total_active_ms)}</Tag>
     <Tag tone="accent">{tokens(dashboard.efficiency.tokens_per_settled_task)} / settled</Tag>
+    <Tag>Coord Tax {percent(dashboard.efficiency.coordination_quota_share ?? 0)}</Tag>
+    <Tag>Exec / Completed {tokens(dashboard.efficiency.exec_tokens_per_completed_task ?? 0)}</Tag>
+    <Tag>Cache {percent(dashboard.usage.cache_hit_rate)}</Tag>
     <Tag>{dashboard.quality.total_repairs} repairs</Tag>
   </Line>
 {/snippet}
@@ -146,6 +182,10 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
         emptytext="No operation streaks recorded yet"
       />
       {@render streakhighlights()}
+      <Line flow="fold" gap="0.3rem">
+        <Tag tone={(dashboard.operations?.repeated_prefix_alerts_24h ?? 0) > 0 ? "warn" : "neutral"}>{prefixlabel}</Tag>
+        <Tag tone={(dashboard.operations?.firing_prefix_alerts ?? 0) > 0 ? "danger" : "neutral"}>{firinglabel}</Tag>
+      </Line>
     </Stack>
   </Panel>
 {/snippet}
@@ -174,9 +214,7 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   <Panel
     span={6}
     title="Usage by Group"
-    subtitle={quota
-      ? "Est. quota units across workspaces (" + mixnote + ")"
-      : "Token consumption across active workspaces"}
+    subtitle={quota ? "Exact per-turn weighted quota units" : "Token consumption across active workspaces"}
     badge={grouptag}
   >
     <Chart
@@ -212,7 +250,9 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   <Panel
     span={4}
     title="Token Usage Mix"
-    subtitle={quota ? "Weighted mix · " + quotalegend : "Deduplicated input, cached and output tokens"}
+    subtitle={quota
+      ? "Billable (Uncached + Output) · Cache Hit % · Exact total QU"
+      : "Deduplicated input, cached and output tokens"}
     badge={tokentag}
     tone="accent"
   >
@@ -222,6 +262,13 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
       empty={!active}
       emptytext="No token usage recorded yet"
     />
+    <Line flow="fold" gap="0.3rem">
+      <Tag>{billablelabel}</Tag>
+      <Tag>Cache Hit {percent(dashboard.usage.cache_hit_rate)}</Tag>
+      {#if quota}
+        <Tag tone="accent">Exact QU {tokens(exactquota(dashboard.usage))}u</Tag>
+      {/if}
+    </Line>
   </Panel>
 {/snippet}
 
@@ -260,18 +307,19 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   <Panel
     span={8}
     title="Usage by Harness & Model"
-    subtitle={quota ? "Est. quota units · " + quotalegend : "Spend and turns across models and harnesses"}
+    subtitle={quota ? "Exact quota units · " + quotalegend : "Spend and turns across models and harnesses"}
     badge={spendtag}
     tone="ok"
     actions={billingtoggle}
   >
     <Stack gap="0.45rem">
+      <Segment label="Model metric" options={[...metricmodes]} bind:value={metric} />
       <Line flow="fold" gap="0.35rem">
         <Tag tone={velocity?.burn ? "warn" : "neutral"}>{velocitylabel}</Tag>
         <Tag tone={velocity && velocity.remaining < 25 ? "danger" : "accent"}>{remaininglabel}</Tag>
       </Line>
       <Chart
-        option={spendoption(dashboard, mode, billing)}
+        option={spendoption(dashboard, mode, billing, metric)}
         height="14rem"
         empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
         emptytext="No harness or model turns recorded yet"
@@ -284,11 +332,45 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
       {:else if quota}
         <Text kind="muted">Formula: tokens × weight · {quotalegend}</Text>
       {/if}
+      {#if modelrows.length}
+        {@render modelitems()}
+      {/if}
     </Stack>
   </Panel>
 {/snippet}
 
+{#snippet modelitems()}
+  <Stack gap="0.25rem">
+    {#each modelrows as row (row.key)}
+      {@render modelitem(row)}
+    {/each}
+  </Stack>
+{/snippet}
+
+{#snippet modelitem(row: (typeof modelrows)[number])}
+  {@const value = metricvalue(row, metric)}
+  {@const coord = row.coord_turns ?? 0}
+  {@const exec = row.exec_turns ?? 0}
+  <Line flow="fold" justify="space-between" gap="0.3rem">
+    <Text>{row.label}</Text>
+    <Line flow="fold" gap="0.25rem">
+      <Tag>{percent(share(value, modeltotal))}</Tag>
+      <Tag>Raw {tokens(row.usage.total)}</Tag>
+      <Tag>Cache {percent(cachepct(row) / 100)}</Tag>
+      <Tag>Billable {percent(share(billable(row), modelbillable))}</Tag>
+      <Tag>Quota {percent(share(quotaunits(row), modelquota))}</Tag>
+      {#if coord + exec > 0}
+        <Tag>C {percent(share(coord, coord + exec))} / E {percent(share(exec, coord + exec))}</Tag>
+      {/if}
+    </Line>
+  </Line>
+{/snippet}
+
 {#snippet roleitem(row: (typeof byrole)[number])}
+  {@const value = quota ? quotaunits(row) : row.usage.total}
+  {@const totalturns = dashboard.usage.turns}
+  {@const totalphysical = dashboard.usage.total.input - dashboard.usage.total.cached + dashboard.usage.total.output}
+  {@const totalquota = byrole.reduce((sum, item) => sum + quotaunits(item), 0)}
   <Stack gap="0.2rem">
     <Line flow="fold" justify="space-between" gap="0.35rem">
       <Tag tone={roletone(row.key)}>{rolename(row)}</Tag>
@@ -296,11 +378,20 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
     </Line>
     <Meter
       label={rolename(row) + " · " + duration(row.duration_ms)}
-      value={rolecost(row.usage.total)}
+      {value}
       max={maxrole}
       format={costfmt}
       tone={rolemeter(row.key)}
     />
+    <Line flow="fold" gap="0.25rem">
+      <Tag>Turns {percent(share(row.turns, totalturns))}</Tag>
+      <Tag>Physical {percent(share(billable(row), totalphysical))}</Tag>
+      <Tag>Exact QU {percent(share(quotaunits(row), totalquota))}</Tag>
+      <Tag>Cache {percent(cachepct(row) / 100)}</Tag>
+      {#if quota}
+        <Tag tone="accent">{effectiveweight(row).toFixed(1)}x</Tag>
+      {/if}
+    </Line>
   </Stack>
 {/snippet}
 
@@ -308,7 +399,7 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   <Panel
     span={12}
     title="Usage by Role"
-    subtitle={quota ? "Est. quota units by role (" + mixnote + ")" : "Chief, Deputy, Leader and Worker attribution"}
+    subtitle={quota ? "Exact weighted quota units by role" : "Chief, Deputy, Leader and Worker attribution"}
     badge={roletag}
   >
     <Grid columns={Math.min(4, Math.max(1, byrole.length))}>
@@ -319,6 +410,7 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
   </Panel>
 {/snippet}
 
+<Fleetstrip {dashboard} {window} />
 {#if hasmetrics}
   <Stack gap="0.9rem">
     <Dashgrid>
@@ -333,6 +425,7 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
       {#if byrole.length > 0}
         {@render rolepanel()}
       {/if}
+      <Breakdown {dashboard} />
     </Dashgrid>
     <Trackmix {dashboard} {opengroup} {openagent} />
   </Stack>

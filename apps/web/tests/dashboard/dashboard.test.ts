@@ -196,12 +196,10 @@ it("renders active fleet, governance cards, friction alerts, and operation strea
     props: { data: rich, dashboard: dash, tab: "overview", refresh: vi.fn() },
   }).body;
   for (const label of [
-    "2 live",
-    "1 retired",
-    "2 friction",
+    "Internal Alerts &amp; Deputy Triage",
+    "All clear · 0 firing alerts",
     "1 inbox timeouts",
     "stalled",
-    "Friction &amp; Anomaly Callouts",
     "Secretary Desk",
     "Key Decisions Radar",
     "Self-Scheduled Wake Alarms",
@@ -321,7 +319,7 @@ it("renders the dashboard scope picker inline without a stacked label", () => {
 });
 
 it("hides the left rail on the global dashboard surface", () => {
-  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../../src/App.svelte", import.meta.url), "utf8");
   expect(app).toContain('rail={surface === "dashboard" ? undefined : rail}');
   expect(app).toContain("{#snippet rail()}");
 });

@@ -7,6 +7,7 @@ public final class TelemetryStore {
 
     public var window: TelemetryWindow = .hours6
     public var tokenMode: TokenDisplayMode = .billable
+    public var modelMetric: ModelMetricMode = .quota
     public private(set) var dashboard: DashboardRecord?
     public private(set) var quota: QuotaSnapshotRecord?
     public private(set) var quotaSweetspot: QuotaSweetspotRecord?
@@ -21,7 +22,17 @@ public final class TelemetryStore {
 
     public var modelRows: [ModelUsageRow] {
         guard let usage = dashboard?.usage else { return [] }
-        return TelemetryMath.modelRows(from: usage, mode: tokenMode)
+        return TelemetryMath.modelRows(from: usage, metric: modelMetric)
+    }
+
+    public var coordExecSplit: CoordExecSplitSummary {
+        guard let usage = dashboard?.usage else { return CoordExecSplitSummary() }
+        return TelemetryMath.coordExecSplit(from: usage)
+    }
+
+    public var originRelayRows: [OriginRelayRow] {
+        guard let usage = dashboard?.usage else { return [] }
+        return TelemetryMath.originRelayRows(from: usage)
     }
 
     public var quotaVelocities: [QuotaVelocitySummary] {
@@ -35,6 +46,12 @@ public final class TelemetryStore {
 
     public func selectTokenMode(_ next: TokenDisplayMode) {
         tokenMode = next
+        modelMetric = next == .billable ? .billable : .raw
+    }
+
+    public func selectModelMetric(_ next: ModelMetricMode) {
+        modelMetric = next
+        tokenMode = next == .raw ? .all : .billable
     }
 
     public func loadIfNeeded() async {

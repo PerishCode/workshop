@@ -9,7 +9,15 @@ import {
   weighttag,
   type Costmode,
 } from "../../dashboard/quota";
+import { billable, effectiveweight, exactquota, quotaunits, share } from "../../dashboard/telemetry";
 import { duration, percent, tokens } from "../../lib/format";
+import { metricvalue, type Metricmode } from "../../dashboard/telemetry";
+
+function metricname(metric: Metricmode): string {
+  if (metric === "quota") return "Est. Quota Units";
+  if (metric === "turns") return "Turns";
+  return "Raw Tokens";
+}
 
 export function hasusage(dash: Dashboard): boolean {
   return dash.usage.turns > 0 || dash.usage.total.total > 0;
@@ -21,13 +29,14 @@ function uncached(usage: { input: number; cached: number }): number {
 
 export function tokenoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
   const usage = costusage(dash, mode);
+  const total = mode === "quota" ? exactquota(dash.usage) : usage.total;
   return donutoption({
     items: [
       { name: "Uncached", value: uncached(usage), tone: "accent" },
       { name: "Cached", value: usage.cached, tone: "ok" },
       { name: "Output", value: usage.output, tone: "warn" },
     ],
-    total: formatcost(usage.total, mode),
+    total: formatcost(total, mode),
     caption: mode === "quota" ? "est. quota units" : "total tokens",
     unit: mode === "quota" ? "count" : "tokens",
     legend: true,
@@ -78,6 +87,16 @@ function bucketmeta(rows: Bucket[], prefix = ""): string[] {
   return rows.map((row) => `${prefix}${row.turns} turns · ${duration(row.duration_ms)}`);
 }
 
+function weightedparts(row: Bucket): { input: number; cached: number; output: number } {
+  const physical = billable(row);
+  const scale = physical > 0 ? quotaunits(row) / physical : effectiveweight(row);
+  return {
+    input: uncached(row.usage) * scale,
+    cached: row.usage.cached * scale,
+    output: row.usage.output * scale,
+  };
+}
+
 function modelmeta(rows: Bucket[], mode: Costmode): string[] {
   return rows.map((row) => {
     const sep = row.key.indexOf(":");
@@ -109,10 +128,25 @@ function tooltipmeta(dash: Dashboard, rows: Bucket[]): string[] {
   });
 }
 
-export function spendoption(dash: Dashboard, mode: Costmode = "tokens", billing: Billingmode = "billable"): Option {
+export function spendoption(
+  dash: Dashboard,
+  mode: Costmode = "tokens",
+  billing: Billingmode = "billable",
+  metric?: Metricmode,
+): Option {
   const picked = spendrows(dash);
-  const rows = mode === "quota" ? sortweighted(picked) : picked;
+  const rows = metric === "quota" || (!metric && mode === "quota") ? sortweighted(picked) : picked;
   const meta = modelmeta(rows, mode);
+  if (metric === "quota" || metric === "turns" || metric === "raw") {
+    return baroption({
+      categories: rows.map((row) => row.label),
+      horizontal: true,
+      stacked: false,
+      unit: metric === "quota" || metric === "turns" ? "count" : "tokens",
+      legend: false,
+      series: [{ name: metricname(metric), data: rows.map((row) => metricvalue(row, metric)), tone: "accent", meta }],
+    });
+  }
   const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, bucketweight(row)) : row.usage));
   const details = tooltipmeta(dash, rows);
   return baroption({
@@ -138,10 +172,20 @@ export function spendoption(dash: Dashboard, mode: Costmode = "tokens", billing:
 
 export function groupoption(dash: Dashboard, mode: Costmode = "tokens"): Option {
   const rows = bucketrows(dash.usage.by_group);
-  const ratio = mode === "quota" ? quotaratio(dash) : 1;
-  const prefix = mode === "quota" ? `est. ~${ratio.toFixed(1)}x mix · ` : "";
-  const meta = bucketmeta(rows, prefix);
-  const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, ratio) : row.usage));
+  const physicaltotal = Math.max(0, dash.usage.total.input - dash.usage.total.cached) + dash.usage.total.output;
+  const meta = rows.map((row) => {
+    const turns = share(row.turns, dash.usage.turns);
+    const physical = share(billable(row), physicaltotal);
+    const exact = share(
+      quotaunits(row),
+      rows.reduce((sum, item) => sum + quotaunits(item), 0),
+    );
+    const weight = effectiveweight(row).toFixed(1);
+    return mode === "quota"
+      ? `${row.turns} turns · Turns ${turns.toFixed(1)}% · Physical ${physical.toFixed(1)}% · Exact QU ${exact.toFixed(1)}% · ${weight}x`
+      : bucketmeta([row])[0];
+  });
+  const usages = rows.map((row) => (mode === "quota" ? weightedparts(row) : row.usage));
   return baroption({
     categories: rows.map((row) => row.label),
     horizontal: true,
@@ -149,7 +193,7 @@ export function groupoption(dash: Dashboard, mode: Costmode = "tokens"): Option 
     unit: mode === "quota" ? "count" : "tokens",
     legend: true,
     series: [
-      { name: "Uncached", data: usages.map((row) => uncached(row)), tone: "accent", meta },
+      { name: "Uncached", data: usages.map((row) => row.input), tone: "accent", meta },
       { name: "Cached", data: usages.map((row) => row.cached), tone: "ok", meta },
       { name: "Output", data: usages.map((row) => row.output), tone: "warn", meta },
     ],

@@ -4,7 +4,36 @@ import WorkshopUI
 
 enum TelemetryPresentation {
     static func usageItem(_ row: ModelUsageRow, isBillable: Bool) -> UsageBarItem {
-        let primary = isBillable ? row.billable : row.total
+        usageItem(
+            row,
+            metric: isBillable ? .billable : .raw,
+            maxQuotaUnits: max(1.0, row.weightedQuotaUnits),
+            maxTurns: max(1, row.turns)
+        )
+    }
+
+    static func usageItem(
+        _ row: ModelUsageRow,
+        metric: ModelMetricMode,
+        maxQuotaUnits: Double,
+        maxTurns: Int64
+    ) -> UsageBarItem {
+        let primaryLabel: String
+        let barFraction: Double?
+        switch metric {
+        case .quota:
+            primaryLabel = "\(TelemetryMath.formatQuotaUnits(row.weightedQuotaUnits)) u"
+            barFraction = maxQuotaUnits > 0 ? row.weightedQuotaUnits / maxQuotaUnits : 0
+        case .billable:
+            primaryLabel = TelemetryMath.formatTokens(row.billable)
+            barFraction = nil
+        case .raw:
+            primaryLabel = TelemetryMath.formatTokens(row.total)
+            barFraction = nil
+        case .turns:
+            primaryLabel = "\(row.turns) turns"
+            barFraction = maxTurns > 0 ? Double(row.turns) / Double(maxTurns) : 0
+        }
         return UsageBarItem(
             id: row.id,
             harness: row.harness,
@@ -16,11 +45,54 @@ enum TelemetryPresentation {
             total: row.total,
             billable: row.billable,
             cacheHitPct: row.cacheHitPct,
-            primaryLabel: TelemetryMath.formatTokens(primary),
+            primaryLabel: primaryLabel,
             uncachedLabel: TelemetryMath.formatTokens(row.uncachedInput),
             cachedLabel: TelemetryMath.formatTokens(row.cached),
             outputLabel: TelemetryMath.formatTokens(row.output),
-            cacheHitLabel: TelemetryMath.formatPercent(row.cacheHitPct)
+            cacheHitLabel: TelemetryMath.formatPercent(row.cacheHitPct),
+            turnsShareLabel: TelemetryMath.formatPercent(row.turnsSharePct),
+            rawLabel: TelemetryMath.formatTokens(row.total),
+            billableShareLabel: TelemetryMath.formatPercent(row.billableSharePct),
+            quotaUnitsLabel: TelemetryMath.formatQuotaUnits(row.weightedQuotaUnits),
+            quotaShareLabel: TelemetryMath.formatPercent(row.quotaSharePct),
+            quotaWeightLabel: TelemetryMath.formatQuotaWeight(row.effectiveWeight),
+            coordExecLabel: formatCoordExec(row),
+            barFraction: barFraction
+        )
+    }
+
+    static func coordExecItem(_ split: CoordExecSplitSummary) -> CoordExecSplitItem {
+        CoordExecSplitItem(
+            hasData: split.hasData,
+            sourceLabel: split.source == "by_role" ? "roles" : (split.source == "by_model" ? "models" : "legacy"),
+            turnsCoordPct: split.turnsCoordPct,
+            billableCoordPct: split.billableCoordPct,
+            quotaCoordPct: split.quotaCoordPct,
+            coordTurnsLabel: "\(split.coordTurns)t",
+            execTurnsLabel: "\(split.execTurns)t",
+            coordBillableLabel: TelemetryMath.formatTokens(split.coordBillable),
+            execBillableLabel: TelemetryMath.formatTokens(split.execBillable),
+            coordQuotaLabel: TelemetryMath.formatQuotaUnits(split.coordQuotaUnits),
+            execQuotaLabel: TelemetryMath.formatQuotaUnits(split.execQuotaUnits)
+        )
+    }
+
+    static func originItem(_ row: OriginRelayRow) -> OriginRelayItem {
+        let relayLabel = row.hasRelayCounts ? TelemetryMath.formatPercent(row.lowToolRelayPct) : nil
+        let tooltip =
+            row.hasRelayCounts
+            ? "\(row.label): \(row.zeroToolTurns) zero-tool, \(row.oneToolTurns) one-tool of \(row.turns) turns"
+            : "\(row.label): \(row.turns) turns, \(TelemetryMath.formatTokens(row.billable)) billable"
+        return OriginRelayItem(
+            id: row.key,
+            label: row.label,
+            turnsLabel: "\(row.turns)t",
+            billableLabel: TelemetryMath.formatTokens(row.billable),
+            shareLabel: TelemetryMath.formatPercent(row.billableSharePct),
+            shareFraction: row.billableSharePct / 100.0,
+            relayLabel: relayLabel,
+            relayPct: row.lowToolRelayPct,
+            relayTooltip: tooltip
         )
     }
 
@@ -48,5 +120,30 @@ enum TelemetryPresentation {
         default:
             return nil
         }
+    }
+
+    static func nextModelMetric(action: String, value: String?, current: ModelMetricMode) -> ModelMetricMode? {
+        switch action {
+        case "select":
+            return value.flatMap(ModelMetricMode.init(rawValue:))
+        case "quota", "billable", "raw", "turns":
+            return ModelMetricMode(rawValue: action)
+        case "toggle":
+            let all = ModelMetricMode.allCases
+            guard let idx = all.firstIndex(of: current) else { return .quota }
+            return all[(idx + 1) % all.count]
+        default:
+            return nil
+        }
+    }
+
+    private static func formatCoordExec(_ row: ModelUsageRow) -> String? {
+        let ct = row.coordTurns ?? 0
+        let et = row.execTurns ?? 0
+        if row.coordTurns == nil && row.execTurns == nil { return nil }
+        let total = ct + et
+        guard total > 0 else { return nil }
+        let cPct = Int((Double(ct) / Double(total) * 100.0).rounded())
+        return "C \(cPct)% / E \(100 - cPct)%"
     }
 }

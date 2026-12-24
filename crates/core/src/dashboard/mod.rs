@@ -1,5 +1,11 @@
+pub mod breakdown;
+pub use breakdown::*;
+pub mod command;
+pub use command::*;
+pub mod quota;
+pub use quota::*;
+
 use crate::*;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,55 +24,6 @@ pub struct Preferences {
     pub dashboard_tab: Option<String>,
     #[serde(default)]
     pub group_dashboard_tab: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-pub struct TelemetryEvent {
-    pub component: String,
-    pub action: String,
-    pub label: Option<String>,
-    pub track: Option<String>,
-    pub surface: Option<String>,
-    pub group_id: Option<String>,
-    pub duration_ms: Option<u64>,
-    pub ts: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct TelemetryControlStat {
-    pub component: String,
-    pub action: String,
-    pub label: Option<String>,
-    pub track: Option<String>,
-    pub events: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct TelemetryRepeat {
-    pub component: String,
-    pub action: String,
-    pub events: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct TelemetryDurationStat {
-    pub count: u64,
-    pub avg_ms: u64,
-    pub p90_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct TelemetrySummary {
-    pub window: String,
-    pub surface: Option<String>,
-    pub group_id: Option<String>,
-    pub events: u64,
-    pub components: BTreeMap<String, u64>,
-    pub actions: BTreeMap<String, u64>,
-    pub top_controls: Vec<TelemetryControlStat>,
-    pub low_freq_controls: Vec<TelemetryControlStat>,
-    pub repeat_sequences: Vec<TelemetryRepeat>,
-    pub approval_duration_ms: Option<TelemetryDurationStat>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -94,6 +51,10 @@ pub struct FleetMetrics {
     #[serde(default)]
     pub retired_agents: usize,
     #[serde(default)]
+    pub working_agents: u64,
+    #[serde(default)]
+    pub idle_agents: u64,
+    #[serde(default)]
     pub inbox_timeouts: u64,
     #[serde(default)]
     pub stalled_turns: Vec<StalledTurn>,
@@ -114,6 +75,26 @@ pub struct UsageBucket {
     pub success_rate: f64,
     #[serde(default)]
     pub billable_tokens: u64,
+    #[serde(default)]
+    pub cache_hit_pct: f64,
+    #[serde(default)]
+    pub quota_weight: f64,
+    #[serde(default)]
+    pub weighted_quota_units: u64,
+    #[serde(default)]
+    pub effective_weight: f64,
+    #[serde(default)]
+    pub coord_turns: u64,
+    #[serde(default)]
+    pub exec_turns: u64,
+    #[serde(default)]
+    pub coord_billable: u64,
+    #[serde(default)]
+    pub exec_billable: u64,
+    #[serde(default)]
+    pub zero_tool_turns: u64,
+    #[serde(default)]
+    pub one_tool_turns: u64,
     #[serde(default)]
     pub settled_tasks: u64,
     #[serde(default)]
@@ -149,9 +130,13 @@ pub struct UsageMetrics {
     #[serde(default)]
     pub billable_tokens: u64,
     #[serde(default)]
+    pub exact_quota_units: u64,
+    #[serde(default)]
     pub max_context_tokens: u64,
     #[serde(default)]
     pub p90_tokens_per_step: u64,
+    #[serde(default)]
+    pub breakdown: TelemetryBreakdown,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
@@ -178,6 +163,10 @@ pub struct EfficiencyMetrics {
     pub total_edits: u64,
     #[serde(default)]
     pub leader_edit_ratio: f64,
+    #[serde(default)]
+    pub coordination_quota_share: f64,
+    #[serde(default)]
+    pub exec_tokens_per_completed_task: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
@@ -185,6 +174,18 @@ pub struct QualityMetrics {
     pub total_tasks: usize,
     pub open_tasks: usize,
     pub settled_tasks: usize,
+    #[serde(default)]
+    pub active_open_tasks: u64,
+    #[serde(default)]
+    pub awaiting_review_tasks: u64,
+    #[serde(default)]
+    pub verified_tasks: u64,
+    #[serde(default)]
+    pub rejected_tasks: u64,
+    #[serde(default)]
+    pub cancelled_tasks: u64,
+    #[serde(default)]
+    pub terminal_settlement_rate: f64,
     pub first_pass_rate: f64,
     pub total_repairs: u64,
     pub failed_turns: u64,
@@ -267,6 +268,10 @@ pub struct OperationsMetrics {
     pub by_category: Vec<CategoryStats>,
     #[serde(default)]
     pub top_streaks: Vec<TopStreak>,
+    #[serde(default)]
+    pub repeated_prefix_alerts_24h: u64,
+    #[serde(default)]
+    pub firing_prefix_alerts: u64,
 }
 
 pub const SLOW_HUMAN_TURN_MS: u64 = 120_000;
@@ -410,6 +415,8 @@ pub struct Dashboard {
     pub tier_overprovisioning_alerts: Vec<TierOverprovisioningAlert>,
     #[serde(default)]
     pub stalled_groups: Vec<StalledGroup>,
+    #[serde(default)]
+    pub command: DashboardCommandSummary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -458,42 +465,4 @@ impl DashboardWindow {
         };
         Some(now - span)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct QuotaBucket {
-    pub id: String,
-    pub label: String,
-    pub window: String,
-    pub remaining_pct: f64,
-    pub used_pct: f64,
-    #[serde(default)]
-    pub reset_at: Option<String>,
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct QuotaProvider {
-    pub id: String,
-    pub label: String,
-    pub status: String,
-    #[serde(default)]
-    pub plan: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub credits_balance: Option<f64>,
-    #[serde(default)]
-    pub buckets: Vec<QuotaBucket>,
-    #[serde(default)]
-    pub error: Option<String>,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
-pub struct QuotaSnapshot {
-    pub providers: Vec<QuotaProvider>,
-    #[serde(default)]
-    pub refreshed_at: Option<String>,
-    #[serde(default)]
-    pub refreshing: bool,
 }
