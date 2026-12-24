@@ -6,9 +6,11 @@ pub(crate) fn should_ack_onit(
     routes: &[workshop_core::ChannelRoute],
 ) -> bool {
     channel.allows_ack_onit()
-        && routes
-            .iter()
-            .any(|route| route.feed_mode == workshop_core::FeedMode::PostAndWake && route.ack_onit)
+        && routes.iter().any(|route| {
+            route.allow_wake
+                && route.feed_mode == workshop_core::FeedMode::PostAndWake
+                && route.ack_onit
+        })
 }
 
 pub(crate) async fn pure_ack(app: &App, event: &IngressEvent) -> crate::Api<Option<&'static str>> {

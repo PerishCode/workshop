@@ -4,12 +4,6 @@ use tokio::sync::watch;
 use workshop_channel::{
     AdmissionDecision, BotSecret, ChannelRuntimeSpec, HostEnvelope, HostEvent, min_quota_pct,
 };
-pub(crate) fn should_live_status(channel: &Channel, routes: &[ChannelRoute]) -> bool {
-    channel.allows_ack_onit()
-        && routes.iter().any(|route| {
-            route.allow_wake && route.feed_mode == FeedMode::PostAndWake && route.live_status
-        })
-}
 pub(crate) fn should_ack_onit(channel: &Channel, routes: &[ChannelRoute]) -> bool {
     super::ack::filter::should_ack_onit(channel, routes)
 }
@@ -287,27 +281,6 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     if super::ack::filter::suppress(app, &mut event).await? {
         return Ok(());
     }
-    let silent_candidate = event.direct_bot_reply;
-    if !silent_candidate && super::ack::filter::should_ack_onit(&channel, &routes) {
-        let owned = app.clone();
-        let channel_copy = channel.clone();
-        let event_copy = event.clone();
-        tokio::spawn(async move {
-            super::ack::trigger(&owned, &channel_copy, &event_copy).await;
-        });
-    }
-    if !silent_candidate && should_live_status(&channel, &routes) {
-        let owned = app.clone();
-        let channel_copy = channel.clone();
-        let event_copy = event.clone();
-        let group_id = routes
-            .iter()
-            .find(|route| route.live_status && route.allow_wake)
-            .map(|route| route.target_group_id);
-        tokio::spawn(async move {
-            super::ack::open_live(&owned, &channel_copy, &event_copy, group_id).await;
-        });
-    }
     let engine = super::admission::engine(&app.config.dir);
     let decision = {
         let mut guard = engine.lock().await;
@@ -350,6 +323,9 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
         db.save_channel(&channel)?;
         app.emit(&db, None, EventPayload::ChannelIngress(event.clone()))?;
         app.emit(&db, None, EventPayload::ChannelChanged(channel.clone()))?;
+    }
+    if matches!(decision, AdmissionDecision::AllowWake { .. }) {
+        super::ack::spawn_post_admit(app, &channel, &event, &routes);
     }
     if let Some(payload) = static_payload {
         super::admission::dispatch_static_reply(app, &channel, &event, label, payload).await;

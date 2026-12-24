@@ -3,6 +3,7 @@ mod browser;
 mod compact;
 mod escalate;
 mod fanin;
+mod liveguard;
 pub(crate) mod pi;
 mod reaper;
 mod signal;

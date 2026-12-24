@@ -4,6 +4,8 @@ pub(crate) mod intake;
 pub(crate) mod resolve;
 pub(crate) mod throttle;
 pub(crate) mod watchdog;
+#[cfg(test)]
+mod watchtests;
 
 use crate::{App, bridge::channel::im};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -187,6 +189,44 @@ fn initial_stage(now: OffsetDateTime) -> LiveStageEntry {
         at: now.format(&Rfc3339).unwrap_or_default(),
         detail: None,
         eta: None,
+    }
+}
+
+pub(crate) fn spawn_post_admit(
+    app: &App,
+    channel: &Channel,
+    event: &IngressEvent,
+    routes: &[workshop_core::ChannelRoute],
+) {
+    if event.direct_bot_reply || event.posted_group_ids.is_empty() {
+        return;
+    }
+    if filter::should_ack_onit(channel, routes) {
+        let owned = app.clone();
+        let channel_copy = channel.clone();
+        let event_copy = event.clone();
+        tokio::spawn(async move {
+            trigger(&owned, &channel_copy, &event_copy).await;
+        });
+    }
+    let live_group = routes
+        .iter()
+        .find(|route| {
+            route.allow_wake
+                && route.feed_mode == workshop_core::FeedMode::PostAndWake
+                && route.live_status
+                && event.posted_group_ids.contains(&route.target_group_id)
+        })
+        .map(|route| route.target_group_id);
+    if channel.allows_ack_onit()
+        && let Some(group_id) = live_group
+    {
+        let owned = app.clone();
+        let channel_copy = channel.clone();
+        let event_copy = event.clone();
+        tokio::spawn(async move {
+            open_live(&owned, &channel_copy, &event_copy, Some(group_id)).await;
+        });
     }
 }
 
