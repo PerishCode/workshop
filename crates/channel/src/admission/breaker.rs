@@ -24,6 +24,24 @@ pub fn min_quota_pct(snapshot: &QuotaSnapshot) -> Option<f64> {
     min
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuotaMinimum {
+    pub remaining_pct: f64,
+    pub pool: Option<String>,
+}
+
+fn quota_reason(minimum: &QuotaMinimum, floor: f64) -> String {
+    let pool = minimum
+        .pool
+        .as_deref()
+        .map(|pool| format!(" ({pool})"))
+        .unwrap_or_default();
+    format!(
+        "provider quota{} {:.1}% below floor {:.1}%",
+        pool, minimum.remaining_pct, floor
+    )
+}
+
 fn prune(window: &mut VecDeque<OffsetDateTime>, window_secs: u64, now: OffsetDateTime) {
     if window_secs == 0 {
         window.clear();
@@ -103,7 +121,7 @@ impl BreakerState {
         &mut self,
         event: &IngressEvent,
         config: &BreakerConfig,
-        quota_min_pct: Option<f64>,
+        quota_minimum: Option<&QuotaMinimum>,
         now: OffsetDateTime,
     ) -> BreakerOutcome {
         if config.mode == CircuitMode::Open {
@@ -113,7 +131,7 @@ impl BreakerState {
             };
         }
         if config.mode != CircuitMode::Closed {
-            if let Some(outcome) = self.check_quota(config, quota_min_pct) {
+            if let Some(outcome) = self.check_quota(config, quota_minimum) {
                 return outcome;
             }
             if let Some(outcome) = self.check_active_trip(config.channel_id, now) {
@@ -131,10 +149,10 @@ impl BreakerState {
         &self,
         config: &BreakerConfig,
         counts: AdmissionCounts,
-        quota_min_pct: Option<f64>,
+        quota_minimum: Option<&QuotaMinimum>,
         now: OffsetDateTime,
     ) -> CircuitStatus {
-        let (state, reason, cooldown_until) = self.effective_state(config, quota_min_pct, now);
+        let (state, reason, cooldown_until) = self.effective_state(config, quota_minimum, now);
         CircuitStatus {
             channel_id: config.channel_id,
             mode: config.mode,
@@ -144,14 +162,14 @@ impl BreakerState {
             handled_0token_today: counts.handled_0token,
             blocked_today: counts.blocked,
             wakes_today: counts.wakes,
-            quota_min_pct,
+            quota_min_pct: quota_minimum.map(|minimum| minimum.remaining_pct),
         }
     }
 
     fn effective_state(
         &self,
         config: &BreakerConfig,
-        quota_min_pct: Option<f64>,
+        quota_minimum: Option<&QuotaMinimum>,
         now: OffsetDateTime,
     ) -> (CircuitState, Option<String>, Option<OffsetDateTime>) {
         if config.mode == CircuitMode::Open {
@@ -160,14 +178,12 @@ impl BreakerState {
         if config.mode == CircuitMode::Closed {
             return (CircuitState::Closed, None, None);
         }
-        if let Some(min_pct) = quota_min_pct
+        if let Some(minimum) = quota_minimum
+            && let min_pct = minimum.remaining_pct
             && config.quota_floor_pct > 0.0
             && min_pct < config.quota_floor_pct
         {
-            let reason = format!(
-                "provider quota {:.1}% below floor {:.1}%",
-                min_pct, config.quota_floor_pct
-            );
+            let reason = quota_reason(minimum, config.quota_floor_pct);
             return (CircuitState::QuotaShed, Some(reason), None);
         }
         if let Some(trip) = self.trips.get(&config.channel_id)
@@ -185,17 +201,15 @@ impl BreakerState {
     fn check_quota(
         &self,
         config: &BreakerConfig,
-        quota_min_pct: Option<f64>,
+        quota_minimum: Option<&QuotaMinimum>,
     ) -> Option<BreakerOutcome> {
-        let min_pct = quota_min_pct?;
+        let minimum = quota_minimum?;
+        let min_pct = minimum.remaining_pct;
         if config.quota_floor_pct <= 0.0 || min_pct >= config.quota_floor_pct {
             return None;
         }
         Some(BreakerOutcome::QuotaShed {
-            reason: format!(
-                "provider quota {:.1}% below floor {:.1}%",
-                min_pct, config.quota_floor_pct
-            ),
+            reason: quota_reason(minimum, config.quota_floor_pct),
             quota_min_pct: min_pct,
         })
     }

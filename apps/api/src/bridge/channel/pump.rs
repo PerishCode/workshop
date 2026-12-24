@@ -1,9 +1,7 @@
 use super::Host;
 use crate::*;
 use tokio::sync::watch;
-use workshop_channel::{
-    AdmissionDecision, BotSecret, ChannelRuntimeSpec, HostEnvelope, HostEvent, min_quota_pct,
-};
+use workshop_channel::{AdmissionDecision, BotSecret, ChannelRuntimeSpec, HostEnvelope, HostEvent};
 pub(crate) fn should_ack_onit(channel: &Channel, routes: &[ChannelRoute]) -> bool {
     super::ack::filter::should_ack_onit(channel, routes)
 }
@@ -131,8 +129,6 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     if raw.sender_type == "bot" {
         return Ok(());
     }
-    let quota_snapshot = app.quota.snapshot().await;
-    let quota_min_pct = min_quota_pct(&quota_snapshot);
     let (prepared, red_light_event) = {
         let db = app.db.lock().await;
         let Some(channel) = db.get_channel(raw.channel_id)? else {
@@ -281,15 +277,20 @@ async fn ingress(app: &App, raw: workshop_channel::RawIngress) -> Api<()> {
     if super::ack::filter::suppress(app, &mut event).await? {
         return Ok(());
     }
+    let quota_snapshot = app.quota.snapshot().await;
+    let quota_minimum = {
+        let db = app.db.lock().await;
+        super::admission::channel_quota_minimum(&db, &routes, &quota_snapshot)
+    };
     let engine = super::admission::engine(&app.config.dir);
     let decision = {
         let mut guard = engine.lock().await;
-        guard.evaluate(
+        guard.evaluate_with_quota(
             &event,
             &rules,
             &routes,
             &breaker,
-            quota_min_pct,
+            quota_minimum,
             Clock::now_utc(),
         )
     };

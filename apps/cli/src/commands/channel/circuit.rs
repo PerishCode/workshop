@@ -55,6 +55,10 @@ pub struct SetArgs {
     pub degrade_reply: Option<String>,
     #[arg(long)]
     pub clear_degrade_reply: bool,
+    #[arg(long, conflicts_with = "no_silent_degrade")]
+    pub silent_degrade: bool,
+    #[arg(long, conflicts_with = "silent_degrade")]
+    pub no_silent_degrade: bool,
     #[arg(
         long,
         allow_hyphen_values = true,
@@ -125,6 +129,11 @@ fn set_body(args: &SetArgs) -> Value {
         body.insert("clear_degrade_reply".into(), json!(true));
     } else if let Some(v) = args.degrade_reply.as_deref() {
         body.insert("degrade_reply".into(), json!(v));
+    }
+    if args.silent_degrade {
+        body.insert("silent_degrade".into(), json!(true));
+    } else if args.no_silent_degrade {
+        body.insert("silent_degrade".into(), json!(false));
     }
     if args.clear_quarantine_reply {
         body.insert("clear_quarantine_reply".into(), json!(true));

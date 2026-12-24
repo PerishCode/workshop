@@ -285,6 +285,17 @@ async fn setup_channel(env: &Env) -> (String, String, String) {
         )
         .await;
     let gid = group["group"]["id"].as_str().unwrap().to_string();
+    let agent_path = format!("groups/{gid}/agents");
+    let worker = env
+        .post(
+            &agent_path,
+            json!({"name":"Fallback","harness":"codex","model":"gpt-5"}),
+            201,
+        )
+        .await;
+    let worker_id = worker["agent"]["id"].as_str().unwrap();
+    let retire_path = format!("{agent_path}/{worker_id}/retire");
+    env.post(&retire_path, json!({}), 200).await;
     env.patch("settings/secretary", json!({"group_id": gid}), 200)
         .await;
     let ch = env
@@ -306,8 +317,9 @@ async fn setup_channel(env: &Env) -> (String, String, String) {
         .post(&format!("channels/{cid}/onboard"), json!({}), 201)
         .await;
     let interaction = onboard["interaction"]["id"].as_str().unwrap();
+    let resolve_path = format!("interactions/{interaction}/resolve");
     env.post(
-        &format!("interactions/{interaction}/resolve"),
+        &resolve_path,
         json!({"payload":{"app_id":"app-guard","app_secret":"secret-guard"}}),
         200,
     )
@@ -317,6 +329,7 @@ async fn setup_channel(env: &Env) -> (String, String, String) {
             &format!("channels/{cid}/routes"),
             json!({
                 "target_group_id": gid,
+                "target_agent_id": worker_id,
                 "feed_mode": "post_and_wake",
                 "allow_wake": true,
                 "live_status": true,
@@ -337,7 +350,6 @@ fn find_decided(events: &Value, ext: &str) -> Option<Value> {
         .find(|e| e["external_id"] == ext && e["status"] != "recorded")
         .cloned()
 }
-
 async fn wait_ingress(env: &Env, cid: &str, ext: &str) -> Value {
     let url = format!("{}/channels/ingress?channel_id={cid}", env.api);
     tokio::time::timeout(Duration::from_secs(6), async {
@@ -352,7 +364,6 @@ async fn wait_ingress(env: &Env, cid: &str, ext: &str) -> Value {
     .await
     .unwrap()
 }
-
 fn has_live_or_ack_request(seen: &SeenRequests) -> bool {
     seen.lock().unwrap().iter().any(|(method, path, body)| {
         let content = body["content"].as_str().unwrap_or_default();
@@ -361,12 +372,10 @@ fn has_live_or_ack_request(seen: &SeenRequests) -> bool {
             || content.contains("Live status")
     })
 }
-
 fn live_rows(env: &Env, cid: ChannelId) -> Vec<workshop_store::channel::live::LiveStatus> {
     let db = workshop_store::Store::open(env.state.join("workshop.db")).unwrap();
     workshop_store::channel::live::list_live_statuses_for_channel(&db, cid).unwrap()
 }
-
 #[tokio::test]
 async fn quota_shed_circuit_blocked_and_quarantined_never_open_live_or_ack() {
     let (env, tx, seen) = setup_guard_env(0.05);
@@ -385,7 +394,6 @@ async fn quota_shed_circuit_blocked_and_quarantined_never_open_live_or_ack() {
         200,
     )
     .await;
-
     tx.send(inbound(1, channel_id, "om_shed", "check deployment"))
         .unwrap();
     let shed = wait_ingress(&env, &cid, "om_shed").await;
@@ -402,7 +410,6 @@ async fn quota_shed_circuit_blocked_and_quarantined_never_open_live_or_ack() {
                 .as_str()
                 .is_some_and(|s| s.contains("Quota low"))
     }));
-
     env.patch(
         &format!("channels/{cid}/circuit"),
         json!({"mode": "open"}),
@@ -417,7 +424,6 @@ async fn quota_shed_circuit_blocked_and_quarantined_never_open_live_or_ack() {
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(live_rows(&env, channel_id).is_empty());
     assert!(!has_live_or_ack_request(&seen));
-
     env.patch(
         &format!("channels/{cid}/circuit"),
         json!({"mode": "auto", "quota_floor_pct": 0.0}),
@@ -439,7 +445,6 @@ async fn quota_shed_circuit_blocked_and_quarantined_never_open_live_or_ack() {
     assert!(live_rows(&env, channel_id).is_empty());
     assert!(!has_live_or_ack_request(&seen));
 }
-
 #[tokio::test]
 async fn allow_wake_opens_live_and_closes_on_terminal_patch() {
     let (env, tx, seen) = setup_guard_env(0.9);
@@ -452,7 +457,6 @@ async fn allow_wake_opens_live_and_closes_on_terminal_patch() {
         200,
     )
     .await;
-
     tx.send(inbound(1, channel_id, "om_ok", "review this"))
         .unwrap();
     let woke = tokio::time::timeout(Duration::from_secs(8), async {
@@ -475,7 +479,6 @@ async fn allow_wake_opens_live_and_closes_on_terminal_patch() {
             .as_str()
             .is_some_and(|s| s.contains("⏳") && !s.contains("\"header\""))
     }));
-
     let terminal = json!({
         "schema": "2.0",
         "config": {"update_multi": true, "width_mode": "default"},

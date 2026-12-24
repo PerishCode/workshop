@@ -200,8 +200,8 @@ pub fn host_log(scope: &str, msg: &str) {
 }
 
 pub use admission::{
-    AdmissionDecision, AdmissionEngine, BreakerOutcome, StaticPayload, gate_action, gate_content,
-    gate_target, min_quota_pct, select_rule,
+    AdmissionDecision, AdmissionEngine, BreakerOutcome, QuotaMinimum, StaticPayload, gate_action,
+    gate_content, gate_target, min_quota_pct, select_rule,
 };
 pub use auth::{HandshakeChallenge, HandshakeProof, SessionAuth, owner_uid, verify_peer_uid};
 pub use card::{

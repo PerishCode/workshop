@@ -187,6 +187,8 @@ pub struct BreakerConfig {
     pub quarantine_reply: Option<String>,
     #[serde(default)]
     pub degrade_reply: Option<String>,
+    #[serde(default)]
+    pub silent_degrade: bool,
     #[serde(default = "default_cooldown_secs")]
     pub reply_cooldown_secs: u64,
     #[serde(with = "time::serde::rfc3339")]
@@ -210,6 +212,7 @@ impl BreakerConfig {
             quota_floor_pct: default_quota_floor_pct(),
             quarantine_reply: None,
             degrade_reply: None,
+            silent_degrade: false,
             reply_cooldown_secs: default_cooldown_secs(),
             updated_at: now,
         }

@@ -2,7 +2,6 @@ use super::{admin, now, secretary_reader};
 use crate::{auth::Mode, bridge::channel, *};
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use workshop_channel::min_quota_pct;
 
 #[derive(Deserialize, Default)]
 pub struct CircuitPatch {
@@ -21,6 +20,7 @@ pub struct CircuitPatch {
     pub clear_quarantine_reply: Option<bool>,
     pub degrade_reply: Option<String>,
     pub clear_degrade_reply: Option<bool>,
+    pub silent_degrade: Option<bool>,
     pub reply_cooldown_secs: Option<u64>,
 }
 
@@ -118,6 +118,9 @@ fn apply_circuit_patch(cfg: &mut BreakerConfig, req: &CircuitPatch) {
         req.degrade_reply.clone(),
         req.clear_degrade_reply,
     );
+    if let Some(v) = req.silent_degrade {
+        cfg.silent_degrade = v;
+    }
     if let Some(v) = req.reply_cooldown_secs {
         cfg.reply_cooldown_secs = v;
     }
@@ -125,18 +128,24 @@ fn apply_circuit_patch(cfg: &mut BreakerConfig, req: &CircuitPatch) {
 
 pub async fn get_circuit(State(app): State<App>, mode: Mode, Path(id): Path<ChannelId>) -> Api {
     let t = now();
-    let (cfg, counts) = {
+    let (cfg, counts, routes) = {
         let db = app.db.lock().await;
         secretary_reader(&mode, &db)?;
         db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
         let cfg = db.channel_breaker_or_default(id)?;
         let counts = db.channel_admission_counts_today(id, t)?;
-        (cfg, counts)
+        let routes = db.list_channel_routes(Some(id))?;
+        (cfg, counts, routes)
     };
     let snapshot = app.quota.snapshot().await;
-    let quota_pct = min_quota_pct(&snapshot);
+    let db = app.db.lock().await;
+    let quota_minimum = channel::admission::channel_quota_minimum(&db, &routes, &snapshot);
+    drop(db);
     let engine = channel::admission::engine(&app.config.dir);
-    let status = engine.lock().await.status(&cfg, counts, quota_pct, t);
+    let status = engine
+        .lock()
+        .await
+        .status_with_quota(&cfg, counts, quota_minimum, t);
     Ok(Json(json!({ "config": cfg, "status": status })))
 }
 
@@ -148,7 +157,7 @@ pub async fn patch_circuit(
 ) -> Api {
     let t = now();
     let reset = matches!(req.mode, Some(CircuitMode::Auto | CircuitMode::Closed));
-    let (cfg, counts) = {
+    let (cfg, counts, routes) = {
         let db = app.db.lock().await;
         admin(&mode, &db)?;
         db.get_channel(id)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -159,17 +168,20 @@ pub async fn patch_circuit(
             .map_err(|e| Failure(StatusCode::BAD_REQUEST, e))?;
         db.save_channel_breaker(&cfg)?;
         let counts = db.channel_admission_counts_today(id, t)?;
-        (cfg, counts)
+        let routes = db.list_channel_routes(Some(id))?;
+        (cfg, counts, routes)
     };
     let snapshot = app.quota.snapshot().await;
-    let quota_pct = min_quota_pct(&snapshot);
+    let db = app.db.lock().await;
+    let quota_minimum = channel::admission::channel_quota_minimum(&db, &routes, &snapshot);
+    drop(db);
     let engine = channel::admission::engine(&app.config.dir);
     let status = {
         let mut guard = engine.lock().await;
         if reset {
             guard.reset_channel(id);
         }
-        guard.status(&cfg, counts, quota_pct, t)
+        guard.status_with_quota(&cfg, counts, quota_minimum, t)
     };
     Ok(Json(json!({ "config": cfg, "status": status })))
 }
@@ -260,4 +272,24 @@ pub async fn delete_rule(
         .ok_or(StatusCode::NOT_FOUND)?;
     db.delete_channel_rule(rid)?;
     Ok(Json(json!({ "deleted": true, "rule_id": rid })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn circuit_patch_persists_silent_degrade() {
+        let now = now();
+        let channel_id = ChannelId::new();
+        let mut config = BreakerConfig::default_for(channel_id, now);
+        apply_circuit_patch(
+            &mut config,
+            &CircuitPatch {
+                silent_degrade: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(config.silent_degrade);
+    }
 }
