@@ -146,3 +146,23 @@ fn alert_inherits_last_notified_at_across_resolve() {
         stored.id
     );
 }
+
+#[test]
+fn has_resolved_by_fingerprint_tracks_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().join("state")).unwrap();
+    let base = OffsetDateTime::now_utc();
+    let fp = "channel_ingress_unreplied:c1:i1";
+    assert!(!db.has_resolved_by_fingerprint(fp).unwrap());
+    let alert = sample(
+        fp,
+        AlertKind::ChannelIngressUnreplied,
+        AlertSeverity::Warn,
+        base,
+    );
+    db.put_alert(&alert).unwrap();
+    assert!(!db.has_resolved_by_fingerprint(fp).unwrap());
+    db.resolve_alert_by_fingerprint(fp, base + Duration::seconds(10), Some("manual"))
+        .unwrap();
+    assert!(db.has_resolved_by_fingerprint(fp).unwrap());
+}

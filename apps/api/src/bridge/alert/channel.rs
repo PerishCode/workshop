@@ -99,6 +99,9 @@ fn collect_channel(
             resolve_by_fingerprint(db, &fp, now, "outbound_delivery");
             continue;
         }
+        if db.has_resolved_by_fingerprint(&fp).unwrap_or(false) {
+            continue;
+        }
         let stalled_fp = format!("channel_live_status_stalled:{}:{}", channel.id, ev.id);
         if db
             .get_firing_by_fingerprint(&stalled_fp)
@@ -321,5 +324,68 @@ mod tests {
         let db = w.app.db.lock().await;
         let fp = format!("channel_ingress_unreplied:{cid}:{iid}");
         assert!(db.get_firing_by_fingerprint(&fp).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn resolved_unreplied_fingerprint_is_skipped_on_resweep() {
+        let w = world();
+        let (cid, iid1, iid2) = (ChannelId::new(), IngressId::new(), IngressId::new());
+        let ts = rfc(w.now);
+        let fp1 = format!("channel_ingress_unreplied:{cid}:{iid1}");
+        let fp2 = format!("channel_ingress_unreplied:{cid}:{iid2}");
+        {
+            let mut db = w.app.db.lock().await;
+            let _ = make_agent(&mut db, w.secretary, "Envoy", &["secretary:envoy"], w.now);
+            let ch: Channel = j(json!({
+                "id": cid, "name": "chat", "kind": ChannelKind::Feishu,
+                "mode": ChannelMode::IngressAndDelivery, "status": ChannelStatus::Connected,
+                "delivery_policy": DeliveryPolicy::SecretaryOnly, "footer_mode": FooterMode::CardOnly,
+                "app_id": null, "bot_open_id": null, "admin_open_id": null, "has_credentials": false,
+                "credential_hint": null, "last_event_at": null, "last_error": null,
+                "created_at": ts, "updated_at": ts, "alert_agent_id": w.leader,
+            }));
+            db.save_channel(&ch).unwrap();
+            let ev1: IngressEvent = j(json!({
+                "id": iid1, "channel_id": cid, "external_id": "om_1", "chat_id": "oc_1",
+                "chat_type": "group", "root_id": null, "parent_id": null, "anchor_key": "oc_1:r",
+                "sender_id": "u1", "sender_name": "Tester", "sender_type": "user", "mentions": [],
+                "mentioned_bot": true, "direct_bot_reply": false, "text": "first",
+                "raw_event_type": "im.message.receive_v1", "msg_type": "text",
+                "matched_route_ids": [], "posted_group_ids": [w.secretary],
+                "status": IngressStatus::Woke, "created_at": ts,
+            }));
+            db.record_ingress(&ev1).unwrap();
+        }
+        sweep_unreplied_ingress(&w.app, w.now + secs(301)).await;
+        {
+            let db = w.app.db.lock().await;
+            let fired = db.get_firing_by_fingerprint(&fp1).unwrap().unwrap();
+            db.resolve_alert_by_id(fired.id, w.now + secs(320), Some("manual"))
+                .unwrap();
+        }
+        sweep_unreplied_ingress(&w.app, w.now + secs(1200)).await;
+        {
+            let db = w.app.db.lock().await;
+            assert!(db.get_firing_by_fingerprint(&fp1).unwrap().is_none());
+            let (all, _, _) = db.list_alerts(None, None, 50, None).unwrap();
+            let for_iid1: Vec<_> = all.iter().filter(|a| a.fingerprint == fp1).collect();
+            assert_eq!(for_iid1.len(), 1);
+            assert_eq!(for_iid1[0].state, workshop_core::AlertState::Resolved);
+            let ts2 = rfc(w.now + secs(1210));
+            let ev2: IngressEvent = j(json!({
+                "id": iid2, "channel_id": cid, "external_id": "om_2", "chat_id": "oc_1",
+                "chat_type": "group", "root_id": null, "parent_id": null, "anchor_key": "oc_1:r",
+                "sender_id": "u1", "sender_name": "Tester", "sender_type": "user", "mentions": [],
+                "mentioned_bot": true, "direct_bot_reply": false, "text": "second",
+                "raw_event_type": "im.message.receive_v1", "msg_type": "text",
+                "matched_route_ids": [], "posted_group_ids": [w.secretary],
+                "status": IngressStatus::Woke, "created_at": ts2,
+            }));
+            db.record_ingress(&ev2).unwrap();
+        }
+        sweep_unreplied_ingress(&w.app, w.now + secs(1600)).await;
+        let db = w.app.db.lock().await;
+        assert!(db.get_firing_by_fingerprint(&fp1).unwrap().is_none());
+        assert!(db.get_firing_by_fingerprint(&fp2).unwrap().is_some());
     }
 }

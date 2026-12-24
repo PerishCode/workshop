@@ -1,7 +1,7 @@
 pub(crate) mod schema;
 
 use crate::store::*;
-use rusqlite::{params, params_from_iter, types::Value};
+use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use workshop_core::{AlertId, AlertKind, AlertState, InternalAlert};
 
@@ -57,6 +57,18 @@ impl Store {
             "SELECT data FROM internal_alerts WHERE fingerprint=? AND state='firing' ORDER BY id DESC LIMIT 1",
             [fingerprint],
         )
+    }
+
+    pub fn has_resolved_by_fingerprint(&self, fingerprint: &str) -> Result<bool> {
+        let hit: Option<i64> = self
+            .0
+            .query_row(
+                "SELECT 1 FROM internal_alerts WHERE fingerprint=? AND state='resolved' LIMIT 1",
+                [fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(hit.is_some())
     }
 
     pub fn get_latest_by_fingerprint(&self, fingerprint: &str) -> Result<Option<InternalAlert>> {
