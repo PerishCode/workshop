@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 use workshop_core::{EnvEntry, HarnessKind};
 
+pub const ROOT_SECRETARY_AGY_COMPACT: &str = "320K";
+pub const LEADER_AGY_COMPACT: &str = "240K";
 pub const DEFAULT_AGY_COMPACT: &str = "180K";
-pub const NON_LEAF_AGY_COMPACT: &str = "120K";
-pub const NON_LEAF_COMPACT_TOKENS: u64 = 120_000;
 
 pub fn path() -> Option<PathBuf> {
     if let Some(custom) = env::var_os("WORKSHOP_PROFILE")
@@ -229,18 +229,29 @@ mod tests {
             agy_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
             Some(&(DEFAULT_AGY_COMPACT.into(), "default".into()))
         );
-        let non_leaf_default =
-            resolve_from_default(HarnessKind::Antigravity, None, Some(NON_LEAF_AGY_COMPACT));
+        let leader_default =
+            resolve_from_default(HarnessKind::Antigravity, None, Some(LEADER_AGY_COMPACT));
         assert_eq!(
-            non_leaf_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
-            Some(&("120K".into(), "default".into()))
+            leader_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+            Some(&("240K".into(), "default".into()))
         );
-        assert_eq!(NON_LEAF_COMPACT_TOKENS, 120_000);
+        let root_default = resolve_from_default(
+            HarnessKind::Antigravity,
+            None,
+            Some(ROOT_SECRETARY_AGY_COMPACT),
+        );
+        assert_eq!(
+            root_default.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+            Some(&("320K".into(), "default".into()))
+        );
+        assert_eq!(DEFAULT_AGY_COMPACT, "180K");
+        assert_eq!(LEADER_AGY_COMPACT, "240K");
+        assert_eq!(ROOT_SECRETARY_AGY_COMPACT, "320K");
         assert!(resolve_from(HarnessKind::Codex, None).is_empty());
 
         let sample = r#"
 # Workshop runtime profile
-export AGY_CLI_AUTO_COMPACT_OVERRIDE=240K # custom threshold
+export AGY_CLI_AUTO_COMPACT_OVERRIDE=360K # custom threshold
 CODEX_LOG="debug"
 OPENAI_API_KEY='sk-secret-123'
 HTTPS_PROXY=http://127.0.0.1:7890
@@ -249,17 +260,20 @@ WORKSHOP_LEASE_TOKEN=spoofed
         let agy = resolve_from(HarnessKind::Antigravity, Some(sample));
         assert_eq!(
             agy.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
-            Some(&("240K".into(), "profile".into()))
+            Some(&("360K".into(), "profile".into()))
         );
-        let non_leaf_override = resolve_from_default(
-            HarnessKind::Antigravity,
-            Some(sample),
-            Some(NON_LEAF_AGY_COMPACT),
-        );
-        assert_eq!(
-            non_leaf_override.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
-            Some(&("240K".into(), "profile".into()))
-        );
+        for tier in [
+            DEFAULT_AGY_COMPACT,
+            LEADER_AGY_COMPACT,
+            ROOT_SECRETARY_AGY_COMPACT,
+        ] {
+            let overridden =
+                resolve_from_default(HarnessKind::Antigravity, Some(sample), Some(tier));
+            assert_eq!(
+                overridden.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+                Some(&("360K".into(), "profile".into()))
+            );
+        }
         assert_eq!(
             agy.get("HTTPS_PROXY"),
             Some(&("http://127.0.0.1:7890".into(), "profile".into()))

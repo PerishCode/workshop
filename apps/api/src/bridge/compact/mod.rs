@@ -5,11 +5,15 @@ use std::{
     sync::{Mutex as SyncMutex, OnceLock},
 };
 use time::format_description::well_known::Rfc3339;
-use workshop_runtime::profile::{DEFAULT_AGY_COMPACT, NON_LEAF_AGY_COMPACT};
+use workshop_runtime::profile::{
+    DEFAULT_AGY_COMPACT, LEADER_AGY_COMPACT, ROOT_SECRETARY_AGY_COMPACT,
+};
 
-pub const HARD_NON_LEAF_THRESHOLD: u64 = 110_000;
+pub const HARD_ROOT_SECRETARY_THRESHOLD: u64 = 320_000;
+pub const SOFT_ROOT_SECRETARY_THRESHOLD: u64 = 290_000;
+pub const HARD_LEADER_DEPUTY_THRESHOLD: u64 = 240_000;
+pub const SOFT_LEADER_DEPUTY_THRESHOLD: u64 = 220_000;
 pub const HARD_LEAF_THRESHOLD: u64 = 180_000;
-pub const SOFT_NON_LEAF_THRESHOLD: u64 = 80_000;
 pub const HARD_COOLDOWN_SECS: i64 = 180;
 pub const SOFT_COOLDOWN_SECS: i64 = 300;
 pub const AUTO_COMPACT_LABEL: &str = "auto_compact";
@@ -68,6 +72,39 @@ impl Level {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactTier {
+    RootSecretaryLeader,
+    LeaderOrDeputy,
+    Leaf,
+}
+
+impl CompactTier {
+    pub fn hard_threshold(self) -> u64 {
+        match self {
+            Self::RootSecretaryLeader => HARD_ROOT_SECRETARY_THRESHOLD,
+            Self::LeaderOrDeputy => HARD_LEADER_DEPUTY_THRESHOLD,
+            Self::Leaf => HARD_LEAF_THRESHOLD,
+        }
+    }
+
+    pub fn soft_threshold(self) -> Option<u64> {
+        match self {
+            Self::RootSecretaryLeader => Some(SOFT_ROOT_SECRETARY_THRESHOLD),
+            Self::LeaderOrDeputy => Some(SOFT_LEADER_DEPUTY_THRESHOLD),
+            Self::Leaf => None,
+        }
+    }
+
+    pub fn agy_override(self) -> &'static str {
+        match self {
+            Self::RootSecretaryLeader => ROOT_SECRETARY_AGY_COMPACT,
+            Self::LeaderOrDeputy => LEADER_AGY_COMPACT,
+            Self::Leaf => DEFAULT_AGY_COMPACT,
+        }
+    }
+}
+
 struct Candidate {
     agent: Agent,
     lease_id: LeaseId,
@@ -79,23 +116,60 @@ struct Candidate {
 
 struct Skip {
     ctx: u64,
+    floor: u64,
     reason: &'static str,
 }
 
-fn skip(ctx: u64, reason: &'static str) -> std::result::Result<Candidate, Skip> {
-    Err(Skip { ctx, reason })
+fn skip(ctx: u64, floor: u64, reason: &'static str) -> std::result::Result<Candidate, Skip> {
+    Err(Skip { ctx, floor, reason })
+}
+
+fn has_secretary_tag(agent: &Agent) -> bool {
+    agent.tags.iter().any(|t| t.starts_with("secretary:"))
+}
+
+fn is_root_secretary_group(db: &Store, group_id: GroupId) -> bool {
+    let configured = db
+        .get_secretary_config()
+        .ok()
+        .is_some_and(|cfg| cfg.group_id == Some(group_id));
+    if !configured {
+        return false;
+    }
+    db.get_group(group_id)
+        .ok()
+        .flatten()
+        .is_some_and(|group| !group.is_child())
 }
 
 pub fn is_non_leaf_seat(agent: &Agent) -> bool {
-    agent.is_leader() || agent.tags.iter().any(|t| t.starts_with("secretary:"))
+    agent.is_leader() || has_secretary_tag(agent)
+}
+
+pub fn tier_for_agent(agent: &Agent, is_root_secretary: bool) -> CompactTier {
+    if is_root_secretary && agent.is_leader() {
+        CompactTier::RootSecretaryLeader
+    } else if is_non_leaf_seat(agent) {
+        CompactTier::LeaderOrDeputy
+    } else {
+        CompactTier::Leaf
+    }
 }
 
 pub fn default_for(agent: &Agent, hierarchy: &HierarchyHint) -> String {
-    if is_non_leaf_seat(agent) || !matches!(hierarchy, HierarchyHint::None) {
-        NON_LEAF_AGY_COMPACT.into()
+    let tier = if matches!(hierarchy, HierarchyHint::Secretary) && agent.is_leader() {
+        CompactTier::RootSecretaryLeader
+    } else if is_non_leaf_seat(agent)
+        || matches!(
+            hierarchy,
+            HierarchyHint::L1Leader | HierarchyHint::L2Leader { .. }
+        )
+    {
+        CompactTier::LeaderOrDeputy
     } else {
-        DEFAULT_AGY_COMPACT.into()
-    }
+        CompactTier::Leaf
+    };
+    tier.agy_override().into()
 }
 
 fn is_compact_prompt(prompt: &str) -> bool {
@@ -163,40 +237,38 @@ fn check_candidate(
         return None;
     }
     let has_pending_inbox = inbox.has_items(agent_id);
+    let root_secretary = agent.is_leader() && is_root_secretary_group(db, agent.group_id);
+    let tier = tier_for_agent(&agent, root_secretary);
+    let floor = tier.soft_threshold().unwrap_or(tier.hard_threshold());
     if !idle_for_compact(agent.turn_state) {
-        return Some(skip(0, "not_idle"));
+        return Some(skip(0, floor, "not_idle"));
     }
     let lease_id = agent.active_lease?;
     if db.open_turn(lease_id).ok().flatten().is_some() {
-        return Some(skip(0, "open_turn"));
+        return Some(skip(0, floor, "open_turn"));
     }
     let turns = db
         .list_turns_page(agent.group_id, Some(agent_id), None, None, 20)
         .ok()?
         .items;
     if turns.iter().any(|t| t.ended_at.is_none()) {
-        return Some(skip(0, "open_turn"));
+        return Some(skip(0, floor, "open_turn"));
     }
     let latest = turns.last()?;
     let ctx = latest.usage.context_used;
     if latest.lease_id != lease_id {
-        return Some(skip(ctx, "lease_mismatch"));
+        return Some(skip(ctx, floor, "lease_mismatch"));
     }
     if !terminal_idle(latest.state) {
-        return Some(skip(ctx, "latest_not_idle"));
+        return Some(skip(ctx, floor, "latest_not_idle"));
     }
     if is_compact_turn(latest) {
-        return Some(skip(ctx, "compact_turn_latest"));
+        return Some(skip(ctx, floor, "compact_turn_latest"));
     }
-    let non_leaf = is_non_leaf_seat(&agent);
-    let hard_threshold = if non_leaf {
-        HARD_NON_LEAF_THRESHOLD
-    } else {
-        HARD_LEAF_THRESHOLD
-    };
+    let hard_threshold = tier.hard_threshold();
     if ctx >= hard_threshold {
         if let Some(reason) = reentry_reason(&turns, latest, now, Level::Hard) {
-            return Some(skip(ctx, reason));
+            return Some(skip(ctx, floor, reason));
         }
         return Some(Ok(Candidate {
             agent,
@@ -208,35 +280,35 @@ fn check_candidate(
         }));
     }
     if !allow_soft {
-        return Some(skip(ctx, "below_hard_threshold"));
+        return Some(skip(ctx, floor, "below_hard_threshold"));
     }
-    if !non_leaf {
-        return Some(skip(ctx, "below_leaf_hard_threshold"));
-    }
-    if ctx < SOFT_NON_LEAF_THRESHOLD {
-        return Some(skip(ctx, "below_threshold"));
+    let Some(soft_threshold) = tier.soft_threshold() else {
+        return Some(skip(ctx, floor, "below_leaf_hard_threshold"));
+    };
+    if ctx < soft_threshold {
+        return Some(skip(ctx, floor, "below_threshold"));
     }
     if has_pending_inbox {
-        return Some(skip(ctx, "pending_inbox"));
+        return Some(skip(ctx, floor, "pending_inbox"));
     }
     if let Some(reason) = reentry_reason(&turns, latest, now, Level::Soft) {
-        return Some(skip(ctx, reason));
+        return Some(skip(ctx, floor, reason));
     }
     if has_own_open_task(db, agent.group_id, agent_id) {
-        return Some(skip(ctx, "own_open_task"));
+        return Some(skip(ctx, floor, "own_open_task"));
     }
     Some(Ok(Candidate {
         agent,
         lease_id,
         level: Level::Soft,
         ctx,
-        threshold: SOFT_NON_LEAF_THRESHOLD,
+        threshold: soft_threshold,
         has_pending_inbox: false,
     }))
 }
 
 fn log_skip(agent_id: AgentId, info: Skip) {
-    if info.ctx >= SOFT_NON_LEAF_THRESHOLD {
+    if info.ctx >= info.floor {
         log_line(
             "compact",
             &format!(

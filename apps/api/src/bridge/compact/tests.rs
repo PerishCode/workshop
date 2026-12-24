@@ -143,8 +143,22 @@ fn queue_item(app: &App, gid: GroupId, aid: AgentId) {
     );
 }
 
+fn set_secretary_group(app: &App, gid: GroupId) {
+    let db = app.db.try_lock().unwrap();
+    let mut cfg = db.get_secretary_config().unwrap();
+    cfg.group_id = Some(gid);
+    db.save_secretary_config(&cfg).unwrap();
+}
+
+fn mark_child_group(app: &App, gid: GroupId, parent_id: GroupId) {
+    let db = app.db.try_lock().unwrap();
+    let mut group = db.get_group(gid).unwrap().unwrap();
+    group.parent_group_id = Some(parent_id);
+    db.update_group(&group).unwrap();
+}
+
 #[test]
-fn default_compact_tightens_non_leaf_and_keeps_leaf() {
+fn default_compact_uses_three_tier_thresholds() {
     let dir = tempfile::tempdir().unwrap();
     let app = test_app(dir.path());
     let (_, leader, _) = seed_seat(&app, &[SYSTEM_LEADER]);
@@ -153,18 +167,82 @@ fn default_compact_tightens_non_leaf_and_keeps_leaf() {
     let (_, custom, _) = seed_seat(&app, &[SYSTEM_WORKER, "secretary:watcher"]);
     let (_, leaf, _) = seed_seat(&app, &[SYSTEM_WORKER]);
     let db = app.db.try_lock().unwrap();
-    for id in [leader, deputy, envoy, custom] {
+    let leader_a = db.get_agent(leader).unwrap().unwrap();
+    assert_eq!(default_for(&leader_a, &HierarchyHint::Secretary), "320K");
+    assert_eq!(default_for(&leader_a, &HierarchyHint::L1Leader), "240K");
+    assert_eq!(default_for(&leader_a, &HierarchyHint::None), "240K");
+    for id in [deputy, envoy, custom] {
         let a = db.get_agent(id).unwrap().unwrap();
-        assert_eq!(default_for(&a, &HierarchyHint::None), "120K");
+        assert_eq!(default_for(&a, &HierarchyHint::None), "240K");
+        assert_eq!(default_for(&a, &HierarchyHint::Secretary), "240K");
     }
     let leaf_a = db.get_agent(leaf).unwrap().unwrap();
     assert_eq!(default_for(&leaf_a, &HierarchyHint::None), "180K");
-    assert_eq!(default_for(&leaf_a, &HierarchyHint::L1Leader), "120K");
-    assert_eq!(default_for(&leaf_a, &HierarchyHint::Secretary), "120K");
+    assert_eq!(default_for(&leaf_a, &HierarchyHint::Secretary), "180K");
+    assert_eq!(default_for(&leaf_a, &HierarchyHint::L1Leader), "240K");
+    let l2 = HierarchyHint::L2Leader {
+        parent_title: "Root".into(),
+        parent_id: GroupId::new(),
+    };
+    assert_eq!(default_for(&leader_a, &l2), "240K");
 }
 
 #[tokio::test]
-async fn hard_tier_fires_with_open_tasks_and_pending_inbox_for_non_leaf_and_leaf() {
+async fn root_secretary_leader_respects_290k_soft_and_320k_hard() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_app(dir.path());
+    for ctx in [80_000, 110_000, 240_000, 289_999] {
+        let ids = seed_seat(&app, &[SYSTEM_LEADER]);
+        set_secretary_group(&app, ids.0);
+        seed_turn(&app, ids, ctx, 2, TurnOrigin::Board, None);
+        assert!(!maybe_trigger_milestone(&app, ids.1).await, "ctx={ctx}");
+    }
+
+    let soft = seed_seat(&app, &[SYSTEM_LEADER]);
+    set_secretary_group(&app, soft.0);
+    seed_turn(&app, soft, 290_000, 2, TurnOrigin::Board, None);
+    assert!(maybe_trigger_milestone(&app, soft.1).await);
+    let turns = app
+        .db
+        .lock()
+        .await
+        .list_turns_page(soft.0, Some(soft.1), None, None, 10)
+        .unwrap()
+        .items;
+    assert_eq!(
+        turns.last().unwrap().source_ref.as_deref(),
+        Some(SOFT_COMPACT_REASON)
+    );
+
+    let hard = seed_seat(&app, &[SYSTEM_LEADER]);
+    set_secretary_group(&app, hard.0);
+    seed_task(&app, hard.0, hard.1, TaskStatus::Open);
+    queue_item(&app, hard.0, hard.1);
+    seed_turn(&app, hard, 320_000, 2, TurnOrigin::Board, None);
+    assert!(maybe_trigger_milestone(&app, hard.1).await);
+    assert!(app.inbox.has_items(hard.1));
+    let turns = app
+        .db
+        .lock()
+        .await
+        .list_turns_page(hard.0, Some(hard.1), None, None, 10)
+        .unwrap()
+        .items;
+    assert_eq!(
+        turns.last().unwrap().source_ref.as_deref(),
+        Some(HARD_COMPACT_REASON)
+    );
+
+    let (parent, _, _) = seed_seat(&app, &[SYSTEM_LEADER]);
+    let child = seed_seat(&app, &[SYSTEM_LEADER]);
+    mark_child_group(&app, child.0, parent);
+    set_secretary_group(&app, child.0);
+    seed_turn(&app, child, 240_000, 2, TurnOrigin::Board, None);
+    assert!(maybe_trigger_hard(&app, child.1).await);
+}
+
+#[tokio::test]
+async fn hard_tier_fires_with_open_tasks_and_pending_inbox_for_leader_and_leaf() {
     for tags in [
         vec![SYSTEM_LEADER],
         vec![SYSTEM_WORKER, "secretary:deputy"],
@@ -175,7 +253,9 @@ async fn hard_tier_fires_with_open_tasks_and_pending_inbox_for_non_leaf_and_leaf
         let ids = seed_seat(&app, &tags);
         seed_task(&app, ids.0, ids.1, TaskStatus::Open);
         queue_item(&app, ids.0, ids.1);
-        seed_turn(&app, ids, 110_000, 2, TurnOrigin::Board, None);
+        seed_turn(&app, ids, 239_999, 2, TurnOrigin::Board, None);
+        assert!(!maybe_trigger_milestone(&app, ids.1).await);
+        seed_turn(&app, ids, 240_000, 1, TurnOrigin::Board, None);
         assert!(maybe_trigger_milestone(&app, ids.1).await);
         assert!(app.inbox.has_items(ids.1));
         let db = app.db.lock().await;
@@ -194,24 +274,44 @@ async fn hard_tier_fires_with_open_tasks_and_pending_inbox_for_non_leaf_and_leaf
 
     let dir = tempfile::tempdir().unwrap();
     let app = test_app(dir.path());
-    let leaf = seed_seat(&app, &[SYSTEM_WORKER]);
-    seed_task(&app, leaf.0, leaf.1, TaskStatus::Open);
-    queue_item(&app, leaf.0, leaf.1);
-    seed_turn(&app, leaf, 179_999, 2, TurnOrigin::Board, None);
-    assert!(!maybe_trigger_hard(&app, leaf.1).await);
+    let sec_group = seed_seat(&app, &[SYSTEM_LEADER]);
+    set_secretary_group(&app, sec_group.0);
+    for (gid, is_sec) in [(None, false), (Some(sec_group.0), true)] {
+        let leaf = if let Some(g) = gid {
+            let aid = seed_peer(&app, g, &[SYSTEM_WORKER]);
+            let lid = LeaseId::new();
+            let now = Clock::now_utc().format(&Rfc3339).unwrap();
+            let l: Lease = serde_json::from_value(json!({
+                "id": lid, "agent_id": aid, "group_id": g, "generation": 1,
+                "harness": "antigravity", "model": "gemini-helium-medium", "token_hash": "h",
+                "thread_ref": "thr-leaf", "active": true, "started_at": now, "ended_at": null
+            }))
+            .unwrap();
+            let issued = app.db.try_lock().unwrap().issue_lease(l).unwrap();
+            (g, aid, issued.id)
+        } else {
+            seed_seat(&app, &[SYSTEM_WORKER])
+        };
+        seed_task(&app, leaf.0, leaf.1, TaskStatus::Open);
+        queue_item(&app, leaf.0, leaf.1);
+        seed_turn(&app, leaf, 179_999, 2, TurnOrigin::Board, None);
+        assert!(!maybe_trigger_hard(&app, leaf.1).await, "sec={is_sec}");
 
-    seed_turn(&app, leaf, 180_000, 1, TurnOrigin::Board, None);
-    assert!(maybe_trigger_hard(&app, leaf.1).await);
-    assert!(app.inbox.has_items(leaf.1));
-    let db = app.db.lock().await;
-    let turns = db
-        .list_turns_page(leaf.0, Some(leaf.1), None, None, 10)
-        .unwrap()
-        .items;
-    assert_eq!(
-        turns.last().unwrap().source_ref.as_deref(),
-        Some(HARD_COMPACT_REASON)
-    );
+        seed_turn(&app, leaf, 180_000, 1, TurnOrigin::Board, None);
+        assert!(maybe_trigger_hard(&app, leaf.1).await, "sec={is_sec}");
+        assert!(app.inbox.has_items(leaf.1));
+        let turns = app
+            .db
+            .lock()
+            .await
+            .list_turns_page(leaf.0, Some(leaf.1), None, None, 10)
+            .unwrap()
+            .items;
+        assert_eq!(
+            turns.last().unwrap().source_ref.as_deref(),
+            Some(HARD_COMPACT_REASON)
+        );
+    }
 }
 
 #[tokio::test]
@@ -221,10 +321,12 @@ async fn soft_tier_ignores_other_agents_open_tasks_and_respects_own_gates() {
     let seat = seed_seat(&app, &[SYSTEM_WORKER, "secretary:deputy"]);
     let peer = seed_peer(&app, seat.0, &[SYSTEM_WORKER]);
     seed_task(&app, seat.0, peer, TaskStatus::Open);
-    seed_turn(&app, seat, 80_000, 2, TurnOrigin::Board, None);
+    seed_turn(&app, seat, 220_000, 2, TurnOrigin::Board, None);
     assert!(maybe_trigger_milestone(&app, seat.1).await);
-    let db = app.db.lock().await;
-    let turns = db
+    let turns = app
+        .db
+        .lock()
+        .await
         .list_turns_page(seat.0, Some(seat.1), None, None, 10)
         .unwrap()
         .items;
@@ -232,24 +334,28 @@ async fn soft_tier_ignores_other_agents_open_tasks_and_respects_own_gates() {
         turns.last().unwrap().source_ref.as_deref(),
         Some(SOFT_COMPACT_REASON)
     );
-    drop(db);
 
-    let low = seed_seat(&app, &[SYSTEM_LEADER]);
-    seed_turn(&app, low, 79_999, 2, TurnOrigin::Board, None);
-    assert!(!maybe_trigger_milestone(&app, low.1).await);
+    for ctx in [80_000, 110_000, 219_999] {
+        let low = seed_seat(&app, &[SYSTEM_LEADER]);
+        seed_turn(&app, low, ctx, 2, TurnOrigin::Board, None);
+        assert!(!maybe_trigger_milestone(&app, low.1).await, "ctx={ctx}");
+        let dep = seed_seat(&app, &[SYSTEM_WORKER, "secretary:deputy"]);
+        seed_turn(&app, dep, ctx, 2, TurnOrigin::Board, None);
+        assert!(!maybe_trigger_milestone(&app, dep.1).await, "dep ctx={ctx}");
+    }
 
     let busy = seed_seat(&app, &[SYSTEM_LEADER]);
     seed_task(&app, busy.0, busy.1, TaskStatus::Open);
-    seed_turn(&app, busy, 95_000, 2, TurnOrigin::Board, None);
+    seed_turn(&app, busy, 230_000, 2, TurnOrigin::Board, None);
     assert!(!maybe_trigger_milestone(&app, busy.1).await);
 
     let queued = seed_seat(&app, &[SYSTEM_LEADER]);
     queue_item(&app, queued.0, queued.1);
-    seed_turn(&app, queued, 95_000, 2, TurnOrigin::Board, None);
+    seed_turn(&app, queued, 230_000, 2, TurnOrigin::Board, None);
     assert!(!maybe_trigger_milestone(&app, queued.1).await);
 
     let human = seed_seat(&app, &[SYSTEM_LEADER]);
-    seed_turn(&app, human, 120_000, 10, TurnOrigin::Board, None);
+    seed_turn(&app, human, 250_000, 10, TurnOrigin::Board, None);
     seed_turn(&app, human, 0, 1, TurnOrigin::Human, None);
     assert!(!maybe_trigger_milestone(&app, human.1).await);
     assert!(!maybe_trigger_hard(&app, human.1).await);
@@ -267,7 +373,7 @@ async fn queued_agent_above_hard_ceiling_triggers_compact() {
         db.update_agent(&agent).unwrap();
     }
     queue_item(&app, ids.0, ids.1);
-    seed_turn(&app, ids, 110_000, 2, TurnOrigin::Board, None);
+    seed_turn(&app, ids, 240_000, 2, TurnOrigin::Board, None);
     assert!(maybe_trigger_hard(&app, ids.1).await);
     assert!(app.inbox.has_items(ids.1));
 }
@@ -280,14 +386,13 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
     seed_turn(
         &app,
         s1,
-        200_000,
+        260_000,
         181,
         TurnOrigin::System,
         Some(HARD_COMPACT_REASON),
     );
     assert!(!maybe_trigger_milestone(&app, s1.1).await);
-
-    seed_turn(&app, s1, 130_000, 1, TurnOrigin::Board, None);
+    seed_turn(&app, s1, 250_000, 1, TurnOrigin::Board, None);
     assert!(maybe_trigger_hard(&app, s1.1).await);
 
     let s2 = seed_seat(&app, &[SYSTEM_LEADER]);
@@ -299,7 +404,7 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
         TurnOrigin::System,
         Some(HARD_COMPACT_REASON),
     );
-    seed_turn(&app, s2, 140_000, 1, TurnOrigin::Board, None);
+    seed_turn(&app, s2, 260_000, 1, TurnOrigin::Board, None);
     assert!(!maybe_trigger_hard(&app, s2.1).await);
 
     let s3 = seed_seat(&app, &[SYSTEM_LEADER]);
@@ -311,7 +416,7 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
         TurnOrigin::System,
         Some(SOFT_COMPACT_REASON),
     );
-    seed_turn(&app, s3, 95_000, 1, TurnOrigin::Board, None);
+    seed_turn(&app, s3, 230_000, 1, TurnOrigin::Board, None);
     assert!(!maybe_trigger_milestone(&app, s3.1).await);
 
     let s4 = seed_seat(&app, &[SYSTEM_LEADER]);
@@ -323,7 +428,7 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
         TurnOrigin::System,
         Some(SOFT_COMPACT_REASON),
     );
-    seed_turn(&app, s4, 115_000, 1, TurnOrigin::Board, None);
+    seed_turn(&app, s4, 245_000, 1, TurnOrigin::Board, None);
     assert!(maybe_trigger_milestone(&app, s4.1).await);
 
     let s5 = seed_seat(&app, &[SYSTEM_LEADER]);
@@ -335,6 +440,6 @@ async fn cooldowns_and_reentry_prevent_compact_loops() {
         TurnOrigin::System,
         Some(SOFT_COMPACT_REASON),
     );
-    seed_turn(&app, s5, 85_000, 1, TurnOrigin::Board, None);
+    seed_turn(&app, s5, 225_000, 1, TurnOrigin::Board, None);
     assert!(maybe_trigger_milestone(&app, s5.1).await);
 }

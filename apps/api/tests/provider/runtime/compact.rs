@@ -156,7 +156,7 @@ async fn wait_turns(env: &Env, gid: &str, aid: &str, expected: usize) -> Vec<Val
 }
 
 #[tokio::test]
-async fn agy_non_leaf_default_compact_is_120k_with_profile_override() {
+async fn agy_three_tier_default_compact_with_profile_override() {
     let env = start_daemon(None);
     let created = env
         .post(
@@ -171,6 +171,16 @@ async fn agy_non_leaf_default_compact_is_120k_with_profile_override() {
         )
         .await;
     let gid = created["group"]["id"].as_str().unwrap();
+    let chief_id = created["leader"]["id"].as_str().unwrap();
+    env.patch("settings/secretary", json!({"group_id": gid}), 200)
+        .await;
+    wait_spawns(&env.root.join("agy_spawns.jsonl"), 1).await;
+    env.post(
+        &format!("groups/{gid}/agents/{chief_id}/rebind"),
+        json!({}),
+        200,
+    )
+    .await;
     env.post(
         &format!("groups/{gid}/agents"),
         json!({
@@ -203,19 +213,32 @@ async fn agy_non_leaf_default_compact_is_120k_with_profile_override() {
         201,
     )
     .await;
-    let spawns = wait_spawns(&env.root.join("agy_spawns.jsonl"), 4).await;
-    let lookup = |name: &str| {
+    env.post(
+        "groups",
+        json!({
+            "title": "AgyNormal",
+            "harness": "antigravity",
+            "model": "gemini-4-neon-high",
+            "leader_name": "Lead"
+        }),
+        201,
+    )
+    .await;
+    let spawns = wait_spawns(&env.root.join("agy_spawns.jsonl"), 6).await;
+    let last_for = |name: &str| {
         spawns
             .iter()
+            .rev()
             .find(|s| s["name"].as_str() == Some(name))
             .and_then(|s| s["compact"].as_str())
     };
-    assert_eq!(lookup("Chief"), Some("120K"));
-    assert_eq!(lookup("Dep"), Some("120K"));
-    assert_eq!(lookup("Env"), Some("120K"));
-    assert_eq!(lookup("Leaf"), Some("180K"));
+    assert_eq!(last_for("Chief"), Some("320K"));
+    assert_eq!(last_for("Lead"), Some("240K"));
+    assert_eq!(last_for("Dep"), Some("240K"));
+    assert_eq!(last_for("Env"), Some("240K"));
+    assert_eq!(last_for("Leaf"), Some("180K"));
 
-    let overridden = start_daemon(Some("export AGY_CLI_AUTO_COMPACT_OVERRIDE=240K\n"));
+    let overridden = start_daemon(Some("export AGY_CLI_AUTO_COMPACT_OVERRIDE=360K\n"));
     overridden
         .post(
             "groups",
@@ -229,7 +252,7 @@ async fn agy_non_leaf_default_compact_is_120k_with_profile_override() {
         )
         .await;
     let items = wait_spawns(&overridden.root.join("agy_spawns.jsonl"), 1).await;
-    assert_eq!(items[0]["compact"].as_str(), Some("240K"), "{items:?}");
+    assert_eq!(items[0]["compact"].as_str(), Some("360K"), "{items:?}");
 }
 
 async fn wait_started(env: &Env, gid: &str, aid: &str) {
@@ -281,7 +304,7 @@ async fn wave_idle_soft_compact_fires_with_peer_open_task_and_respects_gates() {
     .await;
     env.post(
         &format!("groups/{ig}/agents/{il}/prompt"),
-        json!({"text": "finish wave CTX:80000"}),
+        json!({"text": "finish wave CTX:220000"}),
         200,
     )
     .await;
@@ -322,7 +345,7 @@ async fn wave_idle_soft_compact_fires_with_peer_open_task_and_respects_gates() {
     let ll = low["leader"]["id"].as_str().unwrap();
     env.post(
         &format!("groups/{lg}/agents/{ll}/prompt"),
-        json!({"text": "below soft CTX:79999"}),
+        json!({"text": "below soft CTX:219999"}),
         200,
     )
     .await;
@@ -347,7 +370,7 @@ async fn wave_idle_soft_compact_fires_with_peer_open_task_and_respects_gates() {
     .await;
     env.post(
         &format!("groups/{bg}/agents/{bl}/prompt"),
-        json!({"text": "own open CTX:95000"}),
+        json!({"text": "own open CTX:230000"}),
         200,
     )
     .await;
@@ -376,14 +399,14 @@ async fn hard_ceiling_compact_runs_before_pending_inbox_and_respects_cooldown() 
     .await;
     env.post(
         &format!("groups/{gid}/agents/{lid}/prompt"),
-        json!({"text": "work CTX:110000 DELAY_MS:300"}),
+        json!({"text": "work CTX:240000 DELAY_MS:300"}),
         200,
     )
     .await;
     wait_started(&env, gid, lid).await;
     env.post(
         &format!("groups/{gid}/posts"),
-        json!({"author_label": "Operator", "body": "queued followup CTX:150000", "mentions": ["HardLead"], "wake": true}),
+        json!({"author_label": "Operator", "body": "queued followup CTX:250000", "mentions": ["HardLead"], "wake": true}),
         201,
     )
     .await;
