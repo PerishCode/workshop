@@ -158,6 +158,10 @@ public actor DaemonClient {
         return v.channels
     }
 
+    public func fetchChannelOverview(window: String = "24h") async throws -> ChannelOverviewRecord {
+        try await request("/channels/overview", query: [URLQueryItem(name: "window", value: window)])
+    }
+
     public func listChannelThreads(
         channelId: String,
         chatId: String? = nil,

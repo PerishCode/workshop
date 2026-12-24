@@ -17,26 +17,60 @@ export const circuitoptions: Array<{ label: string; value: Circuitmode }> = [
   { label: "Closed", value: "closed" },
 ];
 
-export function shieldedcount(
-  funnel: Pick<Channelfunnel, "handled_zero_token" | "alert_folded" | "breaker_blocked" | "quota_shed" | "quarantined">,
-) {
-  return (
-    funnel.handled_zero_token + funnel.alert_folded + funnel.breaker_blocked + funnel.quota_shed + funnel.quarantined
-  );
+export function admittedcount(funnel: Channelfunnel) {
+  return funnel.admitted ?? funnel.woke_turns;
 }
 
-export function offloadratio(funnel: Channelfunnel) {
-  if (funnel.ingress_total <= 0) return 0;
-  return Math.min(1, shieldedcount(funnel) / funnel.ingress_total);
+export function filteredcount(funnel: Channelfunnel) {
+  return funnel.filtered ?? funnel.quarantined + funnel.handled_zero_token + funnel.alert_folded;
 }
 
-export function summaryshielded(summary: Channelsummary) {
-  return shieldedcount(summary);
+export function droppedcount(funnel: Channelfunnel) {
+  return funnel.dropped ?? funnel.quota_shed + funnel.breaker_blocked;
 }
 
-export function summaryratio(summary: Channelsummary) {
-  if (summary.ingress_total <= 0) return 0;
-  return Math.min(1, summaryshielded(summary) / summary.ingress_total);
+export function summaryadmitted(summary: Channelsummary) {
+  return summary.admitted ?? summary.woke_turns;
+}
+
+export function summaryfiltered(summary: Channelsummary) {
+  return summary.filtered ?? summary.quarantined + summary.handled_zero_token + summary.alert_folded;
+}
+
+export function summarydropped(summary: Channelsummary) {
+  return summary.dropped ?? summary.quota_shed + summary.breaker_blocked;
+}
+
+export function droptone(count: number): Channeltone {
+  return count > 0 ? "danger" : "neutral";
+}
+
+export function messageapplied(summary: Channelsummary) {
+  return summary.message_deliveries_applied ?? summary.deliveries_applied;
+}
+
+export function messagepending(summary: Channelsummary) {
+  return summary.message_deliveries_pending ?? summary.deliveries_pending;
+}
+
+export function messagefailed(summary: Channelsummary) {
+  return summary.message_deliveries_failed ?? summary.deliveries_failed;
+}
+
+export function messageunknown(summary: Channelsummary) {
+  return summary.message_deliveries_unknown ?? summary.deliveries_unknown;
+}
+
+export function ephemeralapplied(summary: Channelsummary) {
+  return summary.ephemeral_deliveries_applied ?? 0;
+}
+
+export function billabletokens(summary: Channelsummary) {
+  return summary.attributed_billable_tokens ?? summary.attributed_tokens;
+}
+
+export function attributedturns(summary: Channelsummary) {
+  return summary.attributed_turns ?? 0;
 }
 
 export function healthmark(status: Channelstatus, connected: boolean): Channeltone {

@@ -217,7 +217,7 @@ it("renders the dashboard window selector, billable kpis and global active tasks
     props: { data, dashboard: demodashboard(data), refresh: vi.fn(), openagent: vi.fn() },
   }).body;
   const wanted =
-    "1h|6h|24h|7d|Time window|Internal Alerts &amp; Deputy Triage|Pending Decisions &amp; Core Initiatives|Telemetry|Bots &amp; Channels".split(
+    "1h|6h|24h|7d|Time window|Internal Alerts &amp; Deputy Triage|Workstreams|Decisions|Queued &amp; Timers|Telemetry|Bots &amp; Channels".split(
       "|",
     );
   has(overview, wanted);

@@ -4,7 +4,6 @@ import { WorkshopClient, empty, type Groupinspection, type Post, type Turn } fro
 import Channelpanel from "@/channels/Channelpanel.svelte";
 import Channels from "@/channels/Channels.svelte";
 import { demooverview, demorules } from "@/channels/demo";
-import { offloadratio, readroute, shieldedcount, summaryratio, writeroute } from "@/channels/metrics";
 import { loadoverview, loadrules, switchcircuit, togglechannel } from "@/channels/service";
 import Header from "@/lib/components/Header.svelte";
 import { demodashboard, demoharnesses, fixture } from "@/lib/fixture";
@@ -227,19 +226,8 @@ it("loads turns and posts bidirectionally, deduplicates concurrent fetches, and 
   expect(store.data.turnwindows.a2?.loadingolder).toBe(false);
 });
 
-it("renders Dashboard Channelpanel, standalone Channels view, 3-link Header, and funnel ratios", () => {
+it("renders Dashboard Channelpanel and standalone Channels view with channel metrics", () => {
   const overview = demooverview("24h");
-  const bot = overview.channels[0];
-  expect(shieldedcount(bot.funnel)).toBe(112);
-  expect(offloadratio(bot.funnel)).toBeCloseTo(112 / 140, 5);
-  expect(offloadratio({ ...bot.funnel, ingress_total: 0 })).toBe(0);
-  expect(summaryratio(overview.summary)).toBeCloseTo(194 / 230, 5);
-  expect(readroute("#/channels")).toEqual({ surface: "channels", group: "", agent: "" });
-  expect(writeroute({ surface: "channels", group: "", agent: "" })).toBe("#/channels");
-  expect(readroute("#/dashboard/telemetry")).toEqual({ surface: "dashboard", tab: "telemetry", group: "", agent: "" });
-  expect(writeroute({ surface: "dashboard", tab: "telemetry", group: "", agent: "" })).toBe("#/dashboard/telemetry");
-  expect(writeroute({ surface: "dashboard", tab: "overview", group: "", agent: "" })).toBe("#/dashboard");
-
   const head = render(Header, {
     props: { status: "Live", busy: false, surface: "channels", tone: "dark", navigate: vi.fn(), refresh: vi.fn() },
   }).body;
@@ -256,9 +244,18 @@ it("renders Dashboard Channelpanel, standalone Channels view, 3-link Header, and
       openchannels: vi.fn(),
     },
   }).body;
-  for (const label of ["Bots &amp; Channels", "1 / 2 online", "84% shielded", "Open Channels", "1 unknown", "78K"]) {
+  for (const label of [
+    "Bots &amp; Channels",
+    "1 / 2",
+    "Inbound Messages",
+    "Outbound Replies",
+    "Channel Cost (Billable)",
+    "1 unknown",
+  ]) {
     expect(dashhtml).toContain(label);
   }
+  expect(dashhtml).not.toContain("0-Token Offload Ratio");
+  expect(dashhtml).not.toContain("36 woke turns");
 
   const channelshtml = render(Channels, {
     props: {
@@ -272,15 +269,15 @@ it("renders Dashboard Channelpanel, standalone Channels view, 3-link Header, and
   }).body;
   for (const label of [
     "Channels",
-    "Feishu Secretary Bot",
-    "Feishu Alert Relay",
+    "Channel Alpha",
+    "Channel Beta",
     "WebSocket heartbeat timeout; retrying backoff",
-    "0-Token Static 78",
-    "Alert Folded 25",
-    "Breaker Blocked 6",
-    "Quota Shed 2",
-    "Quarantined 1",
-    "Woke Turns 28",
+    "28 admitted",
+    "104 ignored (unrouted/static)",
+    "8 shed/blocked",
+    "24 replies",
+    "2 live-card updates",
+    "48K billable",
     "Quota floor 25%",
     "Open · Kill-Switch",
     "Auto",
@@ -290,8 +287,8 @@ it("renders Dashboard Channelpanel, standalone Channels view, 3-link Header, and
     "Static reply: pong",
     "1 unknown",
     "cannot be blindly retried",
-    "61K",
-    "28 turns",
+    "14K billable",
+    "8 LLM turns",
   ]) {
     expect(channelshtml).toContain(label);
   }
@@ -434,7 +431,7 @@ it("switches Global Dashboard 4-tab lazy IA, persists tabs, and mounts each pane
   const overview = render(Dashboard, {
     props: { store, data: store.data, dashboard: richdash, tab: "overview", openchannels: vi.fn(), refresh: vi.fn() },
   }).body;
-  for (const label of "Overview|Telemetry|Operations|Governance|Bots &amp; Channels|Open Channels|Key Decisions Radar|Self-Scheduled Wake Alarms".split(
+  for (const label of "Overview|Telemetry|Operations|Governance|Bots &amp; Channels|Open Channels|Workstreams|Decisions|Queued &amp; Timers".split(
     "|",
   )) {
     expect(overview).toContain(label);

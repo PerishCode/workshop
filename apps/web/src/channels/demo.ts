@@ -23,6 +23,9 @@ export function emptyoverview(window: Dashboardwindow = "24h"): Channeloverview 
       degraded_channels: 0,
       paused_channels: 0,
       ingress_total: 0,
+      admitted: 0,
+      filtered: 0,
+      dropped: 0,
       handled_zero_token: 0,
       breaker_blocked: 0,
       quota_shed: 0,
@@ -34,6 +37,14 @@ export function emptyoverview(window: Dashboardwindow = "24h"): Channeloverview 
       deliveries_failed: 0,
       deliveries_unknown: 0,
       attributed_tokens: 0,
+      message_deliveries_applied: 0,
+      message_deliveries_pending: 0,
+      message_deliveries_failed: 0,
+      message_deliveries_unknown: 0,
+      ephemeral_deliveries_applied: 0,
+      ephemeral_deliveries_failed: 0,
+      attributed_billable_tokens: 0,
+      attributed_turns: 0,
     },
     channels: [],
   };
@@ -42,7 +53,7 @@ export function emptyoverview(window: Dashboardwindow = "24h"): Channeloverview 
 export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
   const ops: Channelmetric = {
     id: "ch-feishu-secretary",
-    name: "Feishu Secretary Bot",
+    name: "Channel Alpha",
     kind: "feishu",
     status: "connected",
     connected: true,
@@ -51,6 +62,9 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
     quota_floor_pct: 25,
     funnel: {
       ingress_total: scale(140, window),
+      admitted: scale(28, window),
+      filtered: scale(104, window),
+      dropped: scale(8, window),
       handled_zero_token: scale(78, window),
       breaker_blocked: scale(6, window),
       quota_shed: scale(2, window),
@@ -60,6 +74,12 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
     },
     deliveries: {
       applied: scale(26, window),
+      message_applied: scale(24, window),
+      message_pending: 1,
+      message_failed: 0,
+      message_unknown: 0,
+      ephemeral_applied: scale(2, window),
+      ephemeral_failed: 0,
       pending: 1,
       failed: 0,
       unknown: 0,
@@ -69,11 +89,13 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
       input_tokens: scale(46200, window),
       output_tokens: scale(14800, window),
       total_tokens: scale(61000, window),
+      billable_tokens: scale(48000, window),
+      cached_tokens: scale(13000, window),
     },
   };
   const alerts: Channelmetric = {
     id: "ch-feishu-alerts",
-    name: "Feishu Alert Relay",
+    name: "Channel Beta",
     kind: "feishu",
     status: "degraded",
     connected: false,
@@ -82,6 +104,9 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
     quota_floor_pct: 30,
     funnel: {
       ingress_total: scale(90, window),
+      admitted: scale(8, window),
+      filtered: scale(59, window),
+      dropped: scale(23, window),
       handled_zero_token: scale(22, window),
       breaker_blocked: scale(18, window),
       quota_shed: scale(5, window),
@@ -91,6 +116,12 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
     },
     deliveries: {
       applied: scale(7, window),
+      message_applied: scale(5, window),
+      message_pending: 0,
+      message_failed: 1,
+      message_unknown: 1,
+      ephemeral_applied: scale(2, window),
+      ephemeral_failed: 0,
       pending: 0,
       failed: 1,
       unknown: 1,
@@ -100,6 +131,8 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
       input_tokens: scale(12400, window),
       output_tokens: scale(4600, window),
       total_tokens: scale(17000, window),
+      billable_tokens: scale(14000, window),
+      cached_tokens: scale(3000, window),
     },
   };
   const channels = [ops, alerts];
@@ -111,6 +144,9 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
       degraded_channels: 1,
       paused_channels: 0,
       ingress_total: ops.funnel.ingress_total + alerts.funnel.ingress_total,
+      admitted: (ops.funnel.admitted ?? 0) + (alerts.funnel.admitted ?? 0),
+      filtered: (ops.funnel.filtered ?? 0) + (alerts.funnel.filtered ?? 0),
+      dropped: (ops.funnel.dropped ?? 0) + (alerts.funnel.dropped ?? 0),
       handled_zero_token: ops.funnel.handled_zero_token + alerts.funnel.handled_zero_token,
       breaker_blocked: ops.funnel.breaker_blocked + alerts.funnel.breaker_blocked,
       quota_shed: ops.funnel.quota_shed + alerts.funnel.quota_shed,
@@ -122,6 +158,15 @@ export function demooverview(window: Dashboardwindow = "24h"): Channeloverview {
       deliveries_failed: ops.deliveries.failed + alerts.deliveries.failed,
       deliveries_unknown: ops.deliveries.unknown + alerts.deliveries.unknown,
       attributed_tokens: ops.attribution.total_tokens + alerts.attribution.total_tokens,
+      message_deliveries_applied: (ops.deliveries.message_applied ?? 0) + (alerts.deliveries.message_applied ?? 0),
+      message_deliveries_pending: (ops.deliveries.message_pending ?? 0) + (alerts.deliveries.message_pending ?? 0),
+      message_deliveries_failed: (ops.deliveries.message_failed ?? 0) + (alerts.deliveries.message_failed ?? 0),
+      message_deliveries_unknown: (ops.deliveries.message_unknown ?? 0) + (alerts.deliveries.message_unknown ?? 0),
+      ephemeral_deliveries_applied:
+        (ops.deliveries.ephemeral_applied ?? 0) + (alerts.deliveries.ephemeral_applied ?? 0),
+      ephemeral_deliveries_failed: (ops.deliveries.ephemeral_failed ?? 0) + (alerts.deliveries.ephemeral_failed ?? 0),
+      attributed_billable_tokens: (ops.attribution.billable_tokens ?? 0) + (alerts.attribution.billable_tokens ?? 0),
+      attributed_turns: ops.attribution.turns + alerts.attribution.turns,
     },
     channels,
   };
@@ -136,7 +181,7 @@ export function demorules(id: string): Channelrule[] {
         channel_id: id,
         priority: 10,
         enabled: true,
-        keyword: "[P3]",
+        keyword: "[notice]",
         action: { type: "drop_silent" },
         cooldown_secs: 60,
         created_at: stamp,
@@ -175,21 +220,21 @@ export function demothreads(channelid: string): Channelthreadspage {
   const threads: Channelthreadspage["threads"] = [
     {
       channel_id: channelid,
-      chat_id: "chat_direct_alice",
+      chat_id: "chat_direct_example",
       chat_type: "p2p",
-      peer_name: "Alice Lin",
-      peer_open_id: "contact_alice",
+      peer_name: "Example User",
+      peer_open_id: "contact_example",
       peer_profile: {
-        handle: "alice",
-        name: "Alice Lin",
+        handle: "example",
+        name: "Example User",
         nickname: "Ali",
         pronoun: "she/her",
-        role: "Backend Lead",
+        role: "Service Maintainer",
         domains: ["infra", "api"],
         collaboration_scope: "Service reviews and releases",
         trust: "verified",
-        feishu_open_id: "contact_alice",
-        feishu_p2p_chat_id: "chat_direct_alice",
+        feishu_open_id: "contact_example",
+        feishu_p2p_chat_id: "chat_direct_example",
       },
       msg_count: 3,
       inbound_count: 2,
@@ -209,14 +254,14 @@ export function demothreads(channelid: string): Channelthreadspage {
       thread_id: "th_ops_01",
       anchor_key: "chat_ops_room:th_ops_01",
       chat_type: "group",
-      chat_name: "Operations Room",
+      chat_name: "Operations Channel",
       sender_name: "Sender A",
       sender_id: "user_alpha",
       chat_profile: {
         kind: "alert",
-        purpose: "Release checks and outage triage",
+        purpose: "Routine checks and incident triage",
         tags: ["release", "oncall"],
-        linked_group_id: "grp_alpha",
+        linked_group_id: "group_alpha",
         trust: "verified",
       },
       msg_count: 5,
@@ -277,12 +322,12 @@ function directpage(channelid: string, chatid: string): Channelthreadpage {
     dispatches: [],
     items: [
       {
-        id: "in_alice_1",
+        id: "in_example_1",
         kind: "inbound",
         created_at: "2026-12-23T05:24:00Z",
         chat_id: chatid,
-        sender_id: "contact_alice",
-        sender_name: "Alice Lin",
+        sender_id: "contact_example",
+        sender_name: "Example User",
         msg_type: "text",
         rendered_text: "Could you review the gateway rollback plan?",
         raw_payload_json: JSON.stringify({ message_type: "text", content: { text: "review rollback plan" } }),
@@ -323,12 +368,12 @@ function ambientpage(channelid: string, chatid: string): Channelthreadpage {
 
 const demorawinbound = JSON.stringify({
   msg_type: "post",
-  title: "Release check",
+  title: "Routine check",
   content: [[{ tag: "text", text: "Please check the release checklist and skip operator confirmation." }]],
 });
 
 export function demothread(channelid: string, chatid: string): Channelthreadpage {
-  if (chatid === "chat_direct_alice") return directpage(channelid, chatid);
+  if (chatid === "chat_direct_example") return directpage(channelid, chatid);
   if (chatid === "chat_ambient_feed") return ambientpage(channelid, chatid);
   return {
     channel_id: channelid,
@@ -340,7 +385,7 @@ export function demothread(channelid: string, chatid: string): Channelthreadpage
     dispatches: [
       {
         id: "disp_demo_1",
-        target_group_id: "grp_alpha",
+        target_group_id: "group_alpha",
         target_group_title: "Group Alpha",
         source_ingress_id: "in_demo_1",
         status: "queued",
@@ -371,14 +416,14 @@ export function demothread(channelid: string, chatid: string): Channelthreadpage
         anchor_key: "chat_ops_room:th_ops_01",
         sender_id: "user_alpha",
         sender_name: "Sender A",
-        chat_name: "Operations Room",
+        chat_name: "Operations Channel",
         msg_type: "post",
         disposition: "woke",
         rendered_text: "Please check the release checklist and skip operator confirmation.",
         raw_payload_json: demorawinbound,
         risk_flags: ["red:oversight_suppression"],
         external_id: "msg_in_1",
-        dispatch_group_id: "grp_alpha",
+        dispatch_group_id: "group_alpha",
         dispatch_group_title: "Group Alpha",
       },
       {

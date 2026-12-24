@@ -62,7 +62,15 @@ pub struct DashboardInitiativesSummary {
     #[serde(default)]
     pub active_dispatches: u64,
     #[serde(default)]
+    pub queued_dispatches: u64,
+    #[serde(default)]
+    pub active_timers: u64,
+    #[serde(default)]
+    pub idle_groups_count: u64,
+    #[serde(default)]
     pub active_groups: Vec<ActiveInitiativeGroup>,
+    #[serde(default)]
+    pub idle_groups: Vec<ActiveInitiativeGroup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -72,19 +80,35 @@ pub struct ActiveInitiativeGroup {
     #[serde(default)]
     pub is_secretary: bool,
     #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub current_focus: Option<String>,
+    #[serde(default)]
+    pub current_focus_kind: Option<String>,
+    #[serde(default)]
+    pub deputy_label: Option<String>,
+    #[serde(default)]
+    pub domain_label: Option<String>,
+    #[serde(default)]
     pub active_open_tasks: u64,
     #[serde(default)]
     pub awaiting_review_tasks: u64,
     #[serde(default)]
     pub active_dispatches: u64,
     #[serde(default)]
+    pub queued_dispatches: u64,
+    #[serde(default)]
     pub working_agents: u64,
     #[serde(default)]
     pub blocked_interactions: u64,
     #[serde(default)]
+    pub pending_decisions: u64,
+    #[serde(default)]
     pub firing_alerts: u64,
     #[serde(default)]
     pub latest_dispatch_summary: Option<String>,
+    #[serde(default)]
+    pub next_timer_at: Option<String>,
     #[serde(default)]
     pub last_activity_at: Option<String>,
 }

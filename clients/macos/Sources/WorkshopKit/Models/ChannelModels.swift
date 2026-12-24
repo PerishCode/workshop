@@ -178,6 +178,197 @@ public struct ChannelDispatchLink: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+extension KeyedDecodingContainer {
+    fileprivate func metricInt(_ key: Key) -> Int { (try? decodeIfPresent(Int.self, forKey: key)) ?? 0 }
+}
+
+public struct ChannelFunnelMetrics: Codable, Sendable, Equatable {
+    public var ingressTotal = 0
+    public var handledZeroToken = 0
+    public var breakerBlocked = 0
+    public var quotaShed = 0
+    public var quarantined = 0
+    public var alertFolded = 0
+    public var wokeTurns = 0
+    public var admitted: Int?
+    public var filtered: Int?
+    public var dropped: Int?
+    public var resolvedAdmitted: Int { admitted ?? wokeTurns }
+    public var resolvedFiltered: Int { filtered ?? quarantined + handledZeroToken + alertFolded }
+    public var resolvedDropped: Int { dropped ?? quotaShed + breakerBlocked }
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ingressTotal = c.metricInt(.ingressTotal)
+        handledZeroToken = c.metricInt(.handledZeroToken)
+        breakerBlocked = c.metricInt(.breakerBlocked)
+        quotaShed = c.metricInt(.quotaShed)
+        quarantined = c.metricInt(.quarantined)
+        alertFolded = c.metricInt(.alertFolded)
+        wokeTurns = c.metricInt(.wokeTurns)
+        admitted = try c.decodeIfPresent(Int.self, forKey: .admitted)
+        filtered = try c.decodeIfPresent(Int.self, forKey: .filtered)
+        dropped = try c.decodeIfPresent(Int.self, forKey: .dropped)
+    }
+}
+
+public struct ChannelDeliveryMetrics: Codable, Sendable, Equatable {
+    public var applied = 0
+    public var pending = 0
+    public var failed = 0
+    public var unknown = 0
+    public var messageApplied: Int?
+    public var messagePending: Int?
+    public var messageFailed: Int?
+    public var messageUnknown: Int?
+    public var ephemeralApplied: Int?
+    public var ephemeralFailed: Int?
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        applied = c.metricInt(.applied)
+        pending = c.metricInt(.pending)
+        failed = c.metricInt(.failed)
+        unknown = c.metricInt(.unknown)
+        messageApplied = try c.decodeIfPresent(Int.self, forKey: .messageApplied)
+        messagePending = try c.decodeIfPresent(Int.self, forKey: .messagePending)
+        messageFailed = try c.decodeIfPresent(Int.self, forKey: .messageFailed)
+        messageUnknown = try c.decodeIfPresent(Int.self, forKey: .messageUnknown)
+        ephemeralApplied = try c.decodeIfPresent(Int.self, forKey: .ephemeralApplied)
+        ephemeralFailed = try c.decodeIfPresent(Int.self, forKey: .ephemeralFailed)
+    }
+}
+
+public struct ChannelAttributionMetrics: Codable, Sendable, Equatable {
+    public var turns = 0
+    public var inputTokens = 0
+    public var outputTokens = 0
+    public var totalTokens = 0
+    public var billableTokens: Int?
+    public var cachedTokens: Int?
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        turns = c.metricInt(.turns)
+        inputTokens = c.metricInt(.inputTokens)
+        outputTokens = c.metricInt(.outputTokens)
+        totalTokens = c.metricInt(.totalTokens)
+        billableTokens = try c.decodeIfPresent(Int.self, forKey: .billableTokens)
+        cachedTokens = try c.decodeIfPresent(Int.self, forKey: .cachedTokens)
+    }
+}
+
+public struct ChannelMetricRecord: Codable, Sendable, Identifiable, Equatable {
+    public var id = ""
+    public var name = ""
+    public var kind = ""
+    public var status = ""
+    public var connected = false
+    public var lastError: String?
+    public var circuitMode = ""
+    public var quotaFloorPct = 0
+    public var funnel = ChannelFunnelMetrics()
+    public var deliveries = ChannelDeliveryMetrics()
+    public var attribution = ChannelAttributionMetrics()
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        connected = try c.decodeIfPresent(Bool.self, forKey: .connected) ?? false
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        circuitMode = try c.decodeIfPresent(String.self, forKey: .circuitMode) ?? ""
+        quotaFloorPct = c.metricInt(.quotaFloorPct)
+        funnel = try c.decodeIfPresent(ChannelFunnelMetrics.self, forKey: .funnel) ?? .init()
+        deliveries = try c.decodeIfPresent(ChannelDeliveryMetrics.self, forKey: .deliveries) ?? .init()
+        attribution = try c.decodeIfPresent(ChannelAttributionMetrics.self, forKey: .attribution) ?? .init()
+    }
+}
+
+public struct ChannelSummaryMetrics: Codable, Sendable, Equatable {
+    public var totalChannels = 0
+    public var connectedChannels = 0
+    public var degradedChannels = 0
+    public var pausedChannels = 0
+    public var ingressTotal = 0
+    public var handledZeroToken = 0
+    public var breakerBlocked = 0
+    public var quotaShed = 0
+    public var quarantined = 0
+    public var alertFolded = 0
+    public var wokeTurns = 0
+    public var deliveriesApplied = 0
+    public var deliveriesPending = 0
+    public var deliveriesFailed = 0
+    public var deliveriesUnknown = 0
+    public var attributedTokens = 0
+    public var admitted: Int?
+    public var filtered: Int?
+    public var dropped: Int?
+    public var messageDeliveriesApplied: Int?
+    public var messageDeliveriesPending: Int?
+    public var messageDeliveriesFailed: Int?
+    public var messageDeliveriesUnknown: Int?
+    public var ephemeralDeliveriesApplied: Int?
+    public var ephemeralDeliveriesFailed: Int?
+    public var attributedBillableTokens: Int?
+    public var attributedTurns: Int?
+    public var resolvedAdmitted: Int { admitted ?? wokeTurns }
+    public var resolvedFiltered: Int { filtered ?? quarantined + handledZeroToken + alertFolded }
+    public var resolvedDropped: Int { dropped ?? quotaShed + breakerBlocked }
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalChannels = c.metricInt(.totalChannels)
+        connectedChannels = c.metricInt(.connectedChannels)
+        degradedChannels = c.metricInt(.degradedChannels)
+        pausedChannels = c.metricInt(.pausedChannels)
+        ingressTotal = c.metricInt(.ingressTotal)
+        handledZeroToken = c.metricInt(.handledZeroToken)
+        breakerBlocked = c.metricInt(.breakerBlocked)
+        quotaShed = c.metricInt(.quotaShed)
+        quarantined = c.metricInt(.quarantined)
+        alertFolded = c.metricInt(.alertFolded)
+        wokeTurns = c.metricInt(.wokeTurns)
+        deliveriesApplied = c.metricInt(.deliveriesApplied)
+        deliveriesPending = c.metricInt(.deliveriesPending)
+        deliveriesFailed = c.metricInt(.deliveriesFailed)
+        deliveriesUnknown = c.metricInt(.deliveriesUnknown)
+        attributedTokens = c.metricInt(.attributedTokens)
+        admitted = try c.decodeIfPresent(Int.self, forKey: .admitted)
+        filtered = try c.decodeIfPresent(Int.self, forKey: .filtered)
+        dropped = try c.decodeIfPresent(Int.self, forKey: .dropped)
+        messageDeliveriesApplied = try c.decodeIfPresent(Int.self, forKey: .messageDeliveriesApplied)
+        messageDeliveriesPending = try c.decodeIfPresent(Int.self, forKey: .messageDeliveriesPending)
+        messageDeliveriesFailed = try c.decodeIfPresent(Int.self, forKey: .messageDeliveriesFailed)
+        messageDeliveriesUnknown = try c.decodeIfPresent(Int.self, forKey: .messageDeliveriesUnknown)
+        ephemeralDeliveriesApplied = try c.decodeIfPresent(Int.self, forKey: .ephemeralDeliveriesApplied)
+        ephemeralDeliveriesFailed = try c.decodeIfPresent(Int.self, forKey: .ephemeralDeliveriesFailed)
+        attributedBillableTokens = try c.decodeIfPresent(Int.self, forKey: .attributedBillableTokens)
+        attributedTurns = try c.decodeIfPresent(Int.self, forKey: .attributedTurns)
+    }
+}
+
+public struct ChannelOverviewRecord: Codable, Sendable, Equatable {
+    public var window = ""
+    public var summary = ChannelSummaryMetrics()
+    public var channels: [ChannelMetricRecord] = []
+
+    public init() {}
+}
+
 public enum ChannelPanel: String, CaseIterable, Identifiable, Sendable {
     case direct
     case group

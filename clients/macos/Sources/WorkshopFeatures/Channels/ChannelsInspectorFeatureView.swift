@@ -42,6 +42,7 @@ public struct ChannelsInspectorFeatureView: View {
             if let thread = container.channels.selectedThread {
                 if thread.isGroup { groupProfile(thread) } else { personProfile(thread) }
             }
+            if let metrics = container.channels.selectedChannelMetrics { channelMetrics(metrics) }
             safety
             if let itemId = container.channels.rawInspectItemId,
                 let item = container.channels.timeline.first(where: { $0.id == itemId })
@@ -141,6 +142,28 @@ public struct ChannelsInspectorFeatureView: View {
             Toggle("暂停此会话自动回复", isOn: muteBinding).uiAnchor(id: "channels.mute", role: "toggle", label: "暂停此会话自动回复")
             Toggle("暂停通道外发", isOn: killSwitchBinding).uiAnchor(
                 id: "channels.killswitch", role: "toggle", label: "暂停通道外发")
+        }
+    }
+
+    private func channelMetrics(_ metrics: ChannelMetricRecord) -> some View {
+        let summaries = [
+            ChannelMetricPresentation.inbound(metrics), ChannelMetricPresentation.outbound(metrics),
+            ChannelMetricPresentation.cost(metrics),
+        ]
+        return VStack(alignment: .leading, spacing: WorkshopTokens.Spacing.xs) {
+            Text("Channel metrics").font(WorkshopTokens.Typography.headline)
+            ForEach(summaries, id: \.label, content: metricRow)
+        }
+    }
+
+    private func metricRow(_ summary: ChannelMetricSummary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(summary.label)
+                Spacer()
+                Text(summary.value).fontWeight(.semibold)
+            }
+            Text(summary.detail).font(.caption).foregroundStyle(summary.isWarning ? .orange : .secondary)
         }
     }
 

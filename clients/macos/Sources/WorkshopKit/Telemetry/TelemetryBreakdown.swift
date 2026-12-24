@@ -125,3 +125,66 @@ public struct OriginRelayRow: Equatable, Sendable, Identifiable {
         self.hasRelayCounts = hasRelayCounts
     }
 }
+
+extension TelemetryMath {
+    public static func workstreamStatusPriority(_ status: String) -> Int {
+        switch status.lowercased() {
+        case "decision": 6
+        case "alert": 5
+        case "working": 4
+        case "review": 3
+        case "queued": 2
+        default: 1
+        }
+    }
+
+    public static func workstreamStatus(_ records: [ActiveInitiativeGroupRecord]) -> String {
+        records.max { workstreamStatusPriority($0.status) < workstreamStatusPriority($1.status) }?.status ?? "idle"
+    }
+
+    public static func workstreamDomain(_ record: ActiveInitiativeGroupRecord) -> String {
+        record.domainLabel ?? record.deputyLabel ?? "General"
+    }
+
+    public static func workstreamGroups(_ records: [ActiveInitiativeGroupRecord]) -> [WorkstreamDomainGroup] {
+        Dictionary(grouping: records, by: workstreamDomain)
+            .map { key, values in WorkstreamDomainGroup(domain: key, records: values) }
+            .sorted { $0.domain.localizedCaseInsensitiveCompare($1.domain) == .orderedAscending }
+    }
+
+    public static func workstreamCount(_ value: Int64, unit: String) -> String {
+        value == 0 ? "—" : "\(value) \(unit)"
+    }
+
+    public static func workingCount(_ value: Int64) -> String { "\(value) working" }
+
+    public static func relativeWorkstreamTime(_ raw: String?, now: Date = Date()) -> String {
+        guard let raw, let date = parseWorkstreamDate(raw) else { return "—" }
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 1 { return "Active" }
+        if seconds < 60 { return "\(Int(seconds.rounded()))s ago" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes)m ago" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours)h ago" }
+        return "\(hours / 24)d ago"
+    }
+
+    public static func nextWorkstreamTimer(_ raw: String?, timeZone: TimeZone = .current) -> String {
+        guard let raw, let date = parseWorkstreamDate(raw) else { return "—" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return "⏰ "
+            + String(
+                format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
+    }
+
+    private static func parseWorkstreamDate(_ raw: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: raw) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
+    }
+}

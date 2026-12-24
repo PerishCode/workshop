@@ -20,6 +20,7 @@ public struct TelemetryFeatureView: View {
                 trailingCaptionBanner(caption)
             }
             summaryRow
+            workstreamsSection
             additiveMetrics
             coordExecSection
             usageSection
@@ -126,6 +127,11 @@ public struct TelemetryFeatureView: View {
             dashboard: container.telemetry.dashboard,
             split: container.telemetry.coordExecSplit
         )
+    }
+
+    private var workstreamsSection: some View {
+        WorkstreamsBaseCardView(items: TelemetryPresentation.workstreamItems(container.telemetry.dashboard))
+            .accessibilityIdentifier("telemetry.workstreams")
     }
 
     private func metricTile(_ label: String, _ value: String) -> some View {

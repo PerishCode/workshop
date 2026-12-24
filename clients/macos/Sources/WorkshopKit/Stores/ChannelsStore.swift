@@ -4,6 +4,7 @@ import Observation
 @Observable @MainActor
 public final class ChannelsStore {
     public var channels: [ChannelRecord] = []
+    public var channelOverview: ChannelOverviewRecord?
     public var selectedChannelId: String?
     public var threads: [ChannelThreadSummary] = []
     public var selectedChatId: String?
@@ -41,6 +42,10 @@ public final class ChannelsStore {
     public var onOpenDispatchGroup: ((String) -> Void)?
     public var selectedChannel: ChannelRecord? {
         channels.first { $0.id == selectedChannelId }
+    }
+    public var selectedChannelMetrics: ChannelMetricRecord? {
+        guard let selectedChannelId else { return nil }
+        return channelOverview?.channels.first { $0.id == selectedChannelId }
     }
     public var selectedThread: ChannelThreadSummary? {
         guard let key = selectedChatId else { return nil }
@@ -208,6 +213,7 @@ public final class ChannelsStore {
     public func selectChannel(_ id: String) async {
         selectedChannelId = id
         resetChannelState()
+        await loadChannelOverview()
         await loadRules(id)
         await fetchThreadsPage(channelId: id, cursor: nil, append: false)
         if filteredThreads.isEmpty, let fallback = threads.first {
@@ -216,6 +222,9 @@ public final class ChannelsStore {
         if let first = filteredThreads.first {
             await selectThread(first)
         }
+    }
+    public func loadChannelOverview() async {
+        do { channelOverview = try await client.fetchChannelOverview() } catch { channelOverview = nil }
     }
     public func selectThread(_ chatId: String) async {
         if let match = threads.first(where: { $0.id == chatId || $0.chatId == chatId }) {

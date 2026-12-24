@@ -1,8 +1,12 @@
+use super::initiatives::{
+    canonical_status, classify_dispatches, load_active_timers, load_non_cancelled_dispatches,
+    load_pending_wakes, pick_focus, resolve_attribution, status_rank, timer_summary_by_group,
+};
 use super::rfc3339;
 use crate::dashboard::fleet::is_working;
 use crate::store::{Result, many};
 use rusqlite::Connection;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use time::{Duration, OffsetDateTime};
 use workshop_core::*;
 
@@ -25,11 +29,6 @@ struct AlertRollup {
 
 fn load_alerts(db: &Connection, group_id: Option<GroupId>) -> Result<Vec<InternalAlert>> {
     let sql = "SELECT data FROM internal_alerts WHERE (?1 IS NULL OR source_group_id=?1) ORDER BY last_fired_at DESC, id DESC";
-    many(db, sql, [group_id.map(|g| g.to_string())])
-}
-
-fn load_active_dispatches(db: &Connection, group_id: Option<GroupId>) -> Result<Vec<Dispatch>> {
-    let sql = "SELECT data FROM dispatches WHERE status!='cancelled' AND json_extract(data,'$.completed_at') IS NULL AND (?1 IS NULL OR target_group_id=?1) ORDER BY rowid DESC";
     many(db, sql, [group_id.map(|g| g.to_string())])
 }
 
@@ -175,21 +174,28 @@ fn rollup_alerts(
 fn group_initiative(
     group: &Group,
     agents: &[Agent],
+    agent_map: &HashMap<AgentId, &Agent>,
     tasks: &[Task],
     turns: &[Turn],
     dispatches: &[Dispatch],
     interactions: &[Interaction],
     alerts: &AlertRollup,
+    next_timers: &HashMap<GroupId, String>,
     secretary_group_id: Option<GroupId>,
-) -> Option<(OffsetDateTime, ActiveInitiativeGroup)> {
+    now: OffsetDateTime,
+) -> (OffsetDateTime, ActiveInitiativeGroup) {
     let gid = group.id;
     let mut last = group
         .last_hint_at
         .map_or(group.updated_at, |h| h.max(group.updated_at));
     let mut active_open_tasks = 0u64;
     let mut awaiting_review_tasks = 0u64;
+    let mut open_task_ids: HashSet<TaskId> = HashSet::new();
     for task in tasks.iter().filter(|t| t.group_id == gid) {
         last = last.max(task.updated_at);
+        if matches!(task.status, TaskStatus::Open | TaskStatus::Repairing) {
+            open_task_ids.insert(task.id);
+        }
         active_open_tasks += u64::from(task.status == TaskStatus::Open);
         awaiting_review_tasks += u64::from(task.status == TaskStatus::Submitted);
     }
@@ -204,17 +210,14 @@ fn group_initiative(
                 .max(turn.started_at),
         );
     }
-    let mut active_dispatches = 0u64;
-    let mut latest_dispatch: Option<&Dispatch> = None;
-    for d in dispatches.iter().filter(|d| d.target_group_id == gid) {
-        active_dispatches += 1;
-        last = last.max(d.updated_at);
-        let newer = latest_dispatch
-            .is_none_or(|cur| (d.updated_at, d.created_at) > (cur.updated_at, cur.created_at));
-        if newer {
-            latest_dispatch = Some(d);
-        }
+    let has_active_work = active_open_tasks > 0 || working_agents > 0;
+    let dispatch_stats = classify_dispatches(dispatches, gid, &open_task_ids, has_active_work, now);
+    if let Some(at) = dispatch_stats.latest_activity {
+        last = last.max(at);
     }
+    let latest_dispatch = dispatch_stats
+        .latest_queued
+        .or(dispatch_stats.latest_live_delivered);
     let mut blocked_interactions = 0u64;
     for i in interactions.iter().filter(|i| i.source_group_id == gid) {
         blocked_interactions += 1;
@@ -224,27 +227,47 @@ fn group_initiative(
     if let Some(alert_at) = alerts.last_alert_by_group.get(&gid) {
         last = last.max(*alert_at);
     }
-    if active_open_tasks + active_dispatches + working_agents + blocked_interactions + firing_alerts
-        == 0
-    {
-        return None;
-    }
-    Some((
+    let status = canonical_status(
+        blocked_interactions,
+        firing_alerts,
+        working_agents,
+        awaiting_review_tasks,
+        dispatch_stats.queued,
+        active_open_tasks,
+    );
+    let (current_focus, current_focus_kind) = if status == "idle" {
+        (None, None)
+    } else {
+        let focus = pick_focus(gid, interactions, tasks, latest_dispatch);
+        (focus.text, focus.kind)
+    };
+    let (deputy_label, domain_label) =
+        resolve_attribution(group, dispatches, agent_map, secretary_group_id);
+    let active_dispatches = dispatch_stats.queued + dispatch_stats.live_delivered;
+    (
         last,
         ActiveInitiativeGroup {
             group_id: gid.to_string(),
             title: group.title.clone(),
             is_secretary: secretary_group_id == Some(gid),
+            status: status.to_string(),
+            current_focus,
+            current_focus_kind,
+            deputy_label,
+            domain_label,
             active_open_tasks,
             awaiting_review_tasks,
             active_dispatches,
+            queued_dispatches: dispatch_stats.queued,
             working_agents,
             blocked_interactions,
+            pending_decisions: blocked_interactions,
             firing_alerts,
             latest_dispatch_summary: latest_dispatch.map(|d| d.summary.clone()),
+            next_timer_at: next_timers.get(&gid).cloned(),
             last_activity_at: Some(rfc3339(last)),
         },
-    ))
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -261,45 +284,57 @@ pub(crate) fn aggregate(
     now: OffsetDateTime,
 ) -> Result<CommandTelemetry> {
     let alerts = load_alerts(db, group_id)?;
-    let dispatches = load_active_dispatches(db, group_id)?;
+    let dispatches = load_non_cancelled_dispatches(db, group_id)?;
     let interactions = load_pending_interactions(db, group_id)?;
+    let timers = load_active_timers(db, group_id)?;
+    let wakes = load_pending_wakes(db, group_id)?;
+    let (timer_counts, next_timers) = timer_summary_by_group(&timers, &wakes);
     let group_map: HashMap<GroupId, &Group> = groups.iter().map(|g| (g.id, g)).collect();
     let alert_rollup = rollup_alerts(&alerts, &group_map, agent_map, cutoff, now);
-    let mut rows: Vec<_> = groups
-        .iter()
-        .filter(|g| g.status != GroupStatus::Archived)
-        .filter_map(|g| {
-            group_initiative(
-                g,
-                agents,
-                tasks,
-                turns,
-                &dispatches,
-                &interactions,
-                &alert_rollup,
-                secretary_group_id,
-            )
-        })
-        .collect();
-    rows.sort_by(|(at_a, a), (at_b, b)| {
-        (
-            b.blocked_interactions,
-            b.active_dispatches,
-            b.active_open_tasks,
-            at_b,
-        )
-            .cmp(&(
-                a.blocked_interactions,
-                a.active_dispatches,
-                a.active_open_tasks,
-                at_a,
-            ))
+    let mut active_rows = Vec::new();
+    let mut idle_rows = Vec::new();
+    let mut active_dispatches_total = 0u64;
+    let mut queued_dispatches_total = 0u64;
+    let mut active_timers_total = 0u64;
+    for g in groups.iter().filter(|g| g.status != GroupStatus::Archived) {
+        let (last, item) = group_initiative(
+            g,
+            agents,
+            agent_map,
+            tasks,
+            turns,
+            &dispatches,
+            &interactions,
+            &alert_rollup,
+            &next_timers,
+            secretary_group_id,
+            now,
+        );
+        active_dispatches_total += item.active_dispatches;
+        queued_dispatches_total += item.queued_dispatches;
+        active_timers_total += timer_counts.get(&g.id).copied().unwrap_or(0);
+        if item.status == "idle" {
+            idle_rows.push((last, item));
+        } else {
+            active_rows.push((last, item));
+        }
+    }
+    active_rows.sort_by(|(at_a, a), (at_b, b)| {
+        (status_rank(&b.status), at_b)
+            .cmp(&(status_rank(&a.status), at_a))
             .then_with(|| a.group_id.cmp(&b.group_id))
     });
+    idle_rows
+        .sort_by(|(at_a, a), (at_b, b)| at_b.cmp(at_a).then_with(|| a.group_id.cmp(&b.group_id)));
+    let idle_groups_count = idle_rows.len() as u64;
     let initiatives = DashboardInitiativesSummary {
         pending_interactions: interactions.len() as u64,
-        active_dispatches: dispatches.len() as u64,
-        active_groups: rows.into_iter().map(|(_, item)| item).collect(),
+        active_dispatches: active_dispatches_total,
+        queued_dispatches: queued_dispatches_total,
+        active_timers: active_timers_total,
+        idle_groups_count,
+        active_groups: active_rows.into_iter().map(|(_, item)| item).collect(),
+        idle_groups: idle_rows.into_iter().map(|(_, item)| item).collect(),
     };
     Ok(CommandTelemetry {
         repeated_prefix_alerts_24h: alert_rollup.repeated_prefix_24h,

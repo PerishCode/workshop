@@ -1,11 +1,23 @@
 <script lang="ts">
 import type { Channeloverview, Dashboardwindow } from "@workshop/client";
-import { Button, Card, Grid, Icon, Line, Meter, Note, Stack, Tag, Text } from "@workshop/components";
-import { percent, tokens } from "../lib/format";
+import { Button, Card, Grid, Icon, Line, Note, Stack, Tag, Text } from "@workshop/components";
+import { tokens } from "../lib/format";
 import type { Store } from "../lib/store";
 import { windowlabel } from "../window/kpi";
 import { demooverview, emptyoverview } from "./demo";
-import { summaryratio, summaryshielded } from "./metrics";
+import {
+  attributedturns,
+  billabletokens,
+  droptone,
+  ephemeralapplied,
+  messageapplied,
+  messagefailed,
+  messagepending,
+  messageunknown,
+  summaryadmitted,
+  summarydropped,
+  summaryfiltered,
+} from "./metrics";
 import { loadoverview } from "./service";
 
 let {
@@ -29,8 +41,9 @@ let seq = 0;
 
 let overview = $derived(initial ?? loaded ?? (store?.api ? emptyoverview(window) : demooverview(window)));
 let summary = $derived(overview.summary);
-let shielded = $derived(summaryshielded(summary));
-let ratio = $derived(summaryratio(summary));
+let admitted = $derived(summaryadmitted(summary));
+let filtered = $derived(summaryfiltered(summary));
+let dropped = $derived(summarydropped(summary));
 let missing = $derived(unavailable || status === "unavailable");
 let healthtone = $derived(
   summary.degraded_channels > 0
@@ -42,7 +55,7 @@ let healthtone = $derived(
         : ("neutral" as const),
 );
 let deliverytone = $derived(
-  summary.deliveries_unknown > 0 || summary.deliveries_failed > 0
+  messageunknown(summary) > 0 || messagefailed(summary) > 0
     ? ("danger" as const)
     : summary.deliveries_pending > 0
       ? ("warn" as const)
@@ -63,28 +76,14 @@ $effect(() => {
 });
 </script>
 
-{#snippet healthbadges()}
-  {#if missing}
-    <Tag tone="neutral">Unavailable</Tag>
-  {:else}
-    <Tag tone={healthtone} dot pulse={summary.connected_channels > 0}>
-      {summary.connected_channels} / {summary.total_channels} online
-    </Tag>
-    {#if summary.degraded_channels > 0}
-      <Tag tone="danger">{summary.degraded_channels} degraded</Tag>
-    {/if}
-    {#if summary.paused_channels > 0}
-      <Tag tone="warn">{summary.paused_channels} paused</Tag>
-    {/if}
-  {/if}
-{/snippet}
-
 {#snippet header()}
   <Line flow="fold" justify="space-between" gap="0.5rem">
     <Line flow="fold" gap="0.45rem">
       <Icon name="channel" size={16} />
       <Text kind="heading" as="span">Bots & Channels</Text>
-      {@render healthbadges()}
+      {#if missing}
+        <Tag tone="neutral">Unavailable</Tag>
+      {/if}
     </Line>
     {#if openchannels}
       <Button size="sm" icon="channel" label="Open Channels" kind="secondary" onclick={openchannels} />
@@ -94,11 +93,15 @@ $effect(() => {
 
 {#snippet deliverypills()}
   <Line flow="fold" gap="0.3rem">
-    <Tag tone="ok">{summary.deliveries_applied} applied</Tag>
-    <Tag tone={summary.deliveries_pending ? "accent" : "neutral"}>{summary.deliveries_pending} pending</Tag>
-    <Tag tone={summary.deliveries_failed ? "danger" : "neutral"}>{summary.deliveries_failed} failed</Tag>
-    <Tag tone={summary.deliveries_unknown ? "danger" : "neutral"} dot={summary.deliveries_unknown > 0}>
-      {summary.deliveries_unknown} unknown
+    <Tag tone="ok">{messageapplied(summary)} replies</Tag>
+    <Tag tone={ephemeralapplied(summary) ? "neutral" : "neutral"}>{ephemeralapplied(summary)} live-card updates</Tag>
+    <Tag tone={messagepending(summary) ? "accent" : "neutral"}>{messagepending(summary)} pending</Tag>
+    <Tag tone={messagefailed(summary) ? "danger" : "neutral"}>{messagefailed(summary)} failed</Tag>
+    {#if summary.deliveries_failed !== messagefailed(summary)}
+      <Tag tone="danger">{summary.deliveries_failed} total failures</Tag>
+    {/if}
+    <Tag tone={messageunknown(summary) ? "danger" : "neutral"} dot={messageunknown(summary) > 0}>
+      {messageunknown(summary)} unknown
     </Tag>
   </Line>
 {/snippet}
@@ -106,24 +109,24 @@ $effect(() => {
 {#snippet metrics()}
   <Grid columns={4} gap="0.6rem">
     <Card compact mark={healthtone}>
-      <Text kind="label">Bot Health</Text>
+      <Text kind="label">Bots Online</Text>
       <Text kind="metric">{summary.connected_channels} / {summary.total_channels}</Text>
       <Text kind="muted">{summary.degraded_channels} degraded · {summary.paused_channels} paused</Text>
     </Card>
-    <Card compact mark={ratio >= 0.5 ? "ok" : "accent"}>
-      <Text kind="label">Ingress Funnel</Text>
-      <Text kind="metric">{percent(ratio)} shielded</Text>
-      <Text kind="muted">{shielded} / {summary.ingress_total} 0-token · {summary.woke_turns} LLM wakes</Text>
+    <Card compact mark={dropped > 0 ? droptone(dropped) : "ok"}>
+      <Text kind="label">Inbound Messages</Text>
+      <Text kind="metric">{admitted} admitted</Text>
+      <Text kind="muted">{filtered} ignored (unrouted/static) · {dropped} shed/blocked</Text>
     </Card>
     <Card compact mark={deliverytone}>
-      <Text kind="label">Deliveries</Text>
-      <Text kind="metric">{summary.deliveries_applied}</Text>
+      <Text kind="label">Outbound Replies</Text>
+      <Text kind="metric">{messageapplied(summary)} replies</Text>
       {@render deliverypills()}
     </Card>
     <Card compact mark="accent">
-      <Text kind="label">Bot Tokens</Text>
-      <Text kind="metric">{tokens(summary.attributed_tokens)}</Text>
-      <Text kind="muted">{summary.woke_turns} woke turns · {windowlabel(window)}</Text>
+      <Text kind="label">Channel Cost (Billable)</Text>
+      <Text kind="metric">{tokens(billabletokens(summary))} billable</Text>
+      <Text kind="muted">{attributedturns(summary)} LLM turns · {windowlabel(window)}</Text>
     </Card>
   </Grid>
 {/snippet}
@@ -139,12 +142,6 @@ $effect(() => {
       <Note tone="danger">{error}</Note>
     {:else}
       {@render metrics()}
-      <Meter
-        label="0-Token Offload Ratio (Static + Folded + Breaker + Quota Shed + Quarantined)"
-        value={shielded}
-        max={Math.max(1, summary.ingress_total)}
-        tone={ratio >= 0.5 ? "ok" : "accent"}
-      />
     {/if}
   </Stack>
 </Card>

@@ -68,7 +68,7 @@ it("renders the dark folio workbench, ChatGPT threads and centered material moda
   expect(rail).not.toContain("Spawn Agent");
 
   const dash = render(Dashboard, { props: { data: props.data, dashboard: props.dashboard, refresh: vi.fn() } }).body;
-  for (const label of "Dashboard|Internal Alerts &amp; Deputy Triage|Pending Decisions &amp; Core Initiatives|Secretary Desk".split(
+  for (const label of "Dashboard|Internal Alerts &amp; Deputy Triage|Workstreams|Decisions|Queued &amp; Timers".split(
     "|",
   ))
     expect(dash).toContain(label);

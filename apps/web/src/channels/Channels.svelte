@@ -22,7 +22,7 @@ import {
   Text,
   telemetryscope,
 } from "@workshop/components";
-import { percent, tokens } from "../lib/format";
+import { tokens } from "../lib/format";
 import type { Store } from "../lib/store";
 import Windowpick from "../window/Windowpick.svelte";
 import { windowlabel } from "../window/kpi";
@@ -30,7 +30,19 @@ import Channelcard from "./Channelcard.svelte";
 import Editorial from "./Editorial.svelte";
 import Mirror from "./Mirror.svelte";
 import { demooverview, demorules, emptyoverview } from "./demo";
-import { summaryratio, summaryshielded } from "./metrics";
+import {
+  attributedturns,
+  billabletokens,
+  droptone,
+  ephemeralapplied,
+  messageapplied,
+  messagefailed,
+  messagepending,
+  messageunknown,
+  summaryadmitted,
+  summarydropped,
+  summaryfiltered,
+} from "./metrics";
 import { loadoverview, loadrules, switchcircuit, togglechannel } from "./service";
 
 type Channeltab = "mirror" | "telemetry";
@@ -81,8 +93,9 @@ let seq = 0;
 
 let overview = $derived(initial ?? loaded ?? (store?.api ? emptyoverview(window) : demooverview(window)));
 let summary = $derived(overview.summary);
-let shielded = $derived(summaryshielded(summary));
-let ratio = $derived(summaryratio(summary));
+let admitted = $derived(summaryadmitted(summary));
+let filtered = $derived(summaryfiltered(summary));
+let dropped = $derived(summarydropped(summary));
 let missing = $derived(unavailable || status === "unavailable");
 
 function rulesfor(id: string): Channelrule[] {
@@ -167,9 +180,7 @@ function updaterules(channelid: string, rules: Channelrule[]) {
         <Text kind="title">Channels</Text>
         <Tag>{summary.total_channels}</Tag>
       </Line>
-      <Text kind="muted">
-        Bot connection health, 0-token ingress funnel, circuit breakers, delivery state machine and token attribution.
-      </Text>
+      <Text kind="muted"> Bot connection health, inbound messages, outbound replies and billable channel cost. </Text>
     </Stack>
     <Line flow="fold" gap="0.5rem">
       <Segment label="Channels view" options={taboptions} bind:value={() => tab, settab} />
@@ -181,10 +192,11 @@ function updaterules(channelid: string, rules: Channelrule[]) {
 
 {#snippet deliverytags()}
   <Line flow="fold" gap="0.25rem">
-    <Tag tone={summary.deliveries_pending ? "accent" : "neutral"}>{summary.deliveries_pending} pending</Tag>
-    <Tag tone={summary.deliveries_failed ? "danger" : "neutral"}>{summary.deliveries_failed} failed</Tag>
-    <Tag tone={summary.deliveries_unknown ? "danger" : "neutral"} dot={summary.deliveries_unknown > 0}>
-      {summary.deliveries_unknown} unknown
+    <Tag>{ephemeralapplied(summary)} live-card updates</Tag>
+    <Tag tone={messagepending(summary) ? "accent" : "neutral"}>{messagepending(summary)} pending</Tag>
+    <Tag tone={messagefailed(summary) ? "danger" : "neutral"}>{messagefailed(summary)} failed</Tag>
+    <Tag tone={messageunknown(summary) ? "danger" : "neutral"} dot={messageunknown(summary) > 0}>
+      {messageunknown(summary)} unknown
     </Tag>
   </Line>
 {/snippet}
@@ -192,24 +204,27 @@ function updaterules(channelid: string, rules: Channelrule[]) {
 {#snippet summarystrip()}
   <Grid columns={4} gap="0.75rem">
     <Card compact mark={summary.degraded_channels ? "danger" : summary.connected_channels ? "ok" : "neutral"}>
-      <Text kind="label">Connected Bots</Text>
+      <Text kind="label">Bots Online</Text>
       <Text kind="metric">{summary.connected_channels} / {summary.total_channels}</Text>
       <Text kind="muted">{summary.degraded_channels} degraded · {summary.paused_channels} paused</Text>
     </Card>
-    <Card compact mark={ratio >= 0.5 ? "ok" : "accent"}>
-      <Text kind="label">Ingress Funnel</Text>
-      <Text kind="metric">{summary.ingress_total}</Text>
-      <Text kind="muted">{percent(ratio)} 0-token shielded ({shielded}) · {summary.woke_turns} wakes</Text>
+    <Card compact mark={dropped > 0 ? droptone(dropped) : "ok"}>
+      <Text kind="label">Inbound Messages</Text>
+      <Text kind="metric">{admitted} admitted</Text>
+      <Text kind="muted">{filtered} ignored (unrouted/static) · {dropped} shed/blocked</Text>
     </Card>
-    <Card compact mark={summary.deliveries_unknown || summary.deliveries_failed ? "danger" : "ok"}>
-      <Text kind="label">Deliveries</Text>
-      <Text kind="metric">{summary.deliveries_applied} applied</Text>
+    <Card
+      compact
+      mark={messageunknown(summary) || messagefailed(summary) ? "danger" : messagepending(summary) ? "warn" : "ok"}
+    >
+      <Text kind="label">Outbound Replies</Text>
+      <Text kind="metric">{messageapplied(summary)} replies</Text>
       {@render deliverytags()}
     </Card>
     <Card compact mark="accent">
-      <Text kind="label">Attributed Tokens</Text>
-      <Text kind="metric">{tokens(summary.attributed_tokens)}</Text>
-      <Text kind="muted">{summary.woke_turns} woke turns · {windowlabel(window)}</Text>
+      <Text kind="label">Channel Cost (Billable)</Text>
+      <Text kind="metric">{tokens(billabletokens(summary))} billable</Text>
+      <Text kind="muted">{attributedturns(summary)} LLM turns · {windowlabel(window)}</Text>
     </Card>
   </Grid>
 {/snippet}

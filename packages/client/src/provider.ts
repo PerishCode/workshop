@@ -48,6 +48,9 @@ export type Circuitstate = "closed" | "open" | "quota_shed";
 export type Channelstatus = "disconnected" | "connecting" | "connected" | "degraded" | "paused" | "retired";
 
 export interface Channelfunnel {
+  admitted?: number;
+  filtered?: number;
+  dropped?: number;
   "ingress_total": number;
   "handled_zero_token": number;
   "breaker_blocked": number;
@@ -58,6 +61,12 @@ export interface Channelfunnel {
 }
 
 export interface Channeldeliveries {
+  "message_applied"?: number;
+  "message_pending"?: number;
+  "message_failed"?: number;
+  "message_unknown"?: number;
+  "ephemeral_applied"?: number;
+  "ephemeral_failed"?: number;
   applied: number;
   pending: number;
   failed: number;
@@ -65,6 +74,8 @@ export interface Channeldeliveries {
 }
 
 export interface Channelattribution {
+  "billable_tokens"?: number;
+  "cached_tokens"?: number;
   turns: number;
   "input_tokens": number;
   "output_tokens": number;
@@ -86,6 +97,9 @@ export interface Channelmetric {
 }
 
 export interface Channelsummary {
+  admitted?: number;
+  filtered?: number;
+  dropped?: number;
   "total_channels": number;
   "connected_channels": number;
   "degraded_channels": number;
@@ -102,6 +116,14 @@ export interface Channelsummary {
   "deliveries_failed": number;
   "deliveries_unknown": number;
   "attributed_tokens": number;
+  "message_deliveries_applied"?: number;
+  "message_deliveries_pending"?: number;
+  "message_deliveries_failed"?: number;
+  "message_deliveries_unknown"?: number;
+  "ephemeral_deliveries_applied"?: number;
+  "ephemeral_deliveries_failed"?: number;
+  "attributed_billable_tokens"?: number;
+  "attributed_turns"?: number;
 }
 
 export interface Channeloverview {

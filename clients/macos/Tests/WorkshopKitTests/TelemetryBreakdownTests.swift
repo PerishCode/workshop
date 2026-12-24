@@ -245,4 +245,49 @@ struct TelemetryBreakdownTests {
         #expect(abs(rows[1].lowToolRelayPct - 100.0) < 0.001)
         #expect(rows[2].hasRelayCounts == false)
     }
+
+    @Test func decodeInitiativesFullPayloadAndLegacyFallback() throws {
+        let json =
+            #"{"usage":{},"command":{"initiatives":{"pending_interactions":2,"queued_dispatches":3,"active_timers":1,"idle_groups_count":1,"active_groups":[{"group_id":"g1","title":"Core","status":"working","current_focus":"Ship","current_focus_kind":"task","deputy_label":"D","domain_label":"Platform","queued_dispatches":2,"pending_decisions":1,"next_timer_at":"2026-12-24T09:30:00Z","last_activity_at":"2026-12-24T09:00:00Z","latest_dispatch_summary":"Old","active_open_tasks":4,"working_agents":2,"blocked_tasks":1,"firing_alerts":0,"awaiting_review_tasks":1}],"idle_groups":[]}}}"#
+        let dashboard = try makeDecoder().decode(DashboardRecord.self, from: Data(json.utf8))
+        let initiatives = try #require(dashboard.command?.initiatives)
+        let group = try #require(initiatives.activeGroups.first)
+        #expect(initiatives.queuedDispatches == 3)
+        #expect(group.currentFocus == "Ship")
+        #expect(group.hasExplicitCurrentFocus)
+        #expect(group.blockedTasks == 1)
+
+        let legacy = #"{"usage":{}}"#
+        let old = try makeDecoder().decode(DashboardRecord.self, from: Data(legacy.utf8))
+        #expect(old.command == nil)
+    }
+
+    @Test func explicitNullCurrentFocusDoesNotUseLegacySummary() throws {
+        let json =
+            #"{"group_id":"g1","title":"Core","status":"working","current_focus":null,"latest_dispatch_summary":"Stale"}"#
+        let group = try makeDecoder().decode(ActiveInitiativeGroupRecord.self, from: Data(json.utf8))
+        #expect(group.hasExplicitCurrentFocus)
+        #expect(group.currentFocus == nil)
+        #expect(TelemetryMath.workstreamStatus([group]) == "working")
+    }
+
+    @Test func workstreamPriorityGroupingCountsAndTimes() {
+        let first = ActiveInitiativeGroupRecord(
+            groupId: "a", title: "A", status: "working", domainLabel: "Ops", activeOpenTasks: 2, workingAgents: 1)
+        let second = ActiveInitiativeGroupRecord(
+            groupId: "b", title: "B", status: "decision", domainLabel: "Ops", activeOpenTasks: 0, workingAgents: 0)
+        let third = ActiveInitiativeGroupRecord(groupId: "c", title: "C", status: "idle", deputyLabel: "Deputy")
+        #expect(TelemetryMath.workstreamStatus([first, second]) == "decision")
+        #expect(TelemetryMath.workstreamGroups([first, second, third]).map(\.domain) == ["Deputy", "Ops"])
+        #expect(TelemetryMath.workstreamGroups([first, second])[1].activeOpenTasks == 2)
+        #expect(TelemetryMath.workstreamCount(0, unit: "tasks") == "—")
+        #expect(TelemetryMath.workingCount(0) == "0 working")
+        let now = Date(timeIntervalSince1970: 1_735_026_000)
+        #expect(TelemetryMath.relativeWorkstreamTime(nil, now: now) == "—")
+        #expect(TelemetryMath.relativeWorkstreamTime("2024-12-24T09:00:00Z", now: now) == "Active")
+        #expect(TelemetryMath.relativeWorkstreamTime("2024-12-24T08:58:00Z", now: now) == "2m ago")
+        #expect(
+            TelemetryMath.nextWorkstreamTimer("2024-12-24T09:30:00Z", timeZone: TimeZone(secondsFromGMT: 0)!)
+                == "⏰ 09:30")
+    }
 }

@@ -6,6 +6,22 @@ import Mirror from "@/channels/Mirror.svelte";
 import Inspector from "@/channels/pane/Inspector.svelte";
 import { demooverview } from "@/channels/demo";
 import {
+  admittedcount,
+  attributedturns,
+  billabletokens,
+  droptone,
+  droppedcount,
+  ephemeralapplied,
+  filteredcount,
+  messageapplied,
+  messagefailed,
+  messagepending,
+  messageunknown,
+  summaryadmitted,
+  summarydropped,
+  summaryfiltered,
+} from "@/channels/metrics";
+import {
   compacttime,
   filtercounts,
   filterpanel,
@@ -352,7 +368,7 @@ it("renders dual-panel list with zero preview, zero tags and collapsed drawer by
   const defaulthtml = render(Channels, { props: { initial: overview } }).body;
   expect(defaulthtml).toContain("账号");
   expect(defaulthtml).toContain("群聊");
-  expect(defaulthtml).toContain("Alice Lin");
+  expect(defaulthtml).toContain("Example User");
   expect(defaulthtml).toContain("· Ali");
   expect(defaulthtml).toContain("档案");
   expect(defaulthtml).toContain("查看原始报文");
@@ -440,4 +456,42 @@ it("renders direct and group CRM drawers with plain-language switches and on-dem
   expect(groupwithraw).toContain("原始报文");
   expect(groupwithraw).toContain('"ok": true');
   expect(groupwithraw).toContain("复制");
+});
+
+it("uses additive channel metrics and legacy fallbacks", () => {
+  const overview = demooverview("24h");
+  const bot = overview.channels[0];
+  expect(admittedcount(bot.funnel)).toBe(28);
+  expect(filteredcount(bot.funnel)).toBe(104);
+  expect(droppedcount(bot.funnel)).toBe(8);
+  expect(summaryadmitted(overview.summary)).toBe(36);
+  expect(summaryfiltered(overview.summary)).toBe(163);
+  expect(summarydropped(overview.summary)).toBe(31);
+  expect(droptone(8)).toBe("danger");
+  expect(droptone(0)).toBe("neutral");
+  const legacy = {
+    ...overview.summary,
+    admitted: undefined,
+    filtered: undefined,
+    dropped: undefined,
+    message_deliveries_applied: undefined,
+    message_deliveries_pending: undefined,
+    message_deliveries_failed: undefined,
+    message_deliveries_unknown: undefined,
+    ephemeral_deliveries_applied: undefined,
+    attributed_billable_tokens: undefined,
+    attributed_turns: undefined,
+  };
+  expect(summaryadmitted(legacy)).toBe(overview.summary.woke_turns);
+  expect(summaryfiltered(legacy)).toBe(
+    overview.summary.quarantined + overview.summary.handled_zero_token + overview.summary.alert_folded,
+  );
+  expect(summarydropped(legacy)).toBe(overview.summary.quota_shed + overview.summary.breaker_blocked);
+  expect(messageapplied(legacy)).toBe(legacy.deliveries_applied);
+  expect(messagepending(legacy)).toBe(legacy.deliveries_pending);
+  expect(messagefailed(legacy)).toBe(legacy.deliveries_failed);
+  expect(messageunknown(legacy)).toBe(legacy.deliveries_unknown);
+  expect(ephemeralapplied(legacy)).toBe(0);
+  expect(billabletokens(legacy)).toBe(legacy.attributed_tokens);
+  expect(attributedturns(legacy)).toBe(0);
 });

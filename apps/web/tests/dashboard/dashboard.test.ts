@@ -200,9 +200,9 @@ it("renders active fleet, governance cards, friction alerts, and operation strea
     "All clear · 0 firing alerts",
     "1 inbox timeouts",
     "stalled",
-    "Secretary Desk",
-    "Key Decisions Radar",
-    "Self-Scheduled Wake Alarms",
+    "Workstreams",
+    "Decisions",
+    "Queued &amp; Timers",
   ]) {
     expect(overviewhtml).toContain(label);
   }

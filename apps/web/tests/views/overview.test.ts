@@ -2,6 +2,8 @@ import { render } from "svelte/server";
 import { expect, it, vi } from "vitest";
 import Overview from "@/dashboard/Overview.svelte";
 import { demodashboard, fixture } from "@/lib/fixture";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 it("renders alert summary, deputy triage, and active firing alerts", () => {
   const data = fixture();
@@ -56,12 +58,13 @@ it("renders calm zero-firing state and legacy friction fallback", () => {
   expect(body).not.toContain("Usagekpi");
 });
 
-it("renders pending decisions and command workstreams", () => {
+it("renders compact workstreams views and command workstreams", () => {
   const data = fixture();
   const workstream = {
     group_id: "release",
     title: "Release readiness",
-    latest_dispatch_summary: "Ship the active release",
+    latest_dispatch_summary: "Stale summary",
+    current_focus: null,
     active_open_tasks: 3,
     working_agents: 2,
     blocked_tasks: 1,
@@ -74,14 +77,16 @@ it("renders pending decisions and command workstreams", () => {
   };
   const body = render(Overview, { props: { data, dashboard, opengroup: vi.fn(), opentab: vi.fn() } }).body;
   for (const label of [
-    "2 pending decisions need attention",
-    "Active Workstreams",
-    "Ship the active release",
-    "3 active open",
-    "2 working",
-    "1 blocked",
-    "1 firing alerts",
-    "2 awaiting review",
+    "Workstreams",
+    "Active",
+    "By Domain",
+    "Decisions",
+    "Queued &amp; Timers",
+    "Release readiness",
+    "Alert",
+    "—",
+    "3 / 2",
+    "2 active",
   ])
     expect(body).toContain(label);
 });
@@ -89,7 +94,20 @@ it("renders pending decisions and command workstreams", () => {
 it("falls back to snapshot interactions and active groups without command data", () => {
   const data = { ...fixture(), interactions: [{ ...fixture().interactions[0], status: "pending" as const }] };
   const body = render(Overview, { props: { data, dashboard: demodashboard(data) } }).body;
-  expect(body).toContain("pending decisions need attention");
-  expect(body).toContain("Active Workstreams");
+  expect(body).toContain("Workstreams");
+  expect(body).toContain("Decisions");
   expect(body).toContain(data.groups.find((row) => row.status === "active")?.title ?? "");
+});
+
+it("keeps the workstreams collapse preference and removes the desk footer", () => {
+  const source = readFileSync(
+    fileURLToPath(new URL("../../src/dashboard/Initiatives.svelte", import.meta.url)),
+    "utf8",
+  );
+  const overview = readFileSync(fileURLToPath(new URL("../../src/dashboard/Overview.svelte", import.meta.url)), "utf8");
+  expect(source).toContain("workshop.dashboard.workstreams.collapsed");
+  expect(
+    readFileSync(fileURLToPath(new URL("../../src/dashboard/sub/Idle.svelte", import.meta.url)), "utf8"),
+  ).toContain("+${count} idle");
+  expect(overview).not.toContain("Secretarydesk");
 });

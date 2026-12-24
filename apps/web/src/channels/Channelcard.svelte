@@ -1,18 +1,20 @@
 <script lang="ts">
 import type { Channelmetric, Channelrule, Circuitmode } from "@workshop/client";
-import { Button, Card, Grid, Icon, Line, Meter, Note, Rule, Segment, Stack, Tag, Text } from "@workshop/components";
-import { percent, tokens } from "../lib/format";
+import { Button, Card, Grid, Icon, Line, Note, Rule, Segment, Stack, Tag, Text } from "@workshop/components";
+import { tokens } from "../lib/format";
 import {
   circuitlabel,
   circuitoptions,
   circuittone,
+  droptone,
+  filteredcount,
+  admittedcount,
+  droppedcount,
   healthlabel,
   healthmark,
   kindicon,
-  offloadratio,
   ruleaction,
   rulematch,
-  shieldedcount,
 } from "./metrics";
 
 let {
@@ -34,8 +36,16 @@ let {
 let mark = $derived(healthmark(channel.status, channel.connected));
 let label = $derived(healthlabel(channel.status, channel.connected));
 let paused = $derived(channel.status === "paused");
-let shielded = $derived(shieldedcount(channel.funnel));
-let ratio = $derived(offloadratio(channel.funnel));
+let admitted = $derived(admittedcount(channel.funnel));
+let filtered = $derived(filteredcount(channel.funnel));
+let dropped = $derived(droppedcount(channel.funnel));
+let messageapplied = $derived(channel.deliveries.message_applied ?? channel.deliveries.applied);
+let messagepending = $derived(channel.deliveries.message_pending ?? channel.deliveries.pending);
+let messagefailed = $derived(channel.deliveries.message_failed ?? channel.deliveries.failed);
+let messageunknown = $derived(channel.deliveries.message_unknown ?? channel.deliveries.unknown);
+let ephemeralapplied = $derived(channel.deliveries.ephemeral_applied ?? 0);
+let billable = $derived(channel.attribution.billable_tokens ?? channel.attribution.total_tokens);
+let turns = $derived(channel.attribution.turns);
 
 function pickcircuit(next?: string) {
   if (!next || next === channel.circuit_mode) return;
@@ -63,23 +73,11 @@ function pickcircuit(next?: string) {
 {/snippet}
 
 {#snippet funnelblock()}
-  <Rule label="Ingress Funnel" />
-  <Meter
-    label={`0-Token Shielded (${percent(ratio)})`}
-    value={shielded}
-    max={Math.max(1, channel.funnel.ingress_total)}
-    tone={ratio >= 0.5 ? "ok" : "accent"}
-  />
+  <Rule label="Inbound Messages" />
   <Line flow="fold" gap="0.3rem">
-    <Tag>Total {channel.funnel.ingress_total}</Tag>
-    <Tag tone="ok">0-Token Static {channel.funnel.handled_zero_token}</Tag>
-    <Tag tone="ok">Alert Folded {channel.funnel.alert_folded}</Tag>
-    <Tag tone={channel.funnel.breaker_blocked ? "warn" : "neutral"}>
-      Breaker Blocked {channel.funnel.breaker_blocked}
-    </Tag>
-    <Tag tone={channel.funnel.quota_shed ? "warn" : "neutral"}>Quota Shed {channel.funnel.quota_shed}</Tag>
-    <Tag tone={channel.funnel.quarantined ? "danger" : "neutral"}>Quarantined {channel.funnel.quarantined}</Tag>
-    <Tag tone="accent">Woke Turns {channel.funnel.woke_turns}</Tag>
+    <Tag tone="accent">{admitted} admitted</Tag>
+    <Tag>{filtered} ignored (unrouted/static)</Tag>
+    <Tag tone={dropped ? droptone(dropped) : "neutral"}>{dropped} shed/blocked</Tag>
   </Line>
 {/snippet}
 
@@ -126,17 +124,19 @@ function pickcircuit(next?: string) {
 {/snippet}
 
 {#snippet deliverycard()}
-  <Card compact mark={channel.deliveries.unknown || channel.deliveries.failed ? "danger" : "ok"}>
-    <Text kind="label">Delivery Outcomes</Text>
+  <Card compact mark={messageunknown || messagefailed ? "danger" : messagepending ? "warn" : "ok"}>
+    <Text kind="label">Outbound Replies</Text>
     <Line flow="fold" gap="0.3rem">
-      <Tag tone="ok">{channel.deliveries.applied} applied</Tag>
-      <Tag tone={channel.deliveries.pending ? "accent" : "neutral"}>{channel.deliveries.pending} pending</Tag>
-      <Tag tone={channel.deliveries.failed ? "danger" : "neutral"}>{channel.deliveries.failed} failed</Tag>
-      <Tag tone={channel.deliveries.unknown ? "danger" : "neutral"} dot={channel.deliveries.unknown > 0}>
-        {channel.deliveries.unknown} unknown
-      </Tag>
+      <Tag tone="ok">{messageapplied} replies</Tag>
+      <Tag>{ephemeralapplied} live-card updates</Tag>
+      <Tag tone={messagepending ? "accent" : "neutral"}>{messagepending} pending</Tag>
+      <Tag tone={messagefailed ? "danger" : "neutral"}>{messagefailed} failed</Tag>
+      {#if channel.deliveries.failed !== messagefailed}
+        <Tag tone="danger">{channel.deliveries.failed} total failures</Tag>
+      {/if}
+      <Tag tone={messageunknown ? "danger" : "neutral"} dot={messageunknown > 0}> {messageunknown} unknown </Tag>
     </Line>
-    {#if channel.deliveries.unknown > 0}
+    {#if messageunknown > 0}
       <Note tone="warn">Unknown delivery outcomes cannot be blindly retried — inspect before resending.</Note>
     {/if}
   </Card>
@@ -144,10 +144,10 @@ function pickcircuit(next?: string) {
 
 {#snippet attributioncard()}
   <Card compact mark="accent">
-    <Text kind="label">Token Attribution</Text>
-    <Text kind="metric">{tokens(channel.attribution.total_tokens)}</Text>
+    <Text kind="label">Channel Cost (Billable)</Text>
+    <Text kind="metric">{tokens(billable)} billable</Text>
     <Line flow="fold" gap="0.3rem">
-      <Tag tone="accent">{channel.attribution.turns} turns</Tag>
+      <Tag tone="accent">{turns} LLM turns</Tag>
       <Tag>In {tokens(channel.attribution.input_tokens)}</Tag>
       <Tag>Out {tokens(channel.attribution.output_tokens)}</Tag>
     </Line>

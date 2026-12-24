@@ -42,6 +42,54 @@ public enum ChannelJSON {
     }
 }
 
+public struct ChannelMetricSummary: Sendable, Equatable {
+    public let label: String
+    public let value: String
+    public let detail: String
+    public let isWarning: Bool
+
+    public init(label: String, value: String, detail: String, isWarning: Bool = false) {
+        self.label = label
+        self.value = value
+        self.detail = detail
+        self.isWarning = isWarning
+    }
+}
+
+public enum ChannelMetricPresentation {
+    public static func inbound(_ metrics: ChannelMetricRecord) -> ChannelMetricSummary {
+        let funnel = metrics.funnel
+        return ChannelMetricSummary(
+            label: "Inbound Messages", value: String(funnel.resolvedAdmitted),
+            detail: String(funnel.resolvedFiltered) + " filtered · " + String(funnel.resolvedDropped) + " dropped",
+            isWarning: funnel.resolvedDropped > 0)
+    }
+
+    public static func outbound(_ metrics: ChannelMetricRecord) -> ChannelMetricSummary {
+        let deliveries = metrics.deliveries
+        let replies = deliveries.messageApplied ?? deliveries.applied
+        let live = deliveries.ephemeralApplied ?? 0
+        let failed = deliveries.messageFailed ?? deliveries.failed
+        let pending = deliveries.messagePending ?? deliveries.pending
+        let unknown = deliveries.messageUnknown ?? deliveries.unknown
+        let state =
+            failed > 0
+            ? String(failed) + " failed"
+            : pending > 0
+                ? String(pending) + " pending" : unknown > 0 ? String(unknown) + " unknown" : "No formal failures"
+        return ChannelMetricSummary(
+            label: "Outbound Replies", value: String(replies), detail: String(live) + " live-card updates · " + state,
+            isWarning: failed > 0 || pending > 0 || unknown > 0)
+    }
+
+    public static func cost(_ metrics: ChannelMetricRecord) -> ChannelMetricSummary {
+        let attribution = metrics.attribution
+        return ChannelMetricSummary(
+            label: "Channel Cost (Billable)", value: String(attribution.billableTokens ?? attribution.totalTokens),
+            detail: String(attribution.turns) + " LLM turns")
+    }
+}
+
 public enum ChannelTimelineHelper {
     public static let noisyTags: Set<String> = [
         "inbound", "outbound", "woke", "sent", "applied", "delivered",

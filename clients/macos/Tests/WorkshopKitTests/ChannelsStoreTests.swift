@@ -343,6 +343,34 @@ struct ChannelsStoreTests {
     }
 }
 
+struct ChannelOverviewMetricsTests {
+    @Test func channelOverviewFullLegacyFallbacksAndPresentation() throws {
+        let full =
+            #"{"window":"24h","summary":{"total_channels":1,"connected_channels":1,"ingress_total":9,"handled_zero_token":1,"breaker_blocked":2,"quota_shed":1,"quarantined":1,"alert_folded":1,"woke_turns":4,"deliveries_applied":5,"attributed_tokens":700,"admitted":4,"filtered":3,"dropped":2,"attributed_billable_tokens":500,"attributed_turns":2},"channels":[{"id":"ch1","name":"Primary","kind":"webhook","status":"connected","connected":true,"circuit_mode":"closed","quota_floor_pct":80,"funnel":{"ingress_total":9,"handled_zero_token":1,"breaker_blocked":2,"quota_shed":1,"quarantined":1,"alert_folded":1,"woke_turns":4},"deliveries":{"applied":5,"pending":1,"failed":2,"unknown":1,"message_applied":3,"message_pending":1,"message_failed":2,"message_unknown":1,"ephemeral_applied":2,"ephemeral_failed":0},"attribution":{"turns":2,"input_tokens":400,"output_tokens":300,"total_tokens":700,"billable_tokens":500,"cached_tokens":200}}]}"#
+        let record = try makeDecoder().decode(ChannelOverviewRecord.self, from: Data(full.utf8))
+        let metric = try #require(record.channels.first)
+        #expect(metric.funnel.resolvedAdmitted == 4)
+        #expect(metric.funnel.resolvedFiltered == 3)
+        #expect(metric.funnel.resolvedDropped == 3)
+        #expect(ChannelMetricPresentation.inbound(metric).isWarning)
+        #expect(ChannelMetricPresentation.outbound(metric).value == "3")
+        #expect(ChannelMetricPresentation.outbound(metric).detail.contains("2 failed"))
+        #expect(ChannelMetricPresentation.outbound(metric).detail.contains("2 live-card updates"))
+        #expect(ChannelMetricPresentation.cost(metric).value == "500")
+        #expect(ChannelMetricPresentation.cost(metric).detail == "2 LLM turns")
+
+        let legacy =
+            #"{"window":"24h","summary":{"total_channels":1,"woke_turns":8,"attributed_tokens":700},"channels":[{"id":"ch1","name":"Primary","funnel":{"woke_turns":8,"quarantined":2,"handled_zero_token":1,"alert_folded":1,"quota_shed":3,"breaker_blocked":2},"deliveries":{"applied":4,"pending":0,"failed":0,"unknown":0},"attribution":{"turns":3,"input_tokens":400,"output_tokens":300,"total_tokens":700}}]}"#
+        let old = try makeDecoder().decode(ChannelOverviewRecord.self, from: Data(legacy.utf8))
+        let oldMetric = try #require(old.channels.first)
+        #expect(oldMetric.funnel.resolvedAdmitted == 8)
+        #expect(oldMetric.funnel.resolvedFiltered == 4)
+        #expect(oldMetric.funnel.resolvedDropped == 5)
+        #expect(ChannelMetricPresentation.cost(oldMetric).detail == "3 LLM turns")
+        #expect(ChannelMetricPresentation.cost(oldMetric).detail != "8 LLM turns")
+    }
+}
+
 private func handlePaginationRequest(_ req: URLRequest) -> (delayMs: Int, HTTPURLResponse, Data) {
     let url = req.url!
     let query = url.query ?? ""

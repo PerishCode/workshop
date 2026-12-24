@@ -1,5 +1,8 @@
 pub(super) mod command;
 #[cfg(test)]
+mod commandtests;
+mod initiatives;
+#[cfg(test)]
 mod tests;
 
 use crate::dashboard::{duration_ms, ops, ratio};

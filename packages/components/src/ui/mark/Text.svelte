@@ -7,6 +7,7 @@ let {
   block,
   clamp = false,
   nowrap = false,
+  title,
   children,
 }: {
   kind?: "body" | "heading" | "title" | "lead" | "label" | "metric" | "muted" | "mono";
@@ -14,6 +15,7 @@ let {
   block?: boolean;
   clamp?: boolean;
   nowrap?: boolean;
+  title?: string;
   children: Snippet;
 } = $props();
 
@@ -23,6 +25,7 @@ let tag = $derived(as ?? (kind === "heading" ? "h2" : kind === "title" ? "h1" : 
 <svelte:element
   this={tag}
   class={[kind, clamp && "clamp", nowrap && "nowrap"]}
+  {title}
   style:display={block === undefined ? null : block ? "block" : "inline"}
 >
   {@render children()}

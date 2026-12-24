@@ -241,6 +241,7 @@ public struct DashboardRecord: Codable, Sendable, Equatable {
     public var quality: QualityRecord?
     public var efficiency: EfficiencyRecord?
     public var operations: OperationsRecord?
+    public var command: DashboardCommandRecord?
 
     public init(
         usage: UsageMetricsRecord = UsageMetricsRecord(),
@@ -248,7 +249,8 @@ public struct DashboardRecord: Codable, Sendable, Equatable {
         fleet: FleetRecord? = nil,
         quality: QualityRecord? = nil,
         efficiency: EfficiencyRecord? = nil,
-        operations: OperationsRecord? = nil
+        operations: OperationsRecord? = nil,
+        command: DashboardCommandRecord? = nil
     ) {
         self.usage = usage
         self.window = window
@@ -256,6 +258,7 @@ public struct DashboardRecord: Codable, Sendable, Equatable {
         self.quality = quality
         self.efficiency = efficiency
         self.operations = operations
+        self.command = command
     }
 
     public init(from decoder: Decoder) throws {
@@ -266,8 +269,11 @@ public struct DashboardRecord: Codable, Sendable, Equatable {
         quality = try container.decodeIfPresent(QualityRecord.self, forKey: .quality)
         efficiency = try container.decodeIfPresent(EfficiencyRecord.self, forKey: .efficiency)
         operations = try container.decodeIfPresent(OperationsRecord.self, forKey: .operations)
+        command = try container.decodeIfPresent(DashboardCommandRecord.self, forKey: .command)
     }
 }
+
+public typealias DashboardSummaryRecord = DashboardRecord
 
 public struct ModelUsageRow: Equatable, Sendable, Identifiable {
     public var id: String { key }

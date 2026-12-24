@@ -454,11 +454,24 @@ export interface Commandgroup {
   "firing_alerts"?: number;
   "awaiting_review_tasks"?: number;
   "updated_at"?: string | null;
+  status?: "decision" | "alert" | "working" | "review" | "queued" | "idle";
+  "current_focus"?: string | null;
+  "current_focus_kind"?: string | null;
+  "deputy_label"?: string | null;
+  "domain_label"?: string | null;
+  "queued_dispatches"?: number;
+  "pending_decisions"?: number;
+  "next_timer_at"?: string | null;
+  "last_activity_at"?: string | null;
 }
 export interface Commandinitiatives {
   "pending_interactions"?: number;
   "active_dispatches"?: Commanddispatch[];
   "active_groups"?: Commandgroup[];
+  "queued_dispatches"?: number;
+  "active_timers"?: number;
+  "idle_groups_count"?: number;
+  "idle_groups"?: Commandgroup[];
 }
 export interface Command {
   alerts?: Commandalerts;

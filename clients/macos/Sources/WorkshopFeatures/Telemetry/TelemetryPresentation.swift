@@ -3,6 +3,33 @@ import WorkshopKit
 import WorkshopUI
 
 enum TelemetryPresentation {
+    static func workstreamItems(_ dashboard: DashboardRecord?) -> [WorkstreamCardItem] {
+        guard let initiatives = dashboard?.command?.initiatives else { return [] }
+        return initiatives.activeGroups.map { workstreamItem($0, idle: false) }
+            + initiatives.idleGroups.map { workstreamItem($0, idle: true) }
+    }
+
+    private static func workstreamItem(_ record: ActiveInitiativeGroupRecord, idle: Bool) -> WorkstreamCardItem {
+        let focus =
+            record.hasExplicitCurrentFocus
+            ? record.currentFocus ?? "—"
+            : record.currentFocus ?? record.latestDispatchSummary ?? "—"
+        return WorkstreamCardItem(
+            id: record.id,
+            title: record.title,
+            status: record.status.capitalized,
+            focus: focus,
+            seats: TelemetryMath.workingCount(record.workingAgents),
+            tasks: TelemetryMath.workstreamCount(record.activeOpenTasks, unit: "tasks"),
+            activity: TelemetryMath.relativeWorkstreamTime(record.lastActivityAt),
+            timer: TelemetryMath.nextWorkstreamTimer(record.nextTimerAt),
+            domain: TelemetryMath.workstreamDomain(record),
+            isIdle: idle,
+            isDecision: record.status.lowercased() == "decision" || record.pendingDecisions > 0,
+            isQueued: record.status.lowercased() == "queued" || record.queuedDispatches > 0
+        )
+    }
+
     static func usageItem(_ row: ModelUsageRow, isBillable: Bool) -> UsageBarItem {
         usageItem(
             row,
