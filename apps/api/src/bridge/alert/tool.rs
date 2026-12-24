@@ -1,3 +1,4 @@
+use super::prefix::{CMD_KEYS, find_value, shell_prefix};
 use super::{AlertCandidate, DEFAULT_COOLDOWN_SECS, resolve_by_fingerprint, resolve_by_prefix};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +13,6 @@ use workshop_store::Store;
 const SHELLS: &str =
     "run_command exec_command shell bash commandexecution command_execution terminal";
 const FILES: &str = "read_file view_file write_file edit_file replace_file_content grep_search find_by_name list_dir read write edit grep glob";
-const CMD_KEYS: &[&str] = &["command", "CommandLine", "cmd"];
 const PATH_KEYS: &[&str] = &[
     "path",
     "file_path",
@@ -48,61 +48,13 @@ fn env_num<T: FromStr + PartialOrd + Default>(key: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-fn find_str<'a>(item: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    let srcs = [
-        item,
-        &item["arguments"],
-        &item["args"],
-        &item["rawInput"],
-        &item["input"],
-    ];
-    for src in srcs.into_iter().filter(|v| v.is_object()) {
-        if let Some(v) = keys
-            .iter()
-            .filter_map(|k| src[*k].as_str())
-            .find(|s| !s.trim().is_empty())
-        {
-            return Some(v);
-        }
-    }
-    None
-}
-
-fn is_env(token: &str) -> bool {
-    let Some((key, _)) = token.split_once('=') else {
-        return false;
-    };
-    let mut chars = key.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn shell_prefix(name: &str, cmd: &str) -> Option<String> {
-    let mut tokens = cmd.split_whitespace().skip_while(|t| is_env(t));
-    let bin = tokens.next()?.rsplit('/').next().unwrap_or_default();
-    if bin.is_empty() {
-        return None;
-    }
-    let bad = |t: &&str| {
-        t.starts_with('-')
-            || matches!(*t, "|" | "&&" | "||" | ";" | ">" | ">>" | "<")
-            || t.contains(['/', '\'', '"'])
-    };
-    match tokens.next().filter(|t| !bad(t)) {
-        Some(s) => Some(format!("{name}:{bin} {s}")),
-        None => Some(format!("{name}:{bin}")),
-    }
-}
-
 pub(crate) fn normalize_prefix(name: &str, item: &Value) -> Option<String> {
     let lower = name.to_ascii_lowercase();
     if SHELLS.split(' ').any(|w| w == lower) {
-        return find_str(item, CMD_KEYS).and_then(|cmd| shell_prefix(name, cmd));
+        return find_value(item, CMD_KEYS).and_then(|cmd| shell_prefix(name, &cmd));
     }
     if FILES.split(' ').any(|w| w == lower) {
-        return find_str(item, PATH_KEYS).map(|t| format!("{name}:{t}"));
+        return find_value(item, PATH_KEYS).map(|t| format!("{name}:{t}"));
     }
     None
 }

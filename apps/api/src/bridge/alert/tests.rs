@@ -261,3 +261,48 @@ async fn tool_detectors_fire_and_resolve_without_file_false_positives() {
             .is_none()
     );
 }
+
+#[test]
+fn tool_prefix_unwraps_shell_string() {
+    let item = json!({"arguments": {"command": "zsh -lc \"git status\""}});
+    assert_eq!(
+        tool::normalize_prefix("commandExecution", &item),
+        Some("commandExecution:git status".into())
+    );
+}
+
+#[test]
+fn tool_prefix_unwraps_shell_argv() {
+    let item = json!({"arguments": {"command": ["/bin/zsh", "-lc", "cd /tmp && cargo test -p workshopd"]}});
+    assert_eq!(
+        tool::normalize_prefix("commandExecution", &item),
+        Some("commandExecution:cargo test".into())
+    );
+}
+
+#[tokio::test]
+async fn tool_prefix_wrapped_commands_only_repeat_identical_prefixes() {
+    let w = world();
+    let aid = AgentId::new();
+    let meta = tool::ToolMeta {
+        agent_id: aid,
+        group_id: w.secretary,
+        agent_name: "Worker".into(),
+    };
+    let db = w.app.db.lock().await;
+    for command in ["git status", "cargo check", "git diff", "ls"] {
+        let item = json!({"type": "tool", "name": "commandExecution", "arguments": {"command": format!("/bin/zsh -lc '{command}'")}});
+        assert!(tool::on_tool_call(&db, &meta, &item, w.now).is_empty());
+    }
+    let item = |command| json!({"type": "tool", "name": "commandExecution", "arguments": {"command": format!("/bin/zsh -lc '{command}'")} });
+    for i in 1..=4 {
+        let hits = tool::on_tool_call(&db, &meta, &item("gh pr view"), w.now);
+        assert_eq!(hits.len(), usize::from(i == 4));
+        if i == 4 {
+            assert_eq!(
+                hits[0].evidence_json["normalized_prefix"],
+                "commandExecution:gh pr"
+            );
+        }
+    }
+}

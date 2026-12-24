@@ -1,6 +1,6 @@
 use super::{
-    Maps, build_maps, bump_severity, delivery_actor, delivery_chat, delivery_text, draft_chat,
-    draft_intent_set, draft_text, format_cursor, latest_stage_label, parse_cursor,
+    Maps, build_maps, bump_severity, canonical, delivery_actor, delivery_chat, delivery_text,
+    draft_chat, draft_intent_set, draft_text, format_cursor, latest_stage_label, parse_cursor,
     to_thread_live_status, truncate_preview,
 };
 use crate::{Result, Store, channel::live};
@@ -117,6 +117,21 @@ fn push_inbound(
     );
 }
 
+fn infer_outbound_p2p(bucket: &mut Bucket, open_id: Option<String>) {
+    let ou = open_id.or_else(|| {
+        bucket
+            .chat_id
+            .starts_with("ou_")
+            .then(|| bucket.chat_id.clone())
+    });
+    if let Some(id) = ou {
+        bucket
+            .inferred_chat_type
+            .get_or_insert_with(|| "p2p".into());
+        bucket.inferred_peer_id.get_or_insert(id);
+    }
+}
+
 fn push_delivery(buckets: &mut HashMap<String, Bucket>, dlv: &ChannelDelivery, maps: &Maps) {
     let Some((chat, thread)) = delivery_chat(dlv, maps) else {
         return;
@@ -125,6 +140,7 @@ fn push_delivery(buckets: &mut HashMap<String, Bucket>, dlv: &ChannelDelivery, m
         .entry(chat.clone())
         .or_insert_with(|| Bucket::new(chat, dlv.created_at));
     b.outbound_count += 1;
+    infer_outbound_p2p(b, canonical::delivery_open_id(dlv));
     let (actor, _) = delivery_actor(dlv);
     if actor == ActorKind::User {
         b.user_actor_count += 1;
@@ -161,6 +177,7 @@ fn push_draft(
         .or_insert_with(|| Bucket::new(chat, draft.created_at));
     b.outbound_count += 1;
     b.bot_actor_count += 1;
+    infer_outbound_p2p(b, canonical::draft_open_id(draft));
     let msg_type = if draft.raw_text {
         "text"
     } else {
@@ -345,21 +362,19 @@ impl Store {
         limit: u32,
         cursor: Option<&str>,
     ) -> Result<ThreadPage> {
-        let filter_chat = chat_id.map(str::trim).filter(|s| !s.is_empty());
+        let raw_chat = chat_id.map(str::trim).filter(|s| !s.is_empty());
         let filter_type = chat_type.map(str::trim).filter(|s| !s.is_empty());
+        let chats = self.list_channel_chats(channel)?;
+        let people = self.list_people(None, None, 1000)?;
+        let resolved_chat =
+            raw_chat.map(|c| canonical::resolve_query_chat(self, channel, c, &chats, &people));
+        let filter_chat = resolved_chat.as_deref();
         let ingress = self.list_ingress_filtered(Some(channel), None, filter_chat, None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
         let active_live = open_live_by_chat(&lives);
         let live_map = latest_live_by_chat(&lives);
-        let chats = self.list_channel_chats(channel)?;
         let identities = self.list_channel_identities(channel)?;
-        let maps = build_maps(
-            &ingress,
-            lives,
-            chats,
-            identities,
-            self.list_people(None, None, 1000)?,
-        );
+        let maps = build_maps(&ingress, lives, chats, identities, people);
         let deliveries = self.list_channel_deliveries(Some(channel))?;
         let intents = draft_intent_set(&deliveries);
         let drafts = self.list_channel_drafts(channel, None, 1000)?;

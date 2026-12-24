@@ -150,6 +150,7 @@ fn delivery_outcome_forbids_blind_retry_of_unknown() {
         intent_id: "di_1".into(),
         idempotency_key: "key-1".into(),
         external_message_id: Some("om_9".into()),
+        chat_id: Some("oc_1".into()),
         target: "chat_id:oc_1".into(),
         actor: ActorKind::Bot,
         status: DeliveryStatus::Applied,
@@ -160,6 +161,7 @@ fn delivery_outcome_forbids_blind_retry_of_unknown() {
     let reconciled = unknown
         .reconcile_unknown(DeliveryOutcome::Applied {
             external_message_id: "om_9".into(),
+            chat_id: Some("oc_1".into()),
             receipt,
         })
         .unwrap();

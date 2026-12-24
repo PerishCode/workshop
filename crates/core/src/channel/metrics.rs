@@ -360,6 +360,12 @@ pub struct ThreadTimeline {
     pub peer_profile: Option<PersonProfileSummary>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_open_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 pub fn channel_retention_days() -> u32 {

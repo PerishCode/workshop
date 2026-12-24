@@ -1,3 +1,6 @@
+mod canonical;
+#[cfg(test)]
+mod checks;
 mod list;
 mod profile;
 mod retention;
@@ -22,6 +25,7 @@ struct Maps {
     chats: HashMap<String, ChannelChat>,
     identities: HashMap<String, String>,
     people: HashMap<String, PersonProfileSummary>,
+    open_id_to_chat_id: HashMap<String, String>,
 }
 
 fn build_maps(
@@ -44,6 +48,7 @@ fn build_maps(
         live_by_msg.insert(live.message_id.clone(), live.clone());
         live_by_ingress.insert(live.ingress_id, live);
     }
+    let open_id_to_chat_id = canonical::build_open_id_map(ingress, &chats, &people);
     let chat_map = chats.into_iter().map(|c| (c.chat_id.clone(), c)).collect();
     let id_map = identities
         .into_iter()
@@ -67,6 +72,7 @@ fn build_maps(
         chats: chat_map,
         identities: id_map,
         people,
+        open_id_to_chat_id,
     }
 }
 
@@ -120,7 +126,14 @@ fn delivery_chat(dlv: &ChannelDelivery, maps: &Maps) -> Option<(String, Option<S
             .and_then(|(_, root)| root.clone());
         return Some((live.chat_id.clone(), thread));
     }
-    str_field(&dlv.data, "receive_id").map(|s| (s, None))
+    if let Some(receive_id) = str_field(&dlv.data, "receive_id") {
+        let rtype = str_field(&dlv.data, "receive_id_type");
+        if canonical::is_open_id_target(rtype.as_deref(), &receive_id) {
+            return Some((canonical::resolve_open_id(&receive_id, maps), None));
+        }
+        return Some((receive_id, None));
+    }
+    None
 }
 
 fn draft_chat(draft: &ChannelDraft, maps: &Maps) -> Option<(String, Option<String>)> {
@@ -130,8 +143,17 @@ fn draft_chat(draft: &ChannelDraft, maps: &Maps) -> Option<(String, Option<Strin
         return Some(hit.clone());
     }
     match &draft.target {
-        DraftTarget::SendMessage { receive_id, .. } if !receive_id.is_empty() => {
-            Some((receive_id.clone(), None))
+        DraftTarget::SendMessage {
+            receive_id_type,
+            receive_id,
+        } if !receive_id.is_empty() => {
+            let target = if canonical::is_open_id_target(Some(receive_id_type.as_str()), receive_id)
+            {
+                canonical::resolve_open_id(receive_id, maps)
+            } else {
+                receive_id.clone()
+            };
+            Some((target, None))
         }
         DraftTarget::ReplyMessage { message_id, .. } => maps.by_ext.get(message_id).cloned(),
         _ => None,

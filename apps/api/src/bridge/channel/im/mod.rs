@@ -1,6 +1,9 @@
+mod backfill;
+
 use super::{DeliveryHost, vault};
 use crate::{Api, App, Failure};
 use axum::http::StatusCode;
+use backfill::{applied_ids, update_record};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use workshop_channel::delivery::cage::Ironcage;
@@ -30,34 +33,6 @@ async fn connect_host(app: &App) -> Api<DeliveryHost> {
             "delivery host unavailable".into(),
         )
     })
-}
-
-async fn update_record(
-    app: &App,
-    cid: ChannelId,
-    key: &str,
-    status: Option<DeliveryStatus>,
-    intent_id: Option<&str>,
-    ext_id: Option<&str>,
-) {
-    let db = app.db.lock().await;
-    let Ok(Some(mut row)) = db.get_channel_delivery_by_key(cid, key) else {
-        return;
-    };
-    if let Some(s) = status {
-        row.status = s;
-    }
-    if let Some(obj) = row.data.as_object_mut() {
-        if let Some(id) = intent_id {
-            obj.insert("intent_id".into(), json!(id));
-        }
-        if let Some(ext) = ext_id {
-            obj.insert("external_message_id".into(), json!(ext));
-        }
-    }
-    row.updated_at = OffsetDateTime::now_utc();
-    let _ = db.update_channel_delivery(&row);
-    crate::bridge::alert::channel::on_delivery_updated(&db, cid, &row);
 }
 
 fn reply_meta(
@@ -94,6 +69,7 @@ fn deliver_meta(db: &crate::Store, channel: &Channel, action: &DeliveryAction) -
         } => json!({
             "kind": action.kind_name(),
             "chat_id": (receive_id_type == "chat_id").then(|| receive_id.clone()),
+            "receive_id_type": receive_id_type,
             "receive_id": receive_id,
             "msg_type": msg_type,
             "rendered_text": workshop_channel::flatten_message(msg_type, content),
@@ -320,10 +296,7 @@ pub async fn deliver_kind_with_actor(
     };
     match host.client().execute(command).await {
         Ok(intent) => {
-            let ext = intent
-                .receipt
-                .as_ref()
-                .and_then(|r| r.external_message_id.as_deref());
+            let (ext, resolved_chat) = applied_ids(&intent);
             let (cid, key) = (channel.id, &record.idempotency_key);
             update_record(
                 app,
@@ -332,6 +305,7 @@ pub async fn deliver_kind_with_actor(
                 Some(intent.outcome.status()),
                 Some(&intent.intent_id),
                 ext,
+                resolved_chat,
             )
             .await;
             spawn_post_withdraw(app, channel, withdrawal);
@@ -345,6 +319,7 @@ pub async fn deliver_kind_with_actor(
                 key,
                 Some(DeliveryStatus::Unknown),
                 Some(&intent_id),
+                None,
                 None,
             )
             .await;
@@ -363,6 +338,7 @@ pub async fn deliver_kind_with_actor(
                 cid,
                 key,
                 Some(DeliveryStatus::FailedTerminal),
+                None,
                 None,
                 None,
             )

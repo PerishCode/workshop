@@ -148,6 +148,7 @@ async fn delivery_host_isolates_socket_and_enforces_idempotency() {
         calls: calls.clone(),
         result: TransportResult::Applied {
             external_message_id: "om_applied_1".into(),
+            chat_id: Some("oc_1".into()),
             summary: "sent".into(),
         },
     });
@@ -206,7 +207,7 @@ async fn feishu_delivery_reuses_pooled_http_client_and_caches_tenant_token() {
                 r#"{"code":0,"tenant_access_token":"t-cached-token","expire":7200}"#
             } else {
                 mh.fetch_add(1, Ordering::SeqCst);
-                r#"{"code":0,"data":{"message_id":"om_mock_42"}}"#
+                r#"{"code":0,"data":{"message_id":"om_mock_42","chat_id":"oc_p2p_alice"}}"#
             };
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -241,8 +242,22 @@ async fn feishu_delivery_reuses_pooled_http_client_and_caches_tenant_token() {
 
     let r1 = delivery.send(&cmd).await.unwrap();
     let r2 = delivery.send(&cmd).await.unwrap();
-    assert!(matches!(r1, TransportResult::Applied { .. }));
-    assert!(matches!(r2, TransportResult::Applied { .. }));
+    assert!(matches!(
+        &r1,
+        TransportResult::Applied {
+            external_message_id,
+            chat_id,
+            ..
+        } if external_message_id == "om_mock_42" && chat_id.as_deref() == Some("oc_p2p_alice")
+    ));
+    assert!(matches!(
+        &r2,
+        TransportResult::Applied {
+            external_message_id,
+            chat_id,
+            ..
+        } if external_message_id == "om_mock_42" && chat_id.as_deref() == Some("oc_p2p_alice")
+    ));
     assert_eq!(token_hits.load(Ordering::SeqCst), 1);
     assert_eq!(msg_hits.load(Ordering::SeqCst), 2);
 

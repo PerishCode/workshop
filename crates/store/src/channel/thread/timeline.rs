@@ -1,7 +1,7 @@
 use super::{
-    Maps, build_maps, delivery_actor, delivery_chat, delivery_text, draft_chat, draft_intent_set,
-    draft_text, format_cursor, latest_stage_label, live_for_delivery, parse_cursor, status_wire,
-    str_field, to_thread_live_status,
+    Maps, build_maps, canonical, delivery_actor, delivery_chat, delivery_text, draft_chat,
+    draft_intent_set, draft_text, format_cursor, latest_stage_label, live_for_delivery,
+    parse_cursor, status_wire, str_field, to_thread_live_status,
 };
 use crate::{Result, Store, channel::live};
 use std::collections::HashMap;
@@ -285,17 +285,14 @@ impl Store {
         let filter_thread = thread_id.map(str::trim).filter(|s| !s.is_empty());
         let retention_days = workshop_core::channel_retention_days();
         let cutoff = Clock::now_utc() - Duration::days(retention_days as i64);
+        let chats = self.list_channel_chats(channel)?;
+        let people = self.list_people(None, None, 1000)?;
+        let canonical_chat = canonical::resolve_query_chat(self, channel, chat_id, &chats, &people);
+        let chat_id = canonical_chat.as_str();
         let ingress = self.list_ingress_filtered(Some(channel), None, Some(chat_id), None, 1000)?;
         let lives = live::list_live_statuses_for_channel(self, channel)?;
-        let chats = self.list_channel_chats(channel)?;
         let identities = self.list_channel_identities(channel)?;
-        let maps = build_maps(
-            &ingress,
-            lives,
-            chats,
-            identities,
-            self.list_people(None, None, 1000)?,
-        );
+        let maps = build_maps(&ingress, lives, chats, identities, people);
         let intake_secrets = build_intake_secrets(self, channel);
         let deliveries = if include_ephemeral {
             self.list_channel_deliveries_including_ephemeral(Some(channel))?
@@ -312,40 +309,55 @@ impl Store {
             })
             .collect();
         let mut items = Vec::new();
+        let mut hint = canonical::TimelineHint {
+            chat_type: None,
+            peer_id: None,
+            peer_name: None,
+            outbound_open_id: None,
+        };
         for ev in ingress {
             if ev.created_at < cutoff {
                 continue;
             }
+            canonical::record_inbound_hint(&mut hint, &ev, &maps);
             if matches_thread(ev.root_id.as_deref(), filter_thread) {
                 items.push(ingress_item(ev, &maps));
             }
         }
         for dlv in &deliveries {
-            if dlv.created_at < cutoff {
+            let Some((chat, thread)) = delivery_chat(dlv, &maps) else {
+                continue;
+            };
+            if dlv.created_at < cutoff
+                || chat != chat_id
+                || !matches_thread(thread.as_deref(), filter_thread)
+            {
                 continue;
             }
-            if let Some((chat, thread)) = delivery_chat(dlv, &maps)
-                && chat == chat_id
-                && matches_thread(thread.as_deref(), filter_thread)
-            {
-                items.push(delivery_item(dlv, chat, thread, &maps, &intake_secrets));
-            }
+            hint.outbound_open_id = hint
+                .outbound_open_id
+                .or_else(|| canonical::delivery_open_id(dlv));
+            items.push(delivery_item(dlv, chat, thread, &maps, &intake_secrets));
         }
         for draft in &drafts {
-            if draft.created_at < cutoff {
+            let skipped = draft
+                .delivery_id
+                .as_deref()
+                .is_some_and(|id| intents.contains(id));
+            let Some((chat, thread)) = draft_chat(draft, &maps) else {
                 continue;
-            }
-            if let Some(id) = draft.delivery_id.as_deref()
-                && intents.contains(id)
+            };
+            if skipped
+                || draft.created_at < cutoff
+                || chat != chat_id
+                || !matches_thread(thread.as_deref(), filter_thread)
             {
                 continue;
             }
-            if let Some((chat, thread)) = draft_chat(draft, &maps)
-                && chat == chat_id
-                && matches_thread(thread.as_deref(), filter_thread)
-            {
-                items.push(draft_item(draft, chat, thread));
-            }
+            hint.outbound_open_id = hint
+                .outbound_open_id
+                .or_else(|| canonical::draft_open_id(draft));
+            items.push(draft_item(draft, chat, thread));
         }
         for ev in &security_events {
             items.push(security_item(ev));
@@ -371,7 +383,7 @@ impl Store {
                 .flatten();
             let next_cursor = items.last().map(|i| format_cursor(i.at(), i.id()));
             let cached = maps.chats.get(chat_id);
-            let peer_profile = resolve_peer_profile(cached, chat_id, &items, &maps);
+            let meta = canonical::resolve_timeline_meta(chat_id, hint, &items, &maps);
             return Ok(ThreadTimeline {
                 channel_id: channel,
                 chat_id: chat_id.into(),
@@ -384,8 +396,11 @@ impl Store {
                 prev_cursor,
                 retention_days,
                 chat_profile: cached.and_then(|c| c.profile_summary()),
-                peer_profile,
+                peer_profile: meta.peer_profile,
                 tags: cached.map(|c| c.tags.clone()).unwrap_or_default(),
+                chat_type: meta.chat_type,
+                peer_open_id: meta.peer_open_id,
+                display_name: meta.display_name,
             });
         }
         if let Some((at, id)) = after_parsed {
@@ -411,7 +426,7 @@ impl Store {
         let cached = maps.chats.get(chat_id);
         let chat_profile = cached.and_then(|c| c.profile_summary());
         let tags = cached.map(|c| c.tags.clone()).unwrap_or_default();
-        let peer_profile = resolve_peer_profile(cached, chat_id, &items, &maps);
+        let meta = canonical::resolve_timeline_meta(chat_id, hint, &items, &maps);
         let next_cursor = (!initial && has_more)
             .then(|| items.last().map(|i| format_cursor(i.at(), i.id())))
             .flatten();
@@ -430,37 +445,11 @@ impl Store {
             prev_cursor,
             retention_days,
             chat_profile,
-            peer_profile,
+            peer_profile: meta.peer_profile,
             tags,
+            chat_type: meta.chat_type,
+            peer_open_id: meta.peer_open_id,
+            display_name: meta.display_name,
         })
     }
-}
-
-fn resolve_peer_profile(
-    cached: Option<&workshop_core::ChannelChat>,
-    chat_id: &str,
-    items: &[ThreadItem],
-    maps: &Maps,
-) -> Option<workshop_core::PersonProfileSummary> {
-    if let Some(id) = cached.and_then(|c| c.peer_open_id.as_deref())
-        && let Some(profile) = maps.people.get(id)
-    {
-        return Some(profile.clone());
-    }
-    let chat_type = cached.and_then(|c| c.chat_type.as_deref());
-    if chat_type == Some("p2p")
-        && let Some(profile) = maps.people.get(chat_id)
-    {
-        return Some(profile.clone());
-    }
-    if chat_type == Some("group") {
-        return None;
-    }
-    items.iter().find_map(|item| match item {
-        ThreadItem::Inbound {
-            sender_profile: Some(profile),
-            ..
-        } => Some(profile.clone()),
-        _ => None,
-    })
 }

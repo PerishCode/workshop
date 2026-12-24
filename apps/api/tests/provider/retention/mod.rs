@@ -1,6 +1,7 @@
 use super::*;
 
 mod alert;
+mod p2p;
 mod timer;
 
 #[tokio::test]

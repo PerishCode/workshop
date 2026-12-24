@@ -207,6 +207,7 @@ impl DeliveryEngine {
             &intent,
             DeliveryStatus::FailedTerminal,
             None,
+            None,
             Some("capability_denied".into()),
             msg.clone(),
         ));
@@ -262,6 +263,7 @@ impl DeliveryEngine {
             &existing,
             DeliveryStatus::Unknown,
             None,
+            None,
             Some("interrupted_pending".into()),
             reason.clone(),
         ));
@@ -276,17 +278,20 @@ fn finalize_intent(mut intent: DeliveryIntent, result: TransportResult) -> Deliv
     match result {
         TransportResult::Applied {
             external_message_id,
+            chat_id,
             summary,
         } => {
             let receipt = build_receipt(
                 &intent,
                 DeliveryStatus::Applied,
                 Some(external_message_id.clone()),
+                chat_id.clone(),
                 None,
                 summary,
             );
             intent.outcome = DeliveryOutcome::Applied {
                 external_message_id,
+                chat_id,
                 receipt: receipt.clone(),
             };
             intent.receipt = Some(receipt);
@@ -295,6 +300,7 @@ fn finalize_intent(mut intent: DeliveryIntent, result: TransportResult) -> Deliv
             intent.receipt = Some(build_receipt(
                 &intent,
                 DeliveryStatus::FailedTerminal,
+                None,
                 None,
                 Some(code.clone()),
                 reason.clone(),
@@ -306,6 +312,7 @@ fn finalize_intent(mut intent: DeliveryIntent, result: TransportResult) -> Deliv
             intent.receipt = Some(build_receipt(
                 &intent,
                 DeliveryStatus::Unknown,
+                None,
                 None,
                 Some("unknown".into()),
                 reason.clone(),
@@ -329,11 +336,13 @@ fn apply_reconcile(intent: &mut DeliveryIntent, resolution: ReconcileAction) -> 
                 DeliveryStatus::Applied,
                 Some(external_message_id.clone()),
                 None,
+                None,
                 msg,
             );
             intent.receipt = Some(receipt.clone());
             DeliveryOutcome::Applied {
                 external_message_id,
+                chat_id: None,
                 receipt,
             }
         }
@@ -341,6 +350,7 @@ fn apply_reconcile(intent: &mut DeliveryIntent, resolution: ReconcileAction) -> 
             let receipt = build_receipt(
                 intent,
                 DeliveryStatus::FailedTerminal,
+                None,
                 None,
                 Some(code.clone()),
                 reason.clone(),
@@ -352,6 +362,7 @@ fn apply_reconcile(intent: &mut DeliveryIntent, resolution: ReconcileAction) -> 
             let receipt = build_receipt(
                 intent,
                 DeliveryStatus::Cancelled,
+                None,
                 None,
                 None,
                 "reconciled cancelled".into(),
@@ -366,6 +377,7 @@ fn build_receipt(
     intent: &DeliveryIntent,
     status: DeliveryStatus,
     external_message_id: Option<String>,
+    chat_id: Option<String>,
     code: Option<String>,
     summary: String,
 ) -> DeliveryReceipt {
@@ -374,6 +386,7 @@ fn build_receipt(
         intent_id: intent.intent_id.clone(),
         idempotency_key: intent.idempotency_key.clone(),
         external_message_id,
+        chat_id,
         target: intent.target.clone(),
         actor: intent.actor,
         status,

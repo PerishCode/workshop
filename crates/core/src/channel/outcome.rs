@@ -7,6 +7,8 @@ pub struct DeliveryReceipt {
     pub intent_id: String,
     pub idempotency_key: String,
     pub external_message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
     pub target: String,
     pub actor: ActorKind,
     pub status: DeliveryStatus,
@@ -22,6 +24,8 @@ pub enum DeliveryOutcome {
     Pending,
     Applied {
         external_message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
         receipt: DeliveryReceipt,
     },
     FailedTerminal {

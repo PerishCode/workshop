@@ -101,6 +101,7 @@ pub struct DeliveryCommand {
 pub enum TransportResult {
     Applied {
         external_message_id: String,
+        chat_id: Option<String>,
         summary: String,
     },
     FailedTerminal {
@@ -426,8 +427,14 @@ async fn classify_response(
         });
     }
     let external_id = extract_external_id(&parsed, action);
+    let chat_id = parsed
+        .pointer("/data/chat_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     Ok(TransportResult::Applied {
         external_message_id: external_id,
+        chat_id,
         summary: format!("{} applied", action.kind_name()),
     })
 }
