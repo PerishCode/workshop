@@ -111,3 +111,14 @@ it("keeps the workstreams collapse preference and removes the desk footer", () =
   ).toContain("+${count} idle");
   expect(overview).not.toContain("Secretarydesk");
 });
+
+it("keeps domain rows expanded by default and renders status tags", () => {
+  const domains = readFileSync(
+    fileURLToPath(new URL("../../src/dashboard/sub/Domains.svelte", import.meta.url)),
+    "utf8",
+  );
+  const row = readFileSync(fileURLToPath(new URL("../../src/dashboard/sub/Row.svelte", import.meta.url)), "utf8");
+  expect(domains).toContain("let collapsed = $state<Record<string, boolean>>({});");
+  expect(domains).toContain("{#if !collapsed[name]}");
+  expect(row).toContain("<Tag tone={tone()}>");
+});

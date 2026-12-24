@@ -119,6 +119,81 @@ fn overview_counts_message_and_ephemeral_deliveries() {
 }
 
 #[test]
+fn backfill_reclassifies_ack_and_withdraw_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workshop.db");
+    let now = OffsetDateTime::now_utc();
+    let channel = Channel {
+        id: ChannelId::new(),
+        name: "backfill-test".into(),
+        kind: ChannelKind::Feishu,
+        mode: ChannelMode::IngressAndDelivery,
+        status: ChannelStatus::Connected,
+        delivery_policy: DeliveryPolicy::SecretaryOnly,
+        preserve_periods: false,
+        footer_mode: FooterMode::Auto,
+        app_id: Some("app_test".into()),
+        bot_open_id: Some("bot_test".into()),
+        admin_open_id: Some("admin_test".into()),
+        has_credentials: true,
+        credential_hint: None,
+        last_event_at: None,
+        last_error: None,
+        created_at: now,
+        updated_at: now,
+        retired_at: None,
+        alert_agent_id: None,
+    };
+    let rows = [
+        ("ack:1", "add_reaction", true),
+        ("withdraw:1", "delete_reaction", true),
+        ("msg:send", "send_message", false),
+        ("msg:reply", "reply_message", false),
+        ("msg:patch", "patch_card", false),
+        ("cli-1", "add_reaction", false),
+    ];
+    let store = Store::open(&path).unwrap();
+    store.save_channel(&channel).unwrap();
+    for (key, kind, _) in rows {
+        let data = serde_json::json!({"kind": kind, "delivery_kind": "message"});
+        let delivery = ChannelDelivery {
+            id: DeliveryId::new(),
+            channel_id: channel.id,
+            idempotency_key: key.into(),
+            status: DeliveryStatus::Applied,
+            delivery_kind: DeliveryKind::Message,
+            data,
+            created_at: now,
+            updated_at: now,
+        };
+        assert!(store.create_channel_delivery(&delivery).unwrap());
+    }
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    for (key, _, expect_ephemeral) in rows {
+        let row = store
+            .get_channel_delivery_by_key(channel.id, key)
+            .unwrap()
+            .unwrap();
+        let expected = if expect_ephemeral {
+            DeliveryKind::EphemeralStatus
+        } else {
+            DeliveryKind::Message
+        };
+        assert_eq!(row.delivery_kind, expected, "column mismatch for {key}");
+        assert_eq!(
+            row.data.get("delivery_kind").and_then(|v| v.as_str()),
+            Some(expected.as_str()),
+            "json mismatch for {key}"
+        );
+    }
+    let (summary, _) = store.channel_overview(ChannelMetricsWindow::H24).unwrap();
+    assert_eq!(summary.ephemeral_deliveries_applied, 2);
+    assert_eq!(summary.message_deliveries_applied, 4);
+    assert_eq!(summary.deliveries_applied, 6);
+}
+
+#[test]
 fn board_refs_require_turn_group() {
     let group = GroupId::new();
     let other = GroupId::new();

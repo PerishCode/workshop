@@ -14,10 +14,16 @@ CREATE TABLE IF NOT EXISTS channel_chats (channel_id TEXT NOT NULL, chat_id TEXT
 
 const BACKFILL_SQL: &str = "UPDATE channel_deliveries
 SET delivery_kind = 'ephemeral_status',
-    data = json_set(data, '$.delivery_kind', 'ephemeral_status')
+    data = CASE
+      WHEN json_type(data, '$.data') = 'object'
+        THEN json_set(data, '$.delivery_kind', 'ephemeral_status', '$.data.delivery_kind', 'ephemeral_status')
+      ELSE json_set(data, '$.delivery_kind', 'ephemeral_status')
+    END
 WHERE delivery_kind != 'ephemeral_status'
   AND (
     idempotency_key LIKE 'live:%'
+    OR idempotency_key LIKE 'ack:%'
+    OR idempotency_key LIKE 'withdraw:%'
     OR json_extract(data, '$.delivery_kind') = 'ephemeral_status'
     OR (
       json_extract(data, '$.data.kind') IN ('send_message', 'reply_message', 'patch_card')
@@ -68,7 +74,12 @@ fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bo
 }
 
 pub(crate) fn ensure_chat_tags(tx: &Connection) -> rusqlite::Result<()> {
-    crate::channel::thread::migrate_chat_profile(tx)
+    crate::channel::thread::migrate_chat_profile(tx)?;
+    let has_table: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_deliveries')", [], |r| r.get(0))?;
+    if has_table && has_column(tx, "channel_deliveries", "delivery_kind")? {
+        tx.execute_batch(BACKFILL_SQL)?;
+    }
+    Ok(())
 }
 
 pub fn migrate(tx: &Connection) -> rusqlite::Result<()> {

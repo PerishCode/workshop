@@ -7,7 +7,7 @@ let { items, onclick }: { items: Commandgroup[]; onclick?: (id: string) => void 
 </script>
 
 <Stack gap="0.25rem">
-  <Grid columns={7} gap="0.25rem"
+  <Grid template="minmax(170px, 1.35fr) 96px minmax(220px, 2.3fr) 74px 86px 124px 76px" gap="0.25rem"
     ><Text kind="label">Group</Text><Text kind="label">Status</Text><Text kind="label">Current Focus</Text
     ><Text kind="label">Tasks</Text><Text kind="label">Seats</Text><Text kind="label">Gate / Timer</Text
     ><Text kind="label">Updated</Text></Grid

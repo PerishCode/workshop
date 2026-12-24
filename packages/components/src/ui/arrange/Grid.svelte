@@ -4,10 +4,12 @@ import { Bay } from "../../bone";
 
 let {
   columns = "auto",
+  template,
   gap,
   children,
 }: {
   columns?: number | "auto" | "auto-fit";
+  template?: string;
   gap?: string;
   children: Snippet;
 } = $props();
@@ -22,7 +24,7 @@ let tracks = $derived(fixed ? undefined : "repeat(auto-fit, minmax(min(100%, 16r
     class="grid"
     class:fixed={fixed > 0}
     class:wide={fixed > 2}
-    style:grid-template-columns={tracks}
+    style:grid-template-columns={template ?? tracks}
     style:--cols={fixed || undefined}
     style:gap
   >

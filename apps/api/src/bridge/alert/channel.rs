@@ -275,4 +275,51 @@ mod tests {
         let ps2 = w.app.db.lock().await.list_posts(w.secretary, 0).unwrap();
         assert!(ps2.len() == 2 && ps2[1].woke_agent_ids == vec![envoy]);
     }
+
+    #[tokio::test]
+    async fn ephemeral_ack_does_not_count_as_reply() {
+        let w = world();
+        let (cid, iid, ts) = (ChannelId::new(), IngressId::new(), rfc(w.now));
+        let later = rfc(w.now + secs(5));
+        {
+            let mut db = w.app.db.lock().await;
+            let _ = make_agent(&mut db, w.secretary, "Envoy", &["secretary:envoy"], w.now);
+            let ch: Channel = j(json!({
+                "id": cid, "name": "chat", "kind": ChannelKind::Feishu,
+                "mode": ChannelMode::IngressAndDelivery, "status": ChannelStatus::Connected,
+                "delivery_policy": DeliveryPolicy::SecretaryOnly, "footer_mode": FooterMode::CardOnly,
+                "app_id": null, "bot_open_id": null, "admin_open_id": null, "has_credentials": false,
+                "credential_hint": null, "last_event_at": null, "last_error": null,
+                "created_at": ts, "updated_at": ts, "alert_agent_id": w.leader,
+            }));
+            db.save_channel(&ch).unwrap();
+            let ev: IngressEvent = j(json!({
+                "id": iid, "channel_id": cid, "external_id": "om_ack", "chat_id": "oc_ack",
+                "chat_type": "group", "root_id": null, "parent_id": null, "anchor_key": "oc_ack:r",
+                "sender_id": "u1", "sender_name": "Tester", "sender_type": "user", "mentions": [],
+                "mentioned_bot": true, "direct_bot_reply": false, "text": "ping",
+                "raw_event_type": "im.message.receive_v1", "msg_type": "text",
+                "matched_route_ids": [], "posted_group_ids": [w.secretary],
+                "status": IngressStatus::Woke, "created_at": ts,
+            }));
+            db.record_ingress(&ev).unwrap();
+            let ack_data = json!({
+                "kind": "add_reaction", "chat_id": "oc_ack", "ingress_id": iid,
+                "delivery_kind": "ephemeral_status",
+            });
+            let ack: ChannelDelivery = j(json!({
+                "id": workshop_core::DeliveryId::new(), "channel_id": cid,
+                "idempotency_key": format!("ack:{iid}"), "status": DeliveryStatus::Applied,
+                "delivery_kind": DeliveryKind::EphemeralStatus,
+                "data": ack_data,
+                "created_at": later, "updated_at": later,
+            }));
+            assert!(db.create_channel_delivery(&ack).unwrap());
+            on_delivery_updated(&db, cid, &ack);
+        }
+        sweep_unreplied_ingress(&w.app, w.now + secs(301)).await;
+        let db = w.app.db.lock().await;
+        let fp = format!("channel_ingress_unreplied:{cid}:{iid}");
+        assert!(db.get_firing_by_fingerprint(&fp).unwrap().is_some());
+    }
 }

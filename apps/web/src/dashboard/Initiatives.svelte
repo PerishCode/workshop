@@ -72,7 +72,7 @@ let decisions = $derived<Decision[]>(
       })),
 );
 let dispatches = $derived(fetched?.dispatches.filter((row) => row.status === "queued") ?? []);
-let alarms = $derived(fetched?.alarms.filter((row) => row.status === "pending") ?? []);
+let alarms = $derived(fetched?.alarms.filter((row) => !["cancelled", "fired"].includes(String(row.status))) ?? []);
 let decisioncount = $derived(command?.pending_interactions ?? decisions.length);
 let timercount = $derived(
   (command?.active_timers ?? alarms.length) + (command?.queued_dispatches ?? dispatches.length),
@@ -138,7 +138,10 @@ $effect(() => {
 <Card compact>
   <Line flow="fold" justify="space-between" gap="0.5rem">
     <Text kind="heading">Workstreams · {active.length} active · {decisioncount} decision · {timercount} timers</Text>
-    <Button size="sm" kind="ghost" label={collapsed ? "Expand" : "Collapse"} expanded={!collapsed} onclick={toggle} />
+    <Line flow="fold" gap="0.35rem">
+      <Refresh visible={view === "decisions" || view === "queue"} {loading} onclick={refresh} />
+      <Button size="sm" kind="ghost" label={collapsed ? "Expand" : "Collapse"} expanded={!collapsed} onclick={toggle} />
+    </Line>
   </Line>
   {#if !collapsed}
     <Stack gap="0.45rem">
@@ -146,7 +149,6 @@ $effect(() => {
         <Segment label="Workstreams views" mode="tabs" {options} bind:value={view} />
       </Line>
       <Idle count={idle.length} active={view === "active"} {all} onclick={() => (all = !all)} />
-      <Refresh visible={view === "decisions" || view === "queue"} {loading} onclick={refresh} />
       {#if view === "decisions"}
         <Decisions items={decisions} onclick={opengroup} />
       {:else if view === "queue"}

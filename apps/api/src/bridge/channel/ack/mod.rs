@@ -116,7 +116,15 @@ pub async fn trigger(app: &App, channel: &Channel, event: &IngressEvent) {
         message_id: event.external_id.clone(),
         emoji_type: "OnIt".into(),
     };
-    let intent = match im::deliver(app, channel, format!("ack:{}", event.id), action).await {
+    let intent = match im::deliver_kind(
+        app,
+        channel,
+        format!("ack:{}", event.id),
+        action,
+        DeliveryKind::EphemeralStatus,
+    )
+    .await
+    {
         Ok(intent) => intent,
         Err(err) => {
             crate::bridge::log::log_line("channel", &format!("ack reaction failed: {err:?}"));
@@ -151,9 +159,15 @@ pub async fn withdraw(app: &App, channel: &Channel, message_id: &str) {
         message_id: message_id.into(),
         reaction_id: reaction_id.clone(),
     };
-    if im::deliver(app, channel, format!("withdraw:{reaction_id}"), action)
-        .await
-        .is_ok()
+    if im::deliver_kind(
+        app,
+        channel,
+        format!("withdraw:{reaction_id}"),
+        action,
+        DeliveryKind::EphemeralStatus,
+    )
+    .await
+    .is_ok()
     {
         let db = app.db.lock().await;
         let _ = db.withdraw_ack_reaction(channel.id, message_id);
@@ -172,9 +186,15 @@ pub async fn withdraw_chat(app: &App, channel: &Channel, chat: &str) {
             message_id,
             reaction_id: reaction_id.clone(),
         };
-        if im::deliver(app, channel, format!("withdraw:{reaction_id}"), action)
-            .await
-            .is_ok()
+        if im::deliver_kind(
+            app,
+            channel,
+            format!("withdraw:{reaction_id}"),
+            action,
+            DeliveryKind::EphemeralStatus,
+        )
+        .await
+        .is_ok()
         {
             let db = app.db.lock().await;
             let _ = db.withdraw_ack_by_id(channel.id, &reaction_id);
@@ -388,5 +408,83 @@ mod tests {
         assert!(rendered.contains("预计耗时：2~3 分钟"));
         assert!(rendered.contains("更新"));
         assert!(rendered.contains("正在定位异常"));
+    }
+
+    #[tokio::test]
+    async fn ack_and_withdraw_persist_ephemeral_delivery_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = workshop_store::Store::open(dir.path().join("workshop.db")).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let at = now.format(&Rfc3339).unwrap();
+        let cid = workshop_core::ChannelId::new();
+        let iid = workshop_core::IngressId::new();
+        let ch: Channel = serde_json::from_value(serde_json::json!({
+            "id": cid, "name": "ack-test", "kind": workshop_core::ChannelKind::Feishu,
+            "mode": workshop_core::ChannelMode::IngressAndDelivery,
+            "status": workshop_core::ChannelStatus::Connected,
+            "delivery_policy": workshop_core::DeliveryPolicy::SecretaryOnly,
+            "footer_mode": workshop_core::FooterMode::CardOnly,
+            "app_id": null, "bot_open_id": null, "admin_open_id": null,
+            "has_credentials": false, "credential_hint": null,
+            "last_event_at": null, "last_error": null, "created_at": at, "updated_at": at,
+        }))
+        .unwrap();
+        let ev: IngressEvent = serde_json::from_value(serde_json::json!({
+            "id": iid, "channel_id": cid, "external_id": "om_ack_1", "chat_id": "oc_ack_1",
+            "chat_type": "group", "root_id": null, "parent_id": null, "anchor_key": "oc_ack_1:r",
+            "sender_id": "u1", "sender_name": "Tester", "sender_type": "user", "mentions": [],
+            "mentioned_bot": true, "direct_bot_reply": false, "text": "hi",
+            "raw_event_type": "im.message.receive_v1", "msg_type": "text",
+            "matched_route_ids": [], "posted_group_ids": [],
+            "status": workshop_core::IngressStatus::Woke, "created_at": at,
+        }))
+        .unwrap();
+        db.save_channel(&ch).unwrap();
+        db.save_ack_reaction(cid, "om_w_1", "rx_1", "oc_w_1", "ing_1")
+            .unwrap();
+        db.save_ack_reaction(cid, "om_w_2", "rx_2", "oc_w_2", "ing_2")
+            .unwrap();
+        let mut cfg = crate::config::Config {
+            runtime: None,
+            dir: dir.path().to_path_buf(),
+            bind: "127.0.0.1:0".parse().unwrap(),
+            host: "localhost".into(),
+            web: None,
+            inbox_timeout: std::time::Duration::from_secs(60),
+        };
+        let bridge = crate::bridge::Runtime::new(&mut cfg);
+        let upgrade = crate::upgrade::Upgrade::new(&cfg);
+        let quota = std::sync::Arc::new(crate::routes::dashboard::quota::QuotaCache::new(false));
+        let app: App = std::sync::Arc::new(crate::Context {
+            db: tokio::sync::Mutex::new(db),
+            bus: tokio::sync::broadcast::channel(16).0,
+            operations: Default::default(),
+            prompts: Default::default(),
+            inbox: Default::default(),
+            bridge,
+            browser: Default::default(),
+            gui: Default::default(),
+            upgrade,
+            quota,
+            read_limit: Default::default(),
+            config: cfg,
+        });
+        trigger(&app, &ch, &ev).await;
+        withdraw(&app, &ch, "om_w_1").await;
+        withdraw_chat(&app, &ch, "oc_w_2").await;
+        let db = app.db.lock().await;
+        for key in [
+            format!("ack:{iid}"),
+            "withdraw:rx_1".into(),
+            "withdraw:rx_2".into(),
+        ] {
+            let row = db.get_channel_delivery_by_key(cid, &key).unwrap().unwrap();
+            assert_eq!(row.delivery_kind, DeliveryKind::EphemeralStatus, "{key}");
+            assert_eq!(
+                row.data.get("delivery_kind").and_then(|v| v.as_str()),
+                Some("ephemeral_status"),
+                "{key}"
+            );
+        }
     }
 }
