@@ -270,6 +270,7 @@ fn evaluate_after_max_keepalives_transitions_to_fallback() {
         channel_id: ChannelId::new(),
         group_id: Some(GroupId::new()),
         chat_id: "oc_chat".into(),
+        slot_key: "oc_chat".into(),
         message_id: "om_msg".into(),
         stages,
         closed: false,

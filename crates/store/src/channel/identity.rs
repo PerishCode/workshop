@@ -74,6 +74,7 @@ fn has_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bo
 }
 
 pub(crate) fn ensure_chat_tags(tx: &Connection) -> rusqlite::Result<()> {
+    crate::channel::live::ensure_slot_key(tx)?;
     crate::channel::thread::migrate_chat_profile(tx)?;
     let has_table: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_deliveries')", [], |r| r.get(0))?;
     if has_table && has_column(tx, "channel_deliveries", "delivery_kind")? {

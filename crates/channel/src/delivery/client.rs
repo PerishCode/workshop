@@ -49,6 +49,9 @@ pub enum DeliveryAction {
         message_id: String,
         reaction_id: String,
     },
+    DeleteMessage {
+        message_id: String,
+    },
     UploadMedia {
         kind: MediaKind,
         file_name: String,
@@ -66,6 +69,7 @@ impl DeliveryAction {
             Self::AddReaction { .. } => "add_reaction",
             Self::EditMessage { .. } => "edit_message",
             Self::DeleteReaction { .. } => "delete_reaction",
+            Self::DeleteMessage { .. } => "delete_message",
             Self::UploadMedia { .. } => "upload_media",
         }
     }
@@ -83,6 +87,7 @@ impl DeliveryAction {
             Self::EditMessage { message_id, .. } | Self::DeleteReaction { message_id, .. } => {
                 format!("message:{message_id}")
             }
+            Self::DeleteMessage { message_id } => format!("message:{message_id}"),
             Self::UploadMedia { file_name, .. } => format!("media:{file_name}"),
         }
     }
@@ -231,6 +236,9 @@ async fn dispatch_action_http(
             message_id,
             reaction_id,
         } => Ok(delete_reaction(http, base, token, message_id, reaction_id).await),
+        DeliveryAction::DeleteMessage { message_id } => {
+            Ok(delete_message(http, base, token, message_id).await)
+        }
         DeliveryAction::UploadMedia {
             kind,
             file_name,
@@ -337,6 +345,16 @@ async fn delete_reaction(
     http.delete(url).bearer_auth(token).send().await
 }
 
+async fn delete_message(
+    http: &reqwest::Client,
+    base: &str,
+    token: &str,
+    message_id: &str,
+) -> std::result::Result<reqwest::Response, reqwest::Error> {
+    let url = format!("{base}/open-apis/im/v1/messages/{message_id}");
+    http.delete(url).bearer_auth(token).send().await
+}
+
 async fn upload_media(
     http: &reqwest::Client,
     base: &str,
@@ -432,6 +450,13 @@ async fn classify_response(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    if let DeliveryAction::DeleteMessage { message_id } = action {
+        return Ok(TransportResult::Applied {
+            external_message_id: message_id.clone(),
+            chat_id: None,
+            summary: "recalled".into(),
+        });
+    }
     Ok(TransportResult::Applied {
         external_message_id: external_id,
         chat_id,

@@ -117,6 +117,8 @@ fn setup_env_with_ingress() -> (Env, broadcast::Sender<HostEnvelope>) {
     cmd.env("WORKSHOP_CODEX_BIN", bin.join("codex"))
         .env("WORKSHOP_PI_BIN", bin.join("pi"))
         .env("WORKSHOP_QUOTA_DISABLE", "1")
+        .env("WORKSHOP_LIVE_STATUS_MODE", "immediate_micro")
+        .env("WORKSHOP_LIVE_STATUS_DELAY_SECS", "0")
         .env_remove("WORKSHOP_WEB_DIR")
         .env_remove("WORKSHOP_AGENT_NAME")
         .env("MOCK_ROOT", &root)

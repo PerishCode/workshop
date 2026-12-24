@@ -56,6 +56,16 @@ fn blocks_trailing_mentions_and_paths() {
 }
 
 #[test]
+fn recalls_bypass_business_text_and_duplicate_checks() {
+    let cage = Ironcage::new(CageConfig::default());
+    let recall = DeliveryAction::DeleteMessage {
+        message_id: "om_1".into(),
+    };
+    assert!(cage.check(&recall).is_ok());
+    assert!(cage.check(&recall).is_ok());
+}
+
+#[test]
 fn blocks_credentials_without_echoing() {
     let cage = Ironcage::new(CageConfig::default());
     let result = cage.check(&send("sk-abcdefghijklmnop"));

@@ -142,6 +142,7 @@ impl Ironcage {
             }
             DeliveryAction::AddReaction { .. }
             | DeliveryAction::DeleteReaction { .. }
+            | DeliveryAction::DeleteMessage { .. }
             | DeliveryAction::UploadMedia { .. } => ("", "", true),
         };
         if reaction {

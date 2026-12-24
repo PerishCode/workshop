@@ -5,6 +5,7 @@ use std::fs;
 mod feishu;
 mod media;
 mod read;
+mod recall;
 mod send;
 mod status;
 
@@ -125,6 +126,16 @@ pub enum Im {
         message_id: String,
         #[arg(long)]
         reaction_id: String,
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
+    Recall {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        message_id: String,
+        #[arg(long)]
+        fallback_archive: bool,
         #[arg(long)]
         idempotency_key: Option<String>,
     },

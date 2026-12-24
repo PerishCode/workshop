@@ -129,6 +129,9 @@ fn flatten_post_node(node: &Value) -> String {
         "img" => tagged_key("image", node, &["image_key", "key"]),
         "media" => tagged_key("media", node, &["file_name", "name", "file_key"]),
         "code_block" => flatten_code(node),
+        "md" => non_empty_str(node.get("text"))
+            .or_else(|| non_empty_str(node.get("content")))
+            .unwrap_or_default(),
         "emotion" => flatten_emotion(node),
         "hr" => "---".into(),
         _ => node

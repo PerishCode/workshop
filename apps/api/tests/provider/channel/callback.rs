@@ -212,7 +212,10 @@ fn schema() -> Value {
 
 #[tokio::test]
 async fn p102b_human_card_defaults_4h_hold_and_honors_override() {
-    let env = setup_env();
+    let env = setup_env_with(&[
+        ("WORKSHOP_LIVE_STATUS_MODE", "immediate_micro"),
+        ("WORKSHOP_LIVE_STATUS_DELAY_SECS", "0"),
+    ]);
     let (gid, leader_tok) = make_group(&env, "SoloGroup").await;
     let body_op = json!({
         "source_group_id": gid,

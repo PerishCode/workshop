@@ -215,8 +215,8 @@ pub use card::{
     markdown_card, notation_footer, parse_alert, parse_card_callback, parse_field_spec,
     parse_intake_callback, plain_with_footer, preview_summary, render_card_template,
     render_intake_template, sanitize_card_markdown, sha256_full_digest, sha256_short_tag,
-    strip_trailing_cjk_periods, validate_field_specs, validate_public_key,
-    verify_and_parse_callback, verify_feishu_signature,
+    strip_trailing_cjk_periods, text_to_feishu_post_if_markdown, validate_field_specs,
+    validate_public_key, verify_and_parse_callback, verify_feishu_signature,
 };
 pub use client::{ChannelClient, DeliveryClient};
 pub use delivery::cage::{has_credential, risk::RiskReport, risk::scan_inbound};

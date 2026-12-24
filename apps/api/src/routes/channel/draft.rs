@@ -9,8 +9,31 @@ fn patch_card(message_id: String, card: Value) -> workshop_channel::DeliveryActi
     workshop_channel::DeliveryAction::PatchCard { message_id, card }
 }
 
-fn close_live_by_message(db: &Store, channel_id: ChannelId, message_id: &str) -> Option<IngressId> {
-    workshop_store::channel::live::close_live_status_by_message_id(db, channel_id, message_id)
+async fn recall_live_chat(app: &App, channel: &Channel, chat_id: &str, message_id: &str) {
+    crate::bridge::channel::ack::live::close_and_recall_chat_live(
+        app,
+        channel,
+        chat_id,
+        Some(message_id),
+    )
+    .await;
+}
+
+async fn recall_patched_live(
+    app: &App,
+    channel: &Channel,
+    live: &workshop_store::channel::live::LiveStatus,
+    message_id: &str,
+) {
+    recall_live_chat(app, channel, &live.chat_id, message_id).await;
+}
+
+fn find_live_by_message(
+    db: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Option<workshop_store::channel::live::LiveStatus> {
+    workshop_store::channel::live::find_live_status_by_message_id(db, channel_id, message_id)
         .ok()
         .flatten()
 }
@@ -346,20 +369,23 @@ pub async fn publish(
     if matches!(
         intent.outcome,
         workshop_core::DeliveryOutcome::Applied { .. }
-    ) && (live_message.is_some() || patched_message_id.is_some())
-    {
-        let db = app.db.lock().await;
-        let ingress_id = live_message.map(|value| value.0).or_else(|| {
-            patched_message_id
-                .as_deref()
-                .and_then(|message| close_live_by_message(&db, channel.id, message))
-        });
-        if let Some(ingress_id) = ingress_id {
-            let _ = workshop_store::channel::live::close_live_status(&db, ingress_id);
-        }
-        if let Some(event) = ingress_id.and_then(|value| db.get_ingress(value).ok().flatten()) {
-            drop(db);
-            crate::bridge::channel::ack::withdraw(&app, &channel, &event.external_id).await;
+    ) {
+        if let Some((ingress_id, message_id)) = live_message {
+            crate::bridge::channel::ack::live::close_and_recall_ingress_live(
+                &app,
+                &channel,
+                ingress_id,
+                Some(&message_id),
+            )
+            .await;
+        } else if let Some(message_id) = patched_message_id.as_deref() {
+            let live = {
+                let db = app.db.lock().await;
+                find_live_by_message(&db, channel.id, message_id)
+            };
+            if let Some(live) = live {
+                recall_patched_live(&app, &channel, &live, message_id).await;
+            }
         }
     }
     let db = app.db.lock().await;

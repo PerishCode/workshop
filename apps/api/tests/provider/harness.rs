@@ -146,6 +146,8 @@ pub(crate) fn setup_env_with(extra: &[(&str, &str)]) -> Env {
     cmd.env("WORKSHOP_CODEX_BIN", &mock)
         .env("WORKSHOP_PI_BIN", &pi_mock)
         .env("WORKSHOP_WAKE_COALESCE_MS", "0")
+        .env("WORKSHOP_LIVE_STATUS_MODE", "immediate_micro")
+        .env("WORKSHOP_LIVE_STATUS_DELAY_SECS", "0")
         .env_remove("WORKSHOP_WEB_DIR")
         .env_remove("WORKSHOP_AGENT_NAME")
         .env("MOCK_ROOT", &root)

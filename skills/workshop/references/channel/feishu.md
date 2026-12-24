@@ -7,6 +7,12 @@ All subcommands accept optional `[CHANNEL]` or `--channel <name|uuid>` (defaulti
 ## IM Read & Messaging
 
 ```sh
+workshop channel im recall <channel> --message-id <om_...> [--fallback-archive]
+```
+
+Recalls are bot-owned, admin or Secretary/Operator controlled, audited as ephemeral status, and require ownership in the channel.
+
+```sh
 workshop channel feishu im chats [--channel <name|uuid>] [--query <keyword>] [--limit <n>]
 workshop channel feishu im messages --chat-id <oc_...> [--limit <n>] [--start-time <ts>] [--end-time <ts>]
 workshop channel feishu im threads --thread-id <omt_...> [--limit <n>]

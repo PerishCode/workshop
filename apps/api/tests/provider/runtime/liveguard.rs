@@ -210,6 +210,8 @@ fn setup_guard_env(
         .env("WORKSHOP_PI_BIN", bin.join("pi"))
         .env("WORKSHOP_AGY_BIN", bin.join("agy"))
         .env("WORKSHOP_FEISHU_API_BASE", &feishu_base)
+        .env("WORKSHOP_LIVE_STATUS_MODE", "immediate_micro")
+        .env("WORKSHOP_LIVE_STATUS_DELAY_SECS", "0")
         .env_remove("WORKSHOP_QUOTA_DISABLE")
         .env_remove("WORKSHOP_WEB_DIR")
         .env_remove("WORKSHOP_AGENT_NAME")
@@ -471,7 +473,7 @@ async fn allow_wake_opens_live_and_closes_on_terminal_patch() {
     assert!(seen.lock().unwrap().iter().any(|(_, _, body)| {
         body["content"]
             .as_str()
-            .is_some_and(|s| s.contains("处理进度"))
+            .is_some_and(|s| s.contains("⏳") && !s.contains("\"header\""))
     }));
 
     let terminal = json!({

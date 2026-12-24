@@ -123,6 +123,10 @@ fn deliver_meta(db: &crate::Store, channel: &Channel, action: &DeliveryAction) -
             let text = format!("[unreact:{reaction_id}]");
             reply_meta(db, cid, action, message_id, None, text, None)
         }
+        DeliveryAction::DeleteMessage { message_id } => json!({
+            "kind": action.kind_name(),
+            "rendered_text": format!("[recall:{message_id}]"),
+        }),
         DeliveryAction::UploadMedia {
             kind,
             file_name,
@@ -287,6 +291,12 @@ pub async fn deliver_kind_with_actor(
         api_base: std::env::var("WORKSHOP_FEISHU_API_BASE").ok(),
         action,
     };
+    let formal_chat = chat_id.clone();
+    let formal_reply = delivery_kind == DeliveryKind::Message
+        && matches!(
+            command.action,
+            DeliveryAction::SendMessage { .. } | DeliveryAction::ReplyMessage { .. }
+        );
     let withdrawal = match &command.action {
         DeliveryAction::ReplyMessage { message_id, .. } => Some((message_id.clone(), None)),
         DeliveryAction::SendMessage { receive_id, .. } => {
@@ -308,6 +318,13 @@ pub async fn deliver_kind_with_actor(
                 resolved_chat,
             )
             .await;
+            if !formal_reply {
+                spawn_post_withdraw(app, channel, withdrawal);
+                return Ok(intent);
+            }
+            if let Some(chat) = formal_chat.as_deref().or(resolved_chat) {
+                super::ack::live::close_and_recall_chat_live(app, channel, chat, None).await;
+            }
             spawn_post_withdraw(app, channel, withdrawal);
             Ok(intent)
         }

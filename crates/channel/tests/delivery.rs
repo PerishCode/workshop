@@ -298,6 +298,15 @@ fn high_frequency_actions_serialize_wire_shapes() {
         serde_json::to_value(reply).unwrap()["reply_in_thread"],
         true
     );
+    let recall = DeliveryAction::DeleteMessage {
+        message_id: "om_1".into(),
+    };
+    assert_eq!(recall.kind_name(), "delete_message");
+    assert_eq!(recall.target_label(), "message:om_1");
+    assert_eq!(
+        serde_json::to_value(recall).unwrap()["action"],
+        "delete_message"
+    );
 }
 
 #[test]

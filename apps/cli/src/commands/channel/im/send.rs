@@ -339,6 +339,12 @@ pub async fn execute(c: &Client, cmd: &Im) -> Result {
             let id = resolve_target(c, target).await?;
             c.post(&format!("channels/{id}/deliver"),json!({"idempotency_key":key(idempotency_key),"action":{"action":"delete_reaction","message_id":message_id,"reaction_id":reaction_id}})).await
         }
+        Im::Recall {
+            target,
+            message_id,
+            fallback_archive,
+            idempotency_key,
+        } => recall::execute(c, target, message_id, *fallback_archive, idempotency_key).await,
         Im::Messages {
             target,
             container_type,

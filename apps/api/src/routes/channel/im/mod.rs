@@ -1,5 +1,6 @@
 pub(crate) mod auth;
 pub(crate) mod limit;
+pub(crate) mod recall;
 pub(crate) use limit::ReadLimiter;
 
 use super::*;
@@ -44,21 +45,29 @@ async fn close_live_if_applied(
     ) {
         return;
     }
-    let db = app.db.lock().await;
-    let ingress = ingress.or_else(|| {
-        message_id.and_then(|message| {
-            workshop_store::channel::live::close_live_status_by_message_id(&db, channel.id, message)
-                .ok()
-                .flatten()
-        })
-    });
-    let event = ingress.and_then(|value| db.get_ingress(value).ok().flatten());
-    if let Some(value) = ingress {
-        let _ = workshop_store::channel::live::close_live_status(&db, value);
-    }
-    drop(db);
-    if let Some(event) = event {
-        crate::bridge::channel::ack::withdraw(app, channel, &event.external_id).await;
+    if let Some(ingress) = ingress {
+        crate::bridge::channel::ack::live::close_and_recall_ingress_live(
+            app, channel, ingress, message_id,
+        )
+        .await;
+    } else if let Some(message_id) = message_id {
+        let live = {
+            let db = app.db.lock().await;
+            workshop_store::channel::live::find_live_status_by_message_id(
+                &db, channel.id, message_id,
+            )
+            .ok()
+            .flatten()
+        };
+        if let Some(live) = live {
+            crate::bridge::channel::ack::live::close_and_recall_chat_live(
+                app,
+                channel,
+                &live.chat_id,
+                Some(message_id),
+            )
+            .await;
+        }
     }
 }
 
@@ -273,28 +282,6 @@ pub async fn deliver(
     )
     .await?;
     close_live_if_applied(&app, &c, None, patched_message_id.as_deref(), &intent).await;
-    if let Some(ingress_id) = req.overwrite_ingress {
-        let live = {
-            let db = app.db.lock().await;
-            workshop_store::channel::live::get_live_status(&db, ingress_id)
-                .ok()
-                .flatten()
-        };
-        if let Some(status) = live.filter(|status| !status.closed && status.channel_id == c.id) {
-            let card = workshop_channel::render_card_template("status", &json!({"title":"Live status","stage":"✓ Replied","stages":[{"label":"✓ Replied","state":"done"}]})).map_err(|error| Failure(StatusCode::BAD_REQUEST, error.to_string()))?;
-            let patch_intent = bridge::deliver_kind(
-                &app,
-                &c,
-                format!("live:{ingress_id}:done"),
-                patch_action(status.message_id, card),
-                workshop_core::DeliveryKind::EphemeralStatus,
-            )
-            .await;
-            if let Ok(patch_intent) = patch_intent {
-                close_live_if_applied(&app, &c, Some(ingress_id), None, &patch_intent).await;
-            }
-        }
-    }
     Ok(Json(json!({"intent":intent})))
 }
 pub async fn intent(

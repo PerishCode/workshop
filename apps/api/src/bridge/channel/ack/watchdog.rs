@@ -1,5 +1,5 @@
 use crate::{App, bridge::channel::im};
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::watch;
 use workshop_channel::DeliveryAction;
@@ -75,8 +75,7 @@ fn stall_since(status: &LiveStatus) -> Option<OffsetDateTime> {
 
 fn fallback_decision(now: OffsetDateTime) -> Decision {
     let clock = super::local_hm(now);
-    let subtitle =
-        format!("当前处理耗时较长，已自动提醒值守助手跟进，请稍候或直接补充说明 · {clock} 更新");
+    let subtitle = format!("处理耗时较长，完成后将第一时间回复 · {clock}");
     Decision::Fallback { subtitle }
 }
 
@@ -98,7 +97,7 @@ pub(crate) fn evaluate(input: EvalInput<'_>) -> Decision {
     if input.active_work && count < MAX_KEEPALIVES && elapsed >= KEEPALIVE_SECS {
         let next = count + 1;
         let clock = super::local_hm(input.now);
-        let subtitle = format!("仍在深入核查中 · 已耗时 {next}m · {clock} 更新");
+        let subtitle = format!("仍在核查中 · 已耗时 {next}m · {clock}");
         return Decision::Keepalive {
             count: next,
             subtitle,
@@ -246,6 +245,28 @@ pub(crate) fn render_status_card(
     card
 }
 
+fn sync_live_rows(
+    db: &Store,
+    status: &LiveStatus,
+    rows: &[LiveStatus],
+    subtitle: &str,
+    state: &str,
+    at: &str,
+) {
+    for row in rows {
+        if row.ingress_id != status.ingress_id {
+            let _ = workshop_store::channel::live::append_live_stage_at(
+                db,
+                row.ingress_id,
+                subtitle,
+                None,
+                state,
+                at,
+            );
+        }
+    }
+}
+
 async fn apply_decision(
     app: &App,
     channel: &Channel,
@@ -257,7 +278,11 @@ async fn apply_decision(
         Decision::None => return,
         Decision::CloseOrphan => {
             let db = app.db.lock().await;
-            let _ = workshop_store::channel::live::close_live_status(&db, status.ingress_id);
+            let _ = workshop_store::channel::live::close_live_statuses_by_message_id(
+                &db,
+                status.channel_id,
+                &status.message_id,
+            );
             return;
         }
         Decision::Keepalive { count, subtitle } => (
@@ -294,14 +319,30 @@ async fn apply_decision(
         .ok()
         .flatten();
         if fallback && updated.is_some() {
-            let _ = workshop_store::channel::live::close_live_status(&db, status.ingress_id);
+            let _ = workshop_store::channel::live::close_live_statuses_by_message_id(
+                &db,
+                status.channel_id,
+                &status.message_id,
+            );
+        } else if updated.is_some() {
+            let rows = workshop_store::channel::live::list_open_live_statuses_by_message_id(
+                &db,
+                status.channel_id,
+                &status.message_id,
+            )
+            .unwrap_or_default();
+            sync_live_rows(&db, status, &rows, &subtitle, state, &at);
         }
         updated
     };
     let Some(updated) = next else { return };
     let action = DeliveryAction::PatchCard {
         message_id: updated.message_id.clone(),
-        card: render_status_card(&subtitle, &updated.stages, fallback, now),
+        card: if fallback {
+            super::live::headless_micro_card("处理耗时较长，完成后将第一时间回复", 1, now)
+        } else {
+            super::live::text_card(&format!("<font color='grey'>⏳ {subtitle}</font>"))
+        },
     };
     let _ = im::deliver_kind(app, channel, key, action, DeliveryKind::EphemeralStatus).await;
     if !fallback {
@@ -398,8 +439,11 @@ fn collect_pending(db: &Store, now: OffsetDateTime) -> Vec<(Channel, LiveStatus,
 
 pub(crate) async fn tick_at(app: &App, now: OffsetDateTime) {
     let items = collect_pending(&*app.db.lock().await, now);
+    let mut seen = HashSet::new();
     for (channel, status, decision) in items {
-        apply_decision(app, &channel, &status, decision, now).await;
+        if seen.insert(status.message_id.clone()) {
+            apply_decision(app, &channel, &status, decision, now).await;
+        }
     }
     crate::bridge::alert::channel::sweep_unreplied_ingress(app, now).await;
 }

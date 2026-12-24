@@ -4,6 +4,7 @@ mod callback;
 mod flatten;
 mod intake;
 mod plain;
+mod post;
 mod sanitize;
 mod template;
 
@@ -28,5 +29,6 @@ pub use intake::{
 pub use plain::{
     append_card_footer, build_auto_footer, notation_footer, plain_with_footer, preview_summary,
 };
+pub use post::text_to_feishu_post_if_markdown;
 pub use sanitize::{sanitize_card_markdown, strip_trailing_cjk_periods};
 pub use template::{CardTemplate, render_card_template};

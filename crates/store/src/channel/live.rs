@@ -9,6 +9,7 @@ pub struct LiveStatus {
     pub channel_id: ChannelId,
     pub group_id: Option<GroupId>,
     pub chat_id: String,
+    pub slot_key: String,
     pub message_id: String,
     pub stages: Vec<LiveStageEntry>,
     pub closed: bool,
@@ -19,6 +20,29 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS channel_live_status (ingress_id 
 
 fn ensure(store: &Store) -> Result<()> {
     store.0.execute_batch(TABLE)?;
+    ensure_slot_key(&store.0)?;
+    Ok(())
+}
+
+pub(crate) fn ensure_slot_key(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute_batch(TABLE)?;
+    let mut stmt = tx.prepare("PRAGMA table_info(channel_live_status)")?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .any(|name| name == "slot_key");
+    drop(stmt);
+    if !exists {
+        tx.execute(
+            "ALTER TABLE channel_live_status ADD COLUMN slot_key TEXT",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE channel_live_status SET slot_key=chat_id WHERE slot_key IS NULL",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -37,6 +61,7 @@ fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<LiveStatus> {
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
         closed: row.get::<_, i64>(6)? != 0,
         updated_at: row.get(7)?,
+        slot_key: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
     })
 }
 
@@ -56,10 +81,26 @@ pub fn save_live_status(
     stages: &[LiveStageEntry],
     closed: bool,
 ) -> Result<LiveStatus> {
+    save_live_status_with_slot(
+        store, ingress_id, channel_id, group_id, chat_id, chat_id, message_id, stages, closed,
+    )
+}
+
+pub fn save_live_status_with_slot(
+    store: &Store,
+    ingress_id: IngressId,
+    channel_id: ChannelId,
+    group_id: Option<GroupId>,
+    chat_id: &str,
+    slot_key: &str,
+    message_id: &str,
+    stages: &[LiveStageEntry],
+    closed: bool,
+) -> Result<LiveStatus> {
     ensure(store)?;
     store.0.execute(
-        "INSERT INTO channel_live_status(ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(ingress_id) DO UPDATE SET channel_id=excluded.channel_id,group_id=excluded.group_id,chat_id=excluded.chat_id,message_id=excluded.message_id,stages_json=excluded.stages_json,closed=excluded.closed,updated_at=excluded.updated_at",
-        params![ingress_id.to_string(), channel_id.to_string(), group_id.map(|value| value.to_string()), chat_id, message_id, serde_json::to_string(stages)?, i64::from(closed), timestamp()],
+        "INSERT INTO channel_live_status(ingress_id,channel_id,group_id,chat_id,slot_key,message_id,stages_json,closed,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(ingress_id) DO UPDATE SET channel_id=excluded.channel_id,group_id=excluded.group_id,chat_id=excluded.chat_id,slot_key=excluded.slot_key,message_id=excluded.message_id,stages_json=excluded.stages_json,closed=excluded.closed,updated_at=excluded.updated_at",
+        params![ingress_id.to_string(), channel_id.to_string(), group_id.map(|value| value.to_string()), chat_id, slot_key, message_id, serde_json::to_string(stages)?, i64::from(closed), timestamp()],
     )?;
     if let Some(mut event) = store.get_ingress(ingress_id)? {
         event.live_message_id = Some(message_id.into());
@@ -70,9 +111,24 @@ pub fn save_live_status(
         .ok_or(crate::Error::Sql(rusqlite::Error::QueryReturnedNoRows))
 }
 
+fn select_columns() -> &'static str {
+    "ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at,slot_key"
+}
+
 pub fn get_live_status(store: &Store, ingress_id: IngressId) -> Result<Option<LiveStatus>> {
     ensure(store)?;
-    store.0.query_row("SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE ingress_id=?", [ingress_id.to_string()], decode).optional().map_err(Into::into)
+    store
+        .0
+        .query_row(
+            &format!(
+                "SELECT {} FROM channel_live_status WHERE ingress_id=?",
+                select_columns()
+            ),
+            [ingress_id.to_string()],
+            decode,
+        )
+        .optional()
+        .map_err(Into::into)
 }
 
 pub fn append_live_stage(
@@ -140,7 +196,7 @@ pub fn append_live_stage_with_eta(
 
 pub fn latest_open_live_for_group(store: &Store, group_id: GroupId) -> Result<Option<LiveStatus>> {
     ensure(store)?;
-    store.0.query_row("SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE group_id=? AND closed=0 ORDER BY updated_at DESC LIMIT 1", [group_id.to_string()], decode).optional().map_err(Into::into)
+    store.0.query_row(&format!("SELECT {} FROM channel_live_status WHERE group_id=? AND closed=0 ORDER BY updated_at DESC LIMIT 1", select_columns()), [group_id.to_string()], decode).optional().map_err(Into::into)
 }
 
 pub fn close_live_status(store: &Store, ingress_id: IngressId) -> Result<Option<LiveStatus>> {
@@ -159,9 +215,10 @@ pub fn list_live_statuses_for_channel(
     channel_id: ChannelId,
 ) -> Result<Vec<LiveStatus>> {
     ensure(store)?;
-    let mut stmt = store.0.prepare(
-        "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE channel_id=? ORDER BY updated_at DESC",
-    )?;
+    let mut stmt = store.0.prepare(&format!(
+        "SELECT {} FROM channel_live_status WHERE channel_id=? ORDER BY updated_at DESC",
+        select_columns()
+    ))?;
     let rows = stmt.query_map([channel_id.to_string()], decode)?;
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
 }
@@ -175,7 +232,10 @@ pub fn find_live_status_by_message_id(
     store
         .0
         .query_row(
-            "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE channel_id=? AND message_id=? LIMIT 1",
+            &format!(
+                "SELECT {} FROM channel_live_status WHERE channel_id=? AND message_id=? LIMIT 1",
+                select_columns()
+            ),
             params![channel_id.to_string(), message_id],
             decode,
         )
@@ -210,10 +270,78 @@ pub fn close_live_status_by_message_id(
 
 pub fn list_open_live_statuses(store: &Store) -> Result<Vec<LiveStatus>> {
     ensure(store)?;
-    let mut stmt = store.0.prepare(
-        "SELECT ingress_id,channel_id,group_id,chat_id,message_id,stages_json,closed,updated_at FROM channel_live_status WHERE closed=0 ORDER BY updated_at ASC",
-    )?;
+    let mut stmt = store.0.prepare(&format!(
+        "SELECT {} FROM channel_live_status WHERE closed=0 ORDER BY updated_at ASC",
+        select_columns()
+    ))?;
     let rows = stmt.query_map([], decode)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+pub fn list_open_live_statuses_for_slot(
+    store: &Store,
+    channel_id: ChannelId,
+    slot_key: &str,
+) -> Result<Vec<LiveStatus>> {
+    ensure(store)?;
+    let mut stmt = store.0.prepare(&format!(
+        "SELECT {} FROM channel_live_status WHERE channel_id=? AND slot_key=? AND closed=0 ORDER BY updated_at ASC",
+        select_columns()
+    ))?;
+    let rows = stmt.query_map(params![channel_id.to_string(), slot_key], decode)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+pub fn count_open_ingresses_for_message(
+    store: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Result<usize> {
+    ensure(store)?;
+    Ok(store.0.query_row(
+        "SELECT COUNT(DISTINCT ingress_id) FROM channel_live_status WHERE channel_id=? AND message_id=? AND closed=0",
+        params![channel_id.to_string(), message_id],
+        |row| row.get::<_, i64>(0),
+    )? as usize)
+}
+
+pub fn close_live_statuses_by_message_id(
+    store: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Result<usize> {
+    ensure(store)?;
+    Ok(store.0.execute(
+        "UPDATE channel_live_status SET closed=1,updated_at=? WHERE channel_id=? AND message_id=? AND closed=0",
+        params![timestamp(), channel_id.to_string(), message_id],
+    )?)
+}
+
+pub fn list_open_live_statuses_for_chat(
+    store: &Store,
+    channel_id: ChannelId,
+    chat_id: &str,
+) -> Result<Vec<LiveStatus>> {
+    ensure(store)?;
+    let mut stmt = store.0.prepare(&format!(
+        "SELECT {} FROM channel_live_status WHERE channel_id=? AND chat_id=? AND closed=0 ORDER BY updated_at ASC",
+        select_columns()
+    ))?;
+    let rows = stmt.query_map(params![channel_id.to_string(), chat_id], decode)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+pub fn list_open_live_statuses_by_message_id(
+    store: &Store,
+    channel_id: ChannelId,
+    message_id: &str,
+) -> Result<Vec<LiveStatus>> {
+    ensure(store)?;
+    let mut stmt = store.0.prepare(&format!(
+        "SELECT {} FROM channel_live_status WHERE channel_id=? AND message_id=? AND closed=0 ORDER BY updated_at ASC",
+        select_columns()
+    ))?;
+    let rows = stmt.query_map(params![channel_id.to_string(), message_id], decode)?;
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
 }
 

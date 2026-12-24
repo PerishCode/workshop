@@ -1,6 +1,9 @@
 pub(crate) mod callback;
 pub(crate) mod filter;
 pub(crate) mod intake;
+pub(crate) mod live;
+#[cfg(test)]
+mod livetests;
 pub(crate) mod resolve;
 pub(crate) mod throttle;
 pub(crate) mod watchdog;
@@ -202,7 +205,7 @@ pub async fn withdraw_chat(app: &App, channel: &Channel, chat: &str) {
     }
 }
 
-fn initial_stage(now: OffsetDateTime) -> LiveStageEntry {
+pub(crate) fn initial_stage(now: OffsetDateTime) -> LiveStageEntry {
     LiveStageEntry {
         label: STAGE_RECEIVED.into(),
         state: "active".into(),
@@ -244,9 +247,12 @@ pub(crate) fn spawn_post_admit(
         let owned = app.clone();
         let channel_copy = channel.clone();
         let event_copy = event.clone();
-        tokio::spawn(async move {
-            open_live(&owned, &channel_copy, &event_copy, Some(group_id)).await;
-        });
+        let mode = live::LiveStatusMode::environment();
+        if mode.opens_card() {
+            tokio::spawn(async move {
+                live::open_live_delayed(&owned, &channel_copy, &event_copy, Some(group_id)).await;
+            });
+        }
     }
 }
 
