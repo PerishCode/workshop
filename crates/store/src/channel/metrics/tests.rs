@@ -66,6 +66,59 @@ fn delivery_split_preserves_totals() {
 }
 
 #[test]
+fn overview_counts_message_and_ephemeral_deliveries() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("workshop.db")).unwrap();
+    let now = OffsetDateTime::now_utc();
+    let channel = Channel {
+        id: ChannelId::new(),
+        name: "metrics-test".into(),
+        kind: ChannelKind::Feishu,
+        mode: ChannelMode::IngressAndDelivery,
+        status: ChannelStatus::Connected,
+        delivery_policy: DeliveryPolicy::SecretaryOnly,
+        preserve_periods: false,
+        footer_mode: FooterMode::Auto,
+        app_id: Some("app_test".into()),
+        bot_open_id: Some("bot_test".into()),
+        admin_open_id: Some("admin_test".into()),
+        has_credentials: true,
+        credential_hint: None,
+        last_event_at: None,
+        last_error: None,
+        created_at: now,
+        updated_at: now,
+        retired_at: None,
+        alert_agent_id: None,
+    };
+    store.save_channel(&channel).unwrap();
+    for (key, kind) in [
+        ("msg-1", DeliveryKind::Message),
+        ("eph-1", DeliveryKind::EphemeralStatus),
+    ] {
+        let delivery = ChannelDelivery {
+            id: DeliveryId::new(),
+            channel_id: channel.id,
+            idempotency_key: key.into(),
+            status: DeliveryStatus::Applied,
+            delivery_kind: kind,
+            data: serde_json::json!({}),
+            created_at: now,
+            updated_at: now,
+        };
+        assert!(store.create_channel_delivery(&delivery).unwrap());
+    }
+    let (summary, rows) = store.channel_overview(ChannelMetricsWindow::H24).unwrap();
+    assert_eq!(summary.message_deliveries_applied, 1);
+    assert_eq!(summary.ephemeral_deliveries_applied, 1);
+    assert_eq!(summary.deliveries_applied, 2);
+    let row = rows.iter().find(|v| v.id == channel.id).unwrap();
+    assert_eq!(row.deliveries.message_applied, 1);
+    assert_eq!(row.deliveries.ephemeral_applied, 1);
+    assert_eq!(row.deliveries.applied, 2);
+}
+
+#[test]
 fn board_refs_require_turn_group() {
     let group = GroupId::new();
     let other = GroupId::new();

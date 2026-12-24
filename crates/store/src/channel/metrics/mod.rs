@@ -11,7 +11,7 @@ impl Store {
         let cutoff = window.cutoff(OffsetDateTime::now_utc());
         let channels = self.list_channels()?;
         let ingress = self.list_ingress(None, None, u32::MAX)?;
-        let deliveries = self.list_channel_deliveries(None)?;
+        let deliveries = self.list_channel_deliveries_including_ephemeral(None)?;
         let turns = self.list_turns(None)?;
         let posts: Vec<Post> = many(&self.0, "SELECT data FROM posts", [])?;
         let dispatches: Vec<Dispatch> = many(&self.0, "SELECT data FROM dispatches", [])?;
