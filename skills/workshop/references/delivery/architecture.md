@@ -34,9 +34,10 @@ All groups (including `core-business`) route leaf seats deterministically by tas
 | Relative Cost | Tier | Model / Template | Scope |
 | --- | --- | --- | --- |
 | `1x` | Scout | `workshop scout` (`pi-light`, zero-worktree ephemeral) | Blind read-only exploration with unknown coordinates, parallel fan-out, PR/CI watching |
+| `1x` | Check | `pi-check` (`deepseek-flash`, medium, read-only) | Known-coordinate checklists, PR diff gate scans, YAML/SQL/config audits, CI log triage, read-only verify, Material synthesis (no 3-file scout cap) |
 | `3x` | Light-Edit | `codex-light` (`gpt-6.2-sol`) ⇄ `agy-light` (`gemini-helium-medium`) | Spec-locked edits with known files and verify commands |
-| `8x` | Standard | `agy-standard` (`gemini-helium-high`, default workhorse) | Multi-file implementation, refactors, integration work |
-| `25x` | Heavy Standard | `codex-standard` (`gpt-6.3-astra`) | Heavy backend, concurrency, and deep root-cause analysis |
+| `8x` | Standard | `agy-standard` (`gemini-helium-high`) ⇄ `codex-sol-standard` (`gpt-6.2-sol`, high) | Multi-file implementation, refactors, debugging, reviews, integration work (pool-balanced by live 7d quota) |
+| `25x` | Heavy Standard | `codex-standard` (`gpt-6.3-astra`) | Heavy backend, concurrency, and deep root-cause analysis (requires `--tier-reason`) |
 
 Context-hygiene contract:
 

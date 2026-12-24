@@ -94,6 +94,7 @@ pub(crate) fn quota_weight(
         .join(" ");
     if h == "pi"
         || text.contains("pi-light")
+        || text.contains("pi-check")
         || text.contains("deepseek-flash")
         || (text.contains("deepseek") && matches!(t.as_str(), "micro" | "light"))
     {
@@ -101,6 +102,9 @@ pub(crate) fn quota_weight(
     }
     if has_any(&text, TIER_HEAVY_KEYS) || t == "heavy" {
         return 25.0;
+    }
+    if text.contains("codex-sol-standard") || (text.contains("gpt-6.2-sol") && t == "standard") {
+        return 8.0;
     }
     if has_any(&text, TIER_LIGHT_KEYS)
         || (text.contains("gpt-5") && !has_any(&text, &["mini", "lite", "flash"]))

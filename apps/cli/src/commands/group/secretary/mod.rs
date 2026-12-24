@@ -1,6 +1,8 @@
 use super::*;
 use crate::commands::group::resolve_group;
 
+mod dispatch;
+
 #[derive(Subcommand)]
 pub enum Secretary {
     Snapshot(snapshot::Snapshot),
@@ -55,6 +57,10 @@ pub enum Secretary {
         preauthorized_reply: bool,
         #[arg(long)]
         reply_agent: Option<Uuid>,
+        #[arg(long)]
+        direct_readonly: bool,
+        #[arg(long, value_name = "TEMPLATE", requires = "direct_readonly")]
+        readonly_template: Option<String>,
     },
     Dispatches {
         #[arg(long)]
@@ -79,6 +85,7 @@ pub enum Secretary {
         limit: usize,
     },
 }
+
 pub async fn execute(c: &Client, command: &Secretary) -> Result {
     match command {
         Secretary::Snapshot(args) => snapshot::execute(c, args).await,
@@ -145,47 +152,29 @@ pub async fn execute(c: &Client, command: &Secretary) -> Result {
             note,
             preauthorized_reply,
             reply_agent,
+            direct_readonly,
+            readonly_template,
         } => {
-            validate_preauth(*preauthorized_reply, *source_ingress)?;
-            let to = resolve_group(c, to).await?;
-            let source = env::var("WORKSHOP_GROUP_ID")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(to);
-            let first_material = from_material.first().map(String::as_str);
-            let body = resolve_text_or_material(
-                c,
-                source,
-                body.as_deref(),
-                body_file.as_deref(),
-                first_material,
-                "body",
-            )
-            .await?;
-            if *review && trigger == "immediate" {
-                return Err("immediate dispatch cannot be held for review".into());
-            }
-            let material_ids = from_material
-                .iter()
-                .filter_map(|value| value.parse::<Uuid>().ok())
-                .collect::<Vec<_>>();
-            let mut value = json!({"target_group_id":to,"summary":summary,"body":body,"material_ids":material_ids,"trigger":trigger,"auto_deliver":*auto_deliver || !*review,"wake_target":*wake || !*no_wake});
-            if let Some(v) = after {
-                apply_after(&mut value, v);
-            }
-            if let Some(v) = note {
-                value["note"] = json!(v);
-            }
-            if let Some(v) = source_ingress {
-                value["source_ingress_id"] = json!(v);
-            }
-            if *preauthorized_reply {
-                value["preauthorized_reply"] = json!(true);
-            }
-            if let Some(v) = reply_agent {
-                value["reply_agent_id"] = json!(v);
-            }
-            c.post("secretary/dispatches", value).await
+            let args = dispatch::Args {
+                to,
+                summary,
+                body: body.as_deref(),
+                body_file: body_file.as_deref(),
+                source_ingress: *source_ingress,
+                from_material,
+                trigger,
+                after: after.as_deref(),
+                auto_deliver: *auto_deliver,
+                review: *review,
+                wake: *wake,
+                no_wake: *no_wake,
+                note: note.as_deref(),
+                preauthorized_reply: *preauthorized_reply,
+                reply_agent: *reply_agent,
+                direct_readonly: *direct_readonly,
+                readonly_template: readonly_template.as_deref(),
+            };
+            dispatch::execute(c, args).await
         }
         Secretary::Dispatches { status, to } => {
             let mut path = "secretary/dispatches?".to_string();
@@ -345,6 +334,7 @@ async fn wake_agent(c: &Client, group: Uuid, value: &str) -> Result<String> {
         .map(str::to_owned)
         .ok_or("agent not found".into())
 }
+
 fn named_agent<'a>(items: &'a [Value], value: &str) -> Option<&'a Value> {
     items.iter().find(|a| {
         a["retired_at"].is_null()
@@ -353,6 +343,7 @@ fn named_agent<'a>(items: &'a [Value], value: &str) -> Option<&'a Value> {
                 .is_some_and(|name| name.eq_ignore_ascii_case(value))
     })
 }
+
 pub async fn execute_wake(c: &Client, command: &Wake) -> Result {
     match command {
         Wake::Set {
@@ -390,25 +381,10 @@ pub async fn execute_wake(c: &Client, command: &Wake) -> Result {
     }
 }
 
-fn apply_after(value: &mut Value, raw: &str) {
-    if let Ok(secs) = parse_duration(raw) {
-        value["deliver_after"] = json!(duration_stamp(secs));
-    } else {
-        value["deliver_after"] = json!(raw);
-    }
-}
-
 fn duration_stamp(secs: u64) -> String {
     (time::OffsetDateTime::now_utc() + time::Duration::seconds(secs as i64))
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
-}
-
-fn validate_preauth(preauthorized_reply: bool, source_ingress: Option<Uuid>) -> Result<()> {
-    if preauthorized_reply && source_ingress.is_none() {
-        return Err("--preauthorized-reply requires --source-ingress".into());
-    }
-    Ok(())
 }
 
 fn is_config_read(
@@ -438,12 +414,8 @@ fn parse_duration(raw: &str) -> Result<u64> {
         .ok_or_else(|| "duration out of range".into())
 }
 
-fn parse_relative(raw: &str) -> Result<u64> {
-    parse_duration(raw)
-}
-
 fn wake_value(raw: &str) -> Value {
-    parse_relative(raw).map_or_else(|_| json!(raw), |secs| json!(duration_stamp(secs)))
+    parse_duration(raw).map_or_else(|_| json!(raw), |secs| json!(duration_stamp(secs)))
 }
 
 #[cfg(test)]
@@ -476,12 +448,5 @@ mod tests {
         assert!(super::WAKE_WATCHER_HINT.contains("system:leader"));
         assert!(super::WAKE_WATCHER_HINT.contains("secretary:deputy"));
         assert!(super::WAKE_WATCHER_HINT.contains("secretary:envoy"));
-    }
-
-    #[test]
-    fn dispatch_preauth_requires_source_ingress() {
-        assert!(super::validate_preauth(true, None).is_err());
-        assert!(super::validate_preauth(true, Some(uuid::Uuid::new_v4())).is_ok());
-        assert!(super::validate_preauth(false, None).is_ok());
     }
 }

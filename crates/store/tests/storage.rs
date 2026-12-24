@@ -89,7 +89,7 @@ fn setup() -> (tempfile::TempDir, Store, Group, Agent) {
 fn leases() {
     let (dir, mut db, mut g, mut a) = setup();
     let templates = db.list_templates().unwrap();
-    assert_eq!(templates.len(), 7);
+    assert_eq!(templates.len(), 9);
     assert_eq!(templates[0].name, "agy-heavy");
     g.status = GroupStatus::Paused;
     db.update_group(&g).unwrap();

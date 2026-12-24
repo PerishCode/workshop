@@ -1,4 +1,4 @@
-use crate::{AgentId, DispatchId, GroupId, IngressId, MaterialId, PostId, TurnId, WakeId};
+use crate::{AgentId, DispatchId, GroupId, IngressId, MaterialId, PostId, TaskId, TurnId, WakeId};
 use time::OffsetDateTime;
 
 fn default_true() -> bool {
@@ -68,6 +68,14 @@ pub struct Dispatch {
     pub preauthorized_reply: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_agent_id: Option<AgentId>,
+    #[serde(default)]
+    pub direct_readonly: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readonly_template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_task_id: Option<TaskId>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

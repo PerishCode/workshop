@@ -191,7 +191,7 @@ pub async fn spawn(
     let (mut a, linked_item, linked_checkout, repos, item_key, warn, hint) = {
         let mut db = app.db.lock().await;
         let scout = input.task_kind == Some(TaskKind::Investigate)
-            && input.template.as_deref() == Some("pi-light")
+            && matches!(input.template.as_deref(), Some("pi-light" | "pi-check"))
             && !input.worktree
             && input.tags.iter().any(|tag| tag == "scout")
             && input.tags.iter().any(|tag| tag == "read-only")

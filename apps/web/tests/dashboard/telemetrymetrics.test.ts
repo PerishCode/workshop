@@ -9,6 +9,7 @@ import {
   usagebreakdown,
 } from "@/dashboard/telemetry";
 import { groupoption } from "@/views/group/charts";
+import { percent } from "@/lib/format";
 
 const usage = {
   total: { input: 0, cached: 0, output: 0, total: 0 },
@@ -89,4 +90,13 @@ it("falls back to backend-compatible task and fleet fields", () => {
   expect(exactquota(value.usage)).toBe(1600);
   expect(effectiveweight(value.usage.by_group[0])).toBe(8);
   expect(value.quality.open_tasks).toBe(0);
+});
+
+it("formats distinct model and token mix percentage shares", () => {
+  const rows = [bucket("first", 2, 100, 50, 20), bucket("second", 8, 300, 100, 100), bucket("third", 4, 200, 20, 80)];
+  const billabletotal = rows.reduce((sum, row) => sum + row.usage.input - row.usage.cached + row.usage.output, 0);
+  const total = rows.reduce((sum, row) => sum + row.usage.total, 0);
+  const shares = rows.map((row) => percent((row.usage.input - row.usage.cached + row.usage.output) / billabletotal));
+  expect(shares).toEqual(["11%", "48%", "41%"]);
+  expect(percent(billabletotal / total)).toBe("79%");
 });

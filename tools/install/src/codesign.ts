@@ -9,6 +9,7 @@ export const certname = "Workshop Local Signer";
 const identifiers: Record<string, string> = {
   workshopd: "work.perish.workshopd",
   workshop: "work.perish.workshop",
+  lathe: "work.perish.lathe",
   "WorkshopDaemon.app": "work.perish.workshopd",
   "Workshop.app": "work.perish.workshop.app",
 };

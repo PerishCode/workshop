@@ -1,4 +1,15 @@
 pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<Dispatch> {
+    let existing = {
+        let db = app.db.lock().await;
+        let item = db.get_dispatch(id)?.ok_or(StatusCode::NOT_FOUND)?;
+        if item.status != DispatchStatus::Queued {
+            return Err(StatusCode::CONFLICT.into());
+        }
+        item
+    };
+    if existing.direct_readonly && existing.auto_deliver {
+        return deliver_direct_readonly(app, existing, label).await;
+    }
     let mut db = app.db.lock().await;
     let mut item = db.get_dispatch(id)?.ok_or(StatusCode::NOT_FOUND)?;
     if item.status != DispatchStatus::Queued {
@@ -26,30 +37,11 @@ pub async fn deliver_dispatch(app: &App, id: DispatchId, label: String) -> Api<D
         Vec::new()
     };
     let secretary = db.get_secretary_config()?.group_id;
-    let mut source_ids = item.material_ids.clone();
-    for value in [&item.summary, &item.body] {
-        for token in value.split(|c: char| !c.is_ascii_hexdigit() && c != '-') {
-            if let Ok(id) = token.parse::<MaterialId>()
-                && !source_ids.contains(&id)
-            {
-                source_ids.push(id);
-            }
-        }
-    }
-    let mut materials = Vec::new();
-    for material_id in &source_ids {
-        let Some(source) = db.get_material(*material_id)? else {
-            continue;
-        };
-        if Some(source.group_id) != secretary {
-            continue;
-        }
-        let mut clone = source;
-        clone.id = MaterialId::new();
-        clone.group_id = item.target_group_id;
-        clone.author_agent_id = None;
-        materials.push(db.create_material(clone)?.id);
-    }
+    let source_ids = collect_dispatch_material_ids(&item);
+    let materials = match secretary {
+        Some(sec) => clone_materials_between(&mut db, sec, item.target_group_id, &source_ids)?,
+        None => Vec::new(),
+    };
     let attached = materials
         .iter()
         .map(ToString::to_string)
@@ -148,6 +140,8 @@ pub async fn create_dispatch(
     if input.preauthorized_reply && input.source_ingress_id.is_none() {
         return Err(StatusCode::BAD_REQUEST.into());
     }
+    let readonly_template =
+        normalize_readonly_template(input.direct_readonly, input.readonly_template.as_deref())?;
     let now = Clock::now_utc();
     let item = Dispatch {
         id: DispatchId::new(),
@@ -171,6 +165,10 @@ pub async fn create_dispatch(
         delivered_at: None,
         preauthorized_reply: input.preauthorized_reply,
         reply_agent_id: input.reply_agent_id,
+        direct_readonly: input.direct_readonly,
+        readonly_template,
+        direct_agent_id: None,
+        direct_task_id: None,
     };
     db.create_dispatch(&item)?;
     app.emit(
@@ -180,7 +178,10 @@ pub async fn create_dispatch(
     )?;
     let label = author_label(&db, &mode)?;
     drop(db);
+    let direct_now =
+        item.direct_readonly && item.auto_deliver && item.deliver_after.map_or(true, |t| t <= now);
     if item.trigger == DispatchTrigger::Immediate
+        || direct_now
         || (item.trigger == DispatchTrigger::WhenIdle
             && item.auto_deliver
             && item.deliver_after.map_or(true, |t| t <= now)
@@ -353,6 +354,31 @@ pub(crate) async fn notify_completed(
     skip_target: Option<(GroupId, AgentId)>,
     dispatch_id: Option<DispatchId>,
 ) -> Api<bool> {
+    notify_completed_inner(
+        app,
+        target_group_id,
+        kind,
+        summary,
+        detail,
+        mark_done,
+        skip_target,
+        dispatch_id,
+        Vec::new(),
+    )
+    .await
+}
+
+pub(crate) async fn notify_completed_inner(
+    app: &App,
+    target_group_id: GroupId,
+    kind: &str,
+    summary: &str,
+    detail: Option<&str>,
+    mark_done: bool,
+    skip_target: Option<(GroupId, AgentId)>,
+    dispatch_id: Option<DispatchId>,
+    material_ids: Vec<MaterialId>,
+) -> Api<bool> {
     let mut wake_ids = Vec::new();
     let suppressed_ids;
     let callback_items: Vec<crate::bridge::channel::ack::callback::CallbackItem>;
@@ -378,12 +404,20 @@ pub(crate) async fn notify_completed(
             .get_group(target_group_id)?
             .map(|g| g.title)
             .unwrap_or_else(|| target_group_id.to_string());
-        let wake_enabled = crate::bridge::channel::ack::callback::should_wake_kind(
-            &db,
-            kind,
-            target_group_id,
-            dispatch_id,
-        );
+        let intermediate =
+            is_intermediate_dispatch_kind(&db, kind, target_group_id, dispatch_id, mark_done);
+        let wake_enabled = !intermediate
+            && crate::bridge::channel::ack::callback::should_wake_kind(
+                &db,
+                kind,
+                target_group_id,
+                dispatch_id,
+            );
+        let event_name = if intermediate {
+            "dispatch_item_done"
+        } else {
+            "dispatch_completed"
+        };
         let now = Clock::now_utc();
         let (buckets, suppressed) = collect_dispatch_groups(
             app,
@@ -407,11 +441,11 @@ pub(crate) async fn notify_completed(
                 author_agent_id: None,
                 author_label: format!("Dispatch · {title}"),
                 origin: PostOrigin::System,
-                system_event: Some("dispatch_completed".into()),
+                system_event: Some(event_name.into()),
                 body,
                 mentions: Vec::new(),
                 woke_agent_ids: bucket.agent_ids.clone(),
-                material_ids: Vec::new(),
+                material_ids: material_ids.clone(),
                 created_at: now,
             })?;
             app.emit(&db, Some(igid), EventPayload::PostCreated(post.clone()))?;

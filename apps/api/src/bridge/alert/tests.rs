@@ -149,6 +149,9 @@ async fn dedup_cooldown_escalation_and_silent_resolve() {
     let posts = w.app.db.lock().await.list_posts(w.secretary, 0).unwrap();
     assert_eq!(posts.len(), 3);
     assert_eq!(posts[0].system_event.as_deref(), Some("internal_alert"));
+    assert!(posts[0].woke_agent_ids.is_empty());
+    assert_eq!(posts[1].woke_agent_ids, vec![w.leader]);
+    assert_eq!(posts[2].woke_agent_ids, vec![w.leader]);
     assert!(
         posts[0]
             .body
@@ -232,15 +235,22 @@ async fn tool_detectors_fire_and_resolve_without_file_false_positives() {
         assert!(tool::on_tool_call(&db, &meta, &rd, w.now).is_empty());
     }
     let cmd = json!({"type": "tool", "name": "run_command", "arguments": {"command": "FOO=1 git status -s"}});
-    for i in 1..=4 {
+    for i in 1..=10 {
         let hits = tool::on_tool_call(&db, &meta, &cmd, w.now);
-        assert_eq!(hits.len(), usize::from(i == 4));
-        if i == 4 {
+        assert_eq!(hits.len(), usize::from(i >= 6));
+        if i == 6 {
+            assert_eq!(hits[0].severity, AlertSeverity::Warn);
             assert_eq!(
                 hits[0].evidence_json["normalized_prefix"],
                 "run_command:git status"
             );
             db.put_alert(&build_fresh(&hits[0], w.now)).unwrap();
+        }
+        if i == 9 {
+            assert_eq!(hits[0].severity, AlertSeverity::Warn);
+        }
+        if i == 10 {
+            assert_eq!(hits[0].severity, AlertSeverity::High);
         }
     }
     tool::on_turn_end(&db, aid, w.now + secs(5), true);
@@ -295,14 +305,47 @@ async fn tool_prefix_wrapped_commands_only_repeat_identical_prefixes() {
         assert!(tool::on_tool_call(&db, &meta, &item, w.now).is_empty());
     }
     let item = |command| json!({"type": "tool", "name": "commandExecution", "arguments": {"command": format!("/bin/zsh -lc '{command}'")} });
-    for i in 1..=4 {
+    for i in 1..=6 {
         let hits = tool::on_tool_call(&db, &meta, &item("gh pr view"), w.now);
-        assert_eq!(hits.len(), usize::from(i == 4));
-        if i == 4 {
+        assert_eq!(hits.len(), usize::from(i == 6));
+        if i == 6 {
             assert_eq!(
                 hits[0].evidence_json["normalized_prefix"],
                 "commandExecution:gh pr"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn warn_is_silent_high_and_ingress_wake_and_flapping_keeps_cooldown() {
+    let w = world();
+    let fp = "tool_call_repeated_prefix:a:git status";
+    let warn = fire_ok(&w, fp, AlertSeverity::Warn, 0).await;
+    assert!(matches!(warn, FireOutcome::Notified(_)));
+    assert_eq!(warn.alert().routed_agent_id, None);
+    assert!(!w.app.inbox.has_items(w.leader));
+    assert!(
+        resolve_by_fingerprint(&*w.app.db.lock().await, fp, w.now + secs(10), "turn_end").is_some()
+    );
+    let flapped = fire_ok(&w, fp, AlertSeverity::Warn, 60).await;
+    assert!(matches!(flapped, FireOutcome::Suppressed(_)));
+    assert_eq!(flapped.alert().last_notified_at, Some(w.now));
+    let after_cooldown = fire_ok(&w, fp, AlertSeverity::Warn, 950).await;
+    assert!(matches!(after_cooldown, FireOutcome::Notified(_)));
+
+    let ingress = cand(
+        "channel_ingress_unreplied:c:i",
+        AlertKind::ChannelIngressUnreplied,
+        AlertSeverity::Warn,
+    );
+    let woke = fire_at(&w.app, ingress, w.now).await.unwrap();
+    assert!(matches!(woke, FireOutcome::Notified(_)));
+    assert_eq!(woke.alert().routed_agent_id, Some(w.leader));
+
+    let posts = w.app.db.lock().await.list_posts(w.secretary, 0).unwrap();
+    assert_eq!(posts.len(), 3);
+    assert!(posts[0].woke_agent_ids.is_empty());
+    assert!(posts[1].woke_agent_ids.is_empty());
+    assert_eq!(posts[2].woke_agent_ids, vec![w.leader]);
 }

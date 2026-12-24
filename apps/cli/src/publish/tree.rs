@@ -54,7 +54,7 @@ fn overlay(source: &Path, defaults: bool) -> Result<(BTreeSet<String>, Vec<Strin
     let names = git(source, &["ls-tree", "--name-only", "HEAD:skills"]).unwrap_or_default();
     for name in names
         .lines()
-        .filter(|name| *name != "workshop" && !name.is_empty())
+        .filter(|name| !matches!(*name, "workshop" | "lathe") && !name.is_empty())
     {
         removed.insert(format!("skills/{name}"));
         terms.push(name.to_string());
@@ -199,6 +199,10 @@ mod tests {
             .unwrap();
         fs::create_dir_all(root.path().join("skills/workshop")).unwrap();
         fs::write(root.path().join("skills/workshop/a"), "ok").unwrap();
+        fs::create_dir_all(root.path().join("skills/lathe")).unwrap();
+        fs::write(root.path().join("skills/lathe/a"), "ok").unwrap();
+        fs::create_dir_all(root.path().join("skills/acme.overlay")).unwrap();
+        fs::write(root.path().join("skills/acme.overlay/a"), "x").unwrap();
         fs::write(root.path().join("secret"), "x").unwrap();
         Command::new("git")
             .current_dir(root.path())
@@ -220,6 +224,11 @@ mod tests {
             .unwrap();
         let snap = snapshot(root.path(), &["secret".into()], true, &[]).unwrap();
         assert!(snap.root.path().join("skills/workshop/a").is_file());
+        assert!(snap.root.path().join("skills/lathe/a").is_file());
+        assert!(!snap.root.path().join("skills/acme.overlay").exists());
+        assert!(snap.terms.iter().any(|t| t == "acme.overlay"));
+        assert!(snap.terms.iter().any(|t| t == "acme"));
+        assert!(!snap.terms.iter().any(|t| t == "lathe"));
         assert!(!snap.root.path().join("secret").exists());
     }
 

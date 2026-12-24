@@ -150,8 +150,8 @@ pub(crate) fn on_tool_call(
         .unwrap_or("tool");
     let wb = env_num("WORKSHOP_ALERT_TOOL_ARGS_WARN_BYTES", 16_384usize);
     let hb = env_num("WORKSHOP_ALERT_TOOL_ARGS_HIGH_BYTES", 49_152usize);
-    let wp = env_num("WORKSHOP_ALERT_TOOL_PREFIX_WARN", 4usize);
-    let hp = env_num("WORKSHOP_ALERT_TOOL_PREFIX_HIGH", 8usize);
+    let wp = env_num("WORKSHOP_ALERT_TOOL_PREFIX_WARN", 6usize);
+    let hp = env_num("WORKSHOP_ALERT_TOOL_PREFIX_HIGH", 10usize);
     let (bytes, head) = args_payload(item);
     let oversized = severity_for(bytes, wb, hb).map(|(sev, thr)| {
         let ev = json!({"tool_name": name, "args_bytes": bytes, "threshold_bytes": thr, "group_id": meta.group_id, "agent_id": meta.agent_id, "agent_name": meta.agent_name, "preview_head": head});

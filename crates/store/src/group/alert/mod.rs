@@ -59,6 +59,14 @@ impl Store {
         )
     }
 
+    pub fn get_latest_by_fingerprint(&self, fingerprint: &str) -> Result<Option<InternalAlert>> {
+        one(
+            &self.0,
+            "SELECT data FROM internal_alerts WHERE fingerprint=? ORDER BY json_extract(data,'$.last_notified_at') DESC, id DESC LIMIT 1",
+            [fingerprint],
+        )
+    }
+
     pub fn upsert_firing_alert(&self, candidate: &InternalAlert) -> Result<(InternalAlert, bool)> {
         if let Some(mut existing) = self.get_firing_by_fingerprint(&candidate.fingerprint)? {
             let escalated = candidate.severity > existing.severity;
@@ -76,8 +84,14 @@ impl Store {
             self.put_alert(&existing)?;
             return Ok((existing, escalated));
         }
-        self.put_alert(candidate)?;
-        Ok((candidate.clone(), false))
+        let mut fresh = candidate.clone();
+        if fresh.last_notified_at.is_none()
+            && let Some(prev) = self.get_latest_by_fingerprint(&fresh.fingerprint)?
+        {
+            fresh.last_notified_at = prev.last_notified_at;
+        }
+        self.put_alert(&fresh)?;
+        Ok((fresh, false))
     }
 
     pub fn resolve_alert_by_id(

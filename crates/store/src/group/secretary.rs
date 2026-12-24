@@ -453,29 +453,16 @@ mod tests {
         };
         store.create_group(&group).unwrap();
         let reply_id = AgentId::new();
-        let item = Dispatch {
-            id: DispatchId::new(),
-            target_group_id: group.id,
-            summary: "Check".into(),
-            body: "Run".into(),
-            source_ingress_id: Some(IngressId::new()),
-            material_ids: Vec::new(),
-            trigger: DispatchTrigger::Immediate,
-            deliver_after: None,
-            auto_deliver: true,
-            wake_target: true,
-            status: DispatchStatus::Queued,
-            note: None,
-            delivered_post_id: None,
-            created_at: now,
-            updated_at: now,
-            issuer_group_id: None,
-            issuer_agent_id: None,
-            delivered_at: None,
-            completed_at: None,
-            preauthorized_reply: true,
-            reply_agent_id: Some(reply_id),
-        };
+        let item: Dispatch = serde_json::from_value(serde_json::json!({
+            "id": DispatchId::new(), "target_group_id": group.id, "summary": "Check",
+            "body": "Run", "source_ingress_id": IngressId::new(), "material_ids": [],
+            "trigger": DispatchTrigger::Immediate, "auto_deliver": true, "wake_target": true,
+            "status": DispatchStatus::Queued, "note": null, "delivered_post_id": null,
+            "created_at": now.format(&time::format_description::well_known::Rfc3339).unwrap(),
+            "updated_at": now.format(&time::format_description::well_known::Rfc3339).unwrap(),
+            "preauthorized_reply": true, "reply_agent_id": reply_id,
+        }))
+        .unwrap();
         store.create_dispatch(&item).unwrap();
         let loaded = store.get_dispatch(item.id).unwrap().unwrap();
         assert!(loaded.preauthorized_reply);

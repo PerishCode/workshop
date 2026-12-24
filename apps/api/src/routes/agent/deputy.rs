@@ -35,7 +35,7 @@ fn light_model(model: &str) -> bool {
 }
 
 fn light_template_name(name: &str) -> bool {
-    matches!(name, "codex-light" | "agy-light" | "pi-light")
+    matches!(name, "codex-light" | "agy-light" | "pi-light" | "pi-check")
 }
 
 pub(super) fn allow_spawn(db: &Store, input: &mut Spawn, deputy: &Agent) -> Api<()> {

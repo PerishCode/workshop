@@ -476,3 +476,19 @@ fn dashboard_builds_three_dimensional_breakdown_and_buckets() {
     let parsed: UsageMetrics = serde_json::from_value(legacy).unwrap();
     assert!(parsed.breakdown.by_role.is_empty());
 }
+
+#[test]
+fn quota_weight_aligns_sol_standard_and_pi_check() {
+    use super::weight::quota_weight as qw;
+    let s = Some;
+    assert_eq!(qw(None, s("gpt-6.2-sol"), s("codex"), s("standard")), 8.0);
+    assert_eq!(
+        qw(s("codex-sol-standard"), s("gpt-6.2-sol"), s("codex"), None),
+        8.0
+    );
+    assert_eq!(qw(None, s("gpt-6.2-sol"), s("codex"), s("light")), 3.0);
+    assert_eq!(
+        qw(s("pi-check"), s("deepseek-flash"), s("pi"), s("micro")),
+        1.0
+    );
+}

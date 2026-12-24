@@ -1,7 +1,7 @@
 use super::*;
 
 const COORDINATE_GUIDANCE: &str = "1x scout is strictly reserved for blind exploration (unknown file/PR/API coordinates) and --watch-pr/--watch-ci watching. Whenever explicit coordinates are known (PR URL, exact file paths, Material UUID, or API endpoint), Leaders MUST dispatch a single-hop 3x/8x worker directly to completion instead of inserting a 1x scout that adds an extra 25x Leader relay turn.";
-const SUBMIT_GUIDANCE: &str = "Pricing: 1x micro pi-light for blind exploration and --watch-pr/--watch-ci watching; ~3x codex-light ⇄ agy-light bounded edits and reasoning investigate; ~8x agy-standard cross-module (never agy-neon-standard for leaves); ~25x codex-standard heavy engineering. Balance 3x/8x leaves evenly when both pools are healthy (>=25% remaining). Use workshop integrate for merge/rebase/test/install handoffs. Spawn leaves with explicit --template and --task-kind. Add --tier-reason for heavy tiers or micro implement, repair, or verify. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for ~70% quota savings. Known-coordinate rule: 1x scout is strictly reserved for blind exploration (unknown file/PR/API coordinates) and --watch-pr/--watch-ci watching. Whenever explicit coordinates are known (PR URL, exact file paths, Material UUID, or API endpoint), Leaders MUST dispatch a single-hop 3x/8x worker directly to completion instead of inserting a 1x scout that adds an extra 25x Leader relay turn.";
+const SUBMIT_GUIDANCE: &str = "Pricing: 1x micro pi-light (blind exploration and --watch-pr/--watch-ci) or pi-check (read-only checklists, diff scans, log triage, verify, synthesis); ~3x codex-light ⇄ agy-light bounded edits and reasoning investigate; ~8x agy-standard ⇄ codex-sol-standard cross-module (never agy-neon-standard for leaves); ~25x codex-standard heavy engineering. Balance 3x/8x leaves evenly when both pools are healthy (>=25% remaining). Use workshop integrate for merge/rebase/test/install handoffs. Spawn leaves with explicit --template and --task-kind. Add --tier-reason for heavy tiers, micro implement/repair, or pi-light verify. Split tip: run 1x scout -> focused Material -> --from-material into a clean short-context 3x~8x leaf for ~70% quota savings. Known-coordinate rule: 1x scout is strictly reserved for blind exploration (unknown file/PR/API coordinates) and --watch-pr/--watch-ci watching. Whenever explicit coordinates are known (PR URL, exact file paths, Material UUID, or API endpoint), Leaders MUST dispatch a single-hop 3x/8x worker directly to completion instead of inserting a 1x scout that adds an extra 25x Leader relay turn.";
 
 pub(crate) const HEALTHY_POOL_FLOOR_PCT: f64 = 25.0;
 
@@ -86,6 +86,33 @@ pub(crate) fn balanced_light_template(
     }
 }
 
+pub(crate) fn balanced_standard_template(
+    q: &QuotaSnapshot,
+    codex_n: usize,
+    agy_n: usize,
+) -> &'static str {
+    let agy_ge = weekly_remaining(q, "antigravity") >= weekly_remaining(q, "codex");
+    let use_agy = match pool_state(q) {
+        PoolState::PreferCodex => false,
+        PoolState::PreferAgy => true,
+        PoolState::BothHealthy if codex_n != agy_n => agy_n < codex_n,
+        PoolState::BothHealthy | PoolState::BothLow => agy_ge,
+    };
+    if use_agy {
+        "agy-standard"
+    } else {
+        "codex-sol-standard"
+    }
+}
+
+pub(crate) fn standard_pool(quota: &QuotaSnapshot) -> [&'static str; 3] {
+    if balanced_standard_template(quota, 0, 0) == "agy-standard" {
+        ["agy-standard", "codex-sol-standard", "agy-standard"]
+    } else {
+        ["codex-sol-standard", "agy-standard", "codex-sol-standard"]
+    }
+}
+
 pub(crate) fn recommended_pool(q: &QuotaSnapshot, codex_n: usize, agy_n: usize) -> &'static str {
     if balanced_light_template(q, codex_n, agy_n) == "agy-light" {
         "antigravity"
@@ -102,16 +129,16 @@ pub(crate) fn routing_hint(q: &QuotaSnapshot, codex_n: usize, agy_n: usize) -> S
     );
     match pool_state(q) {
         PoolState::BothHealthy => format!(
-            "both pools healthy (>={f:.0}%): recommend {rec} (pool: {pool}, recent codex:{codex_n} agy:{agy_n}); alternate 3x codex-light ⇄ agy-light / 8x agy-standard"
+            "both pools healthy (>={f:.0}%): recommend {rec} (pool: {pool}, recent codex:{codex_n} agy:{agy_n}); alternate 3x codex-light ⇄ agy-light / 8x agy-standard ⇄ codex-sol-standard"
         ),
         PoolState::PreferCodex => format!(
-            "agy low (<{f:.0}%): recommend codex-light (pool: {pool}); keep pi-light for 1x scout/watch"
+            "agy low (<{f:.0}%): recommend codex-light / codex-sol-standard (pool: {pool}); keep pi-light/pi-check for 1x scout/watch/check"
         ),
         PoolState::PreferAgy => format!(
-            "codex low (<{f:.0}%): recommend agy-light / agy-standard (pool: {pool}); keep pi-light for 1x scout/watch"
+            "codex low (<{f:.0}%): recommend agy-light / agy-standard (pool: {pool}); keep pi-light/pi-check for 1x scout/watch/check"
         ),
         PoolState::BothLow => format!(
-            "both pools low (<{f:.0}%): recommend {rec} (pool: {pool}) for minimal bounded work; prefer pi-light for 1x scout/watch"
+            "both pools low (<{f:.0}%): recommend {rec} (pool: {pool}) for minimal bounded work; prefer pi-light/pi-check for 1x scout/watch/check"
         ),
     }
 }
@@ -158,7 +185,7 @@ fn step_reminder(db: &Store, agent: &Agent, step: u64) -> String {
         )
     } else {
         format!(
-            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop agent spawn --template <codex-light|agy-light|agy-standard> --task-kind <kind> (balance 3x codex-light ⇄ agy-light / 8x agy-standard), then assign the task. {COORDINATE_GUIDANCE}"
+            "{lead}: step {step} reached (stay <= 5 steps). Hand off via workshop scout, workshop integrate for merge/rebase/test/install, or workshop agent spawn --template <pi-check|codex-light|agy-light|agy-standard|codex-sol-standard> --task-kind <kind> (balance 3x codex-light ⇄ agy-light / 8x agy-standard ⇄ codex-sol-standard), then assign the task. {COORDINATE_GUIDANCE}"
         )
     }
 }

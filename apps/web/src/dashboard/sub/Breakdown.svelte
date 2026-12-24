@@ -28,7 +28,7 @@ let splititems = $derived(
 >
   {#if split}
     <Stack gap="0.4rem">
-      {#each splititems as item (item.label)}
+      {#each splititems as item, index (item.label + "-" + index)}
         {@const values: Splitmetric = item.values}
         {@const summary = `${item.label} · C ${percent(values.coordinationpct / 100)} · E ${percent(values.executionpct / 100)}`}
         <Text>{summary}</Text>
@@ -46,10 +46,10 @@ let splititems = $derived(
 >
   {#if origins.length}
     <Stack gap="0.25rem">
-      {#each origins as row (row.key)}
+      {#each origins as row, index (row.key + "-" + index)}
         <Text>{row.label}</Text>
         <Tag>{row.turns} turns</Tag>
-        <Tag>{tokens(billable(row))} · {percent(share(billable(row), origintotal))}</Tag>
+        <Tag>{tokens(billable(row))} · {percent(share(billable(row), origintotal) / 100)}</Tag>
         <Tag tone={relaypct(row) >= 50 ? "warn" : "neutral"}>0/1-tool {percent(relaypct(row) / 100)}</Tag>
       {/each}
     </Stack>

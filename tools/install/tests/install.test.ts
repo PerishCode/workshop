@@ -148,7 +148,7 @@ describe("artifacts", () => {
     await mkdir(release, { recursive: true });
     await mkdir(path.join(dist, "assets"), { recursive: true });
     await mkdir(chromedist, { recursive: true });
-    const names = ["workshopd", "workshop"];
+    const names = ["workshopd", "workshop", "lathe"];
     for (const version of ["first", "second"]) {
       for (const name of names) await writeFile(path.join(release, name), name + version, { mode: 0o600 });
       await writeFile(path.join(dist, "assets", "app.js"), version);

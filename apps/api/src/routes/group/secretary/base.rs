@@ -236,6 +236,10 @@ pub struct CreateDispatch {
     preauthorized_reply: bool,
     #[serde(default)]
     reply_agent_id: Option<AgentId>,
+    #[serde(default)]
+    direct_readonly: bool,
+    #[serde(default)]
+    readonly_template: Option<String>,
 }
 fn default_trigger() -> DispatchTrigger {
     DispatchTrigger::WhenIdle

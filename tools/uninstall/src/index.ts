@@ -34,7 +34,7 @@ export async function uninstall(options: Options): Promise<string[]> {
   await rm(options.app ?? path.join(parent, "WorkshopDaemon.app"), { recursive: true, force: true });
   await rm(path.join(parent, "install.json"), { force: true });
   if (options.bin) {
-    for (const name of ["workshop", "workshopd"]) await rm(path.join(options.bin, name), { force: true });
+    for (const name of ["workshop", "workshopd", "lathe"]) await rm(path.join(options.bin, name), { force: true });
   }
   if (options.web) await rm(options.web, { recursive: true, force: true });
   return removed;

@@ -107,6 +107,10 @@ fn build_fresh(candidate: &AlertCandidate, now: OffsetDateTime) -> InternalAlert
     }
 }
 
+fn should_wake(alert: &InternalAlert) -> bool {
+    alert.severity == AlertSeverity::High || alert.kind == AlertKind::ChannelIngressUnreplied
+}
+
 fn should_notify(alert: &InternalAlert, now: OffsetDateTime, escalated: bool) -> bool {
     if escalated {
         return true;
@@ -135,13 +139,17 @@ pub(crate) async fn fire_at(
     let Some(secretary) = db.get_secretary_config()?.group_id else {
         return Ok(FireOutcome::DroppedNoSecretary(alert));
     };
-    let target = route::resolve_target(
-        &db,
-        alert.kind,
-        alert.source_group_id,
-        alert.source_agent_id,
-        candidate.preferred_agent_id,
-    );
+    let target = if should_wake(&alert) {
+        route::resolve_target(
+            &db,
+            alert.kind,
+            alert.source_group_id,
+            alert.source_agent_id,
+            candidate.preferred_agent_id,
+        )
+    } else {
+        None
+    };
     alert.last_notified_at = Some(now);
     alert.routed_agent_id = target;
     db.put_alert(&alert)?;

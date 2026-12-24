@@ -6,8 +6,8 @@ import type { Issue } from "../issue.js";
 import { lines } from "../markdown.js";
 import { indent } from "./indent.js";
 
-const manifest = /^(apps\/(api|cli)|crates\/[^/]+)\/Cargo\.toml$/;
-const source = /^((?:apps\/(?:api|cli)|crates\/[^/]+)\/(?:src|tests))\/(.+\.rs)$/;
+const manifest = /^(apps\/(api|cli|lathe)|crates\/[^/]+)\/Cargo\.toml$/;
+const source = /^((?:apps\/(?:api|cli|lathe)|crates\/[^/]+)\/(?:src|tests))\/(.+\.rs)$/;
 
 export async function rust(root: string, files: string[], config: Config): Promise<Issue[]> {
   const issues = files.includes("Cargo.toml") ? layers(root, files, config) : [];

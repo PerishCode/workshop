@@ -37,6 +37,27 @@ fn workshop_bin(exe: Option<PathBuf>) -> PathBuf {
         })
         .unwrap_or_else(|| "workshop".into())
 }
+fn pi_bin(exe: Option<&PathBuf>) -> PathBuf {
+    if let Some(explicit) = env::var_os("WORKSHOP_PI_BIN").filter(|v| !v.is_empty()) {
+        return PathBuf::from(explicit);
+    }
+    if env::var("WORKSHOP_PI_LEGACY_BIN").ok().as_deref() == Some("1") {
+        return "pi".into();
+    }
+    if let Some(sibling) = exe
+        .map(|p| p.with_file_name("lathe"))
+        .filter(|p| p.is_file())
+    {
+        return sibling;
+    }
+    if let Some(local) = env::home_dir()
+        .map(|h| h.join(".local/bin/lathe"))
+        .filter(|p| p.is_file())
+    {
+        return local;
+    }
+    "lathe".into()
+}
 fn parse_inbox_timeout() -> Duration {
     if let Some(ms) = env::var("WORKSHOP_INBOX_TIMEOUT_MS")
         .ok()
@@ -62,7 +83,7 @@ fn parse_runtime(mode: &str, exe: Option<PathBuf>) -> Result<Option<Settings>> {
         "live" => Ok(Some(Settings {
             codex: binary("WORKSHOP_CODEX_BIN").unwrap_or_else(|| "codex".into()),
             agy: binary("WORKSHOP_AGY_BIN").unwrap_or_else(|| "agy".into()),
-            pi: binary("WORKSHOP_PI_BIN").unwrap_or_else(|| "pi".into()),
+            pi: pi_bin(exe.as_ref()),
             workshop: workshop_bin(exe),
             url: env::var("WORKSHOP_API_URL").ok(),
         })),

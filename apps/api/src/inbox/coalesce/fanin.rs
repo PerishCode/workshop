@@ -134,11 +134,19 @@ pub(super) fn has_exempt_entry(db: &Store, items: &[EntryMeta]) -> bool {
     })
 }
 
+fn is_dispatch_item_done(item: &EntryMeta) -> bool {
+    let body = item.body.as_str();
+    body.contains("event=\"dispatch_item_done\"")
+        || body.starts_with("[Dispatch item_done]")
+        || body.starts_with("[Dispatch item_integrated]")
+}
+
 fn is_wave_entry(agent: &Agent, item: &EntryMeta) -> bool {
     agent.is_leader()
-        && item.group_id == agent.group_id
-        && item.task_id.is_some()
-        && item.action.as_deref() == Some("submitted")
+        && ((item.group_id == agent.group_id
+            && item.task_id.is_some()
+            && item.action.as_deref() == Some("submitted"))
+            || is_dispatch_item_done(item))
 }
 
 pub(super) fn has_wave_entry(agent: &Agent, items: &[EntryMeta]) -> bool {
@@ -238,5 +246,44 @@ mod tests {
         ] {
             assert!(!is_exempt_text(text), "unexpected exempt: {text}");
         }
+    }
+
+    #[test]
+    fn dispatch_item_done_joins_wave_barrier() {
+        let now = Clock::now_utc();
+        let gid = GroupId::new();
+        let leader = Agent {
+            id: AgentId::new(),
+            group_id: gid,
+            template_id: None,
+            provider_id: None,
+            name: "Leader".into(),
+            tags: vec![SYSTEM_LEADER.into()],
+            harness: HarnessKind::Codex,
+            tier: Tier::Heavy,
+            model: "gpt".into(),
+            effort: Effort::Medium,
+            context: None,
+            cwd: None,
+            repo_root: None,
+            base_branch: None,
+            worktree_path: None,
+            branch: None,
+            active_lease: None,
+            turn_state: TurnState::Completed,
+            created_at: now,
+            retired_at: None,
+            retire_reason: None,
+        };
+        let meta = EntryMeta {
+            group_id: gid,
+            seq: 1,
+            body: "[Dispatch item_done] Target".into(),
+            task_id: None,
+            action: None,
+            title: None,
+            detail: None,
+        };
+        assert!(has_wave_entry(&leader, &[meta]));
     }
 }

@@ -70,7 +70,7 @@ workshop workspace push [--repo-root <path>] [--branch <br>] [--remote origin] [
 
 Use `workshop integrate` for one-command integration with an isolated leaf, rebase, gates, and JSON reporting. The leaf must never run `workshop daemon upgrade`.
 
-Spawn ordinary leaves with explicit `--template` or `--model` and `--task-kind`. Micro `pi-light` handles single-hop grep/watch, light handles bounded edits or investigate, and standard/heavy investigate requires `--tier-reason`. Micro implement, repair, or verify and `codex-standard` also require `--tier-reason`. Never assign `agy-neon-standard` to ordinary leaf workers. Lower-level primitives remain available for custom steps. Before retiring a worktree, follow [finishing](finishing.md) and give concurrent writers [owned worktrees](worktrees.md).
+Spawn ordinary leaves with explicit `--template` or `--model` and `--task-kind`. Micro `pi-light` handles blind grep/watch, `pi-check` handles known-coordinate read-only investigate/verify (no worktree) and Material synthesis without the 3-file scout cap, light handles bounded edits or investigate, and standard/heavy investigate requires `--tier-reason`. Micro implement or repair, `pi-light` verify, and `codex-standard` also require `--tier-reason`. `codex-sol-standard` matches `agy-standard` with no `--tier-reason` for implement, repair, or verify. Never assign `agy-neon-standard` to ordinary leaf workers. Lower-level primitives remain available for custom steps. Before retiring a worktree, follow [finishing](finishing.md) and give concurrent writers [owned worktrees](worktrees.md).
 
 ## Project, item, and checkout surface
 
@@ -160,7 +160,7 @@ Active L1 groups labeled `resident` or `inspect:auto` are periodically audited b
 
 ### Agent routing and board discipline
 
-- **4-tier contract & relative pricing**: `1x` Micro (`pi-light`) single-hop grep/watch; `3x` Light (`codex-light` ⇄ `agy-light`) bounded edits and reasoning investigate; `8x` Standard (`agy-standard`) multi-module work; `25x` Heavy (`codex-standard`) heavy surgery. `agy-neon-standard` is strictly non-leaf.
+- **4-tier contract & relative pricing**: `1x` Micro (`pi-light` blind grep/watch; `pi-check` read-only checklists/verify/synthesis); `3x` Light (`codex-light` ⇄ `agy-light`) bounded edits and reasoning investigate; `8x` Standard (`agy-standard` ⇄ `codex-sol-standard`) multi-module work; `25x` Heavy (`codex-standard`) heavy surgery. `agy-neon-standard` is strictly non-leaf.
 - **Scout-first & natural auto-compact**: split via `1x` scout -> localization Material -> `--from-material` into a clean short-context `3x/8x` leaf. Same-task leaves and resident seats rely on native Harness auto-compact (preserving warm prefix cache, identity, and wake routes); one-shot leaves retire strictly on task semantic completion (`verify --settle`), and use `1x` `--watch-pr` / `--watch-ci` scouts instead of parking coding seats on CI loops.
 - **Zero-noise board discipline**: pure FYI, ack, and confirmation posts MUST NOT pass `--wake`; reserve `--wake` for actionable handoffs, assignments, and blockers.
 

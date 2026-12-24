@@ -15,8 +15,8 @@
 
 ## Top-down architecture
 
-- `apps/api` builds the Rust daemon `workshopd`. `apps/cli` builds the Rust command `workshop`. Both use libraries under `crates/` and stay independent of each other.
-- `crates/core` owns domain types. Each of `crates/runtime`, `crates/workspace`, `crates/tls` and `crates/store` can use only core among local crates.
+- `apps/api` builds the Rust daemon `workshopd`. `apps/cli` builds the Rust command `workshop`. `apps/lathe` builds the standalone Rust agent runner `lathe`. `apps/api` and `apps/cli` use libraries under `crates/` and stay independent of each other; `apps/lathe` has no workspace crate dependencies.
+- `crates/core` owns domain types. Each of `crates/runtime`, `crates/workspace`, `crates/tls`, `crates/store` and `crates/channel` can use only core among local crates.
 - `apps/web` uses only `packages/components`, `packages/client` and `packages/chart` for workspace dependencies. Compose Svelte 5 views and domain components without raw HTML or styles.
 - `packages/components/src/ui` owns markup and styles and composes the internal token, bone and sign layers. `packages/chart/src` owns ECharts wrappers, token theme bridge and 12-column panel grid markup/styles. Bone stays independent of CSS custom properties. Client, components and chart remain independent of each other and the app.
 - Use single words for identifiers and module names. Capitalize component names. Keep code comment-free, formatted by `rustfmt` and Biome, and within 500 lines, 4 indentation levels, 10 children per directory and four levels below source and test roots.
@@ -27,7 +27,7 @@
 skills/<name>/SKILL.md              entry: frontmatter name + description, then routing (workshop and optional overlays)
 skills/<name>/references/**        guides nested by topic, reachable by links from SKILL.md
 <snapshot>/<skill>/scripts/<tool>/ merged at install from a tool bound to that skill
-apps/{api,cli,web}/                daemon, command and Workbench
+apps/{api,cli,lathe,web}/          daemon, command, standalone runner and Workbench
 embeds/chrome/                     Manifest V3 Chrome extension bridge
 crates/{core,runtime,workspace,tls,store,channel}/  domain and native services
 packages/{components,client,chart,interact,metatool,template}/  workspace libraries

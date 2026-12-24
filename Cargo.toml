@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "apps/api",
     "apps/cli",
+    "apps/lathe",
     "crates/core",
     "crates/runtime",
     "crates/workspace",
@@ -36,7 +37,7 @@ mime_guess = "2"
 rand = "0.9"
 rcgen = { version = "0.13", features = ["pem", "x509-parser", "ring"] }
 ring = "0.17"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rust-embed = "8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

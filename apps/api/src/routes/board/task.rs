@@ -287,7 +287,7 @@ pub async fn transition(
             }
         }
     }
-    let (updated, wake, submitted, retired, settled_agent) = {
+    let (updated, wake, submitted, retired, direct_retired, settled_agent) = {
         let mut db = app.db.lock().await;
         let worker = mode.scope_or_parent_leader(&db, id)?;
         let task = db
@@ -298,7 +298,13 @@ pub async fn transition(
         if let Some(ids) = &t.material_ids {
             validate(&db, id, ids)?;
         }
-        let recipient = notify::recipient(&db, &task, next, t.wake, t.notify.as_deref())?;
+        let is_direct = next == Submitted
+            && crate::routes::group::secretary::is_direct_readonly_task(&db, &task);
+        let recipient = if is_direct {
+            None
+        } else {
+            notify::recipient(&db, &task, next, t.wake, t.notify.as_deref())?
+        };
         let mut updated = if t.settle && task.status == Verified {
             db.transition_task(tid, Settled, lease.id, lease.generation)?
         } else {
@@ -343,13 +349,28 @@ pub async fn transition(
         } else {
             None
         };
-        let retired = if submitted {
-            scout::auto_settle(&app, &mut db, id, &lease, &mut updated)?
-        } else {
-            None
-        };
+        let mut retired = None;
+        let mut direct_retired = None;
+        if submitted && is_direct {
+            direct_retired = crate::routes::group::secretary::auto_settle_direct(
+                &app,
+                &mut db,
+                id,
+                &lease,
+                &mut updated,
+            )?;
+        } else if submitted {
+            retired = scout::auto_settle(&app, &mut db, id, &lease, &mut updated)?;
+        }
         app.emit(&db, Some(id), EventPayload::TaskChanged(updated.clone()))?;
-        (updated, wake, submitted, retired, settled_agent)
+        (
+            updated,
+            wake,
+            submitted,
+            retired,
+            direct_retired,
+            settled_agent,
+        )
     };
     let wake_targets = wake
         .as_ref()
@@ -365,9 +386,13 @@ pub async fn transition(
         let _ = crate::routes::agent::reaper::try_retire_on_settle(&app, id, aid, Clock::now_utc())
             .await;
     }
-    let auto_settled = retired.is_some();
+    let auto_settled = retired.is_some() || direct_retired.is_some();
     if let Some(scout_agent) = retired {
         scout::cleanup_retired(app.clone(), id, scout_agent);
+    }
+    if let Some(direct_agent) = direct_retired {
+        let _ = crate::routes::group::secretary::on_direct_task_submitted(&app, id, &updated).await;
+        crate::routes::group::secretary::cleanup_retired_direct(app.clone(), id, direct_agent);
     }
     if submitted {
         let guide = crate::routes::agent::guidance::submit_guidance();

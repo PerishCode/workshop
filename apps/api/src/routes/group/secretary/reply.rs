@@ -165,3 +165,59 @@ fn bucket_index(
     });
     buckets.len() - 1
 }
+
+fn collect_dispatch_material_ids(item: &Dispatch) -> Vec<MaterialId> {
+    let mut source_ids = item.material_ids.clone();
+    for value in [&item.summary, &item.body] {
+        for token in value.split(|c: char| !c.is_ascii_hexdigit() && c != '-') {
+            if let Ok(id) = token.parse::<MaterialId>()
+                && !source_ids.contains(&id)
+            {
+                source_ids.push(id);
+            }
+        }
+    }
+    source_ids
+}
+
+fn clone_materials_between(
+    db: &mut Store,
+    from_group: GroupId,
+    to_group: GroupId,
+    source_ids: &[MaterialId],
+) -> Api<Vec<MaterialId>> {
+    let mut out = Vec::new();
+    for material_id in source_ids {
+        let Some(source) = db.get_material(*material_id)? else {
+            continue;
+        };
+        if source.group_id != from_group {
+            continue;
+        }
+        let mut clone = source;
+        clone.id = MaterialId::new();
+        clone.group_id = to_group;
+        clone.author_agent_id = None;
+        out.push(db.create_material(clone)?.id);
+    }
+    Ok(out)
+}
+
+fn is_intermediate_dispatch_kind(
+    db: &Store,
+    kind: &str,
+    target_group_id: GroupId,
+    dispatch_id: Option<DispatchId>,
+    mark_done: bool,
+) -> bool {
+    if matches!(kind, "dispatch_item_done" | "progress" | "dispatched") {
+        return true;
+    }
+    matches!(kind, "item_done" | "item_integrated")
+        && !mark_done
+        && crate::bridge::channel::ack::callback::has_open_siblings(
+            db,
+            target_group_id,
+            dispatch_id,
+        )
+}

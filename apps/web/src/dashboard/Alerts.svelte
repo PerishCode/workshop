@@ -136,13 +136,13 @@ function age(row: Firingalert) {
   {/if}
   {#if alerts?.by_deputy?.length}
     <Line flow="fold" gap="0.35rem">
-      {#each alerts.by_deputy as deputy (deputy.agent_id)}
+      {#each alerts.by_deputy as deputy, index (deputy.agent_id + "-" + index)}
         {@render deputybutton(deputy)}
         {@render deputybadges(deputy)}
       {/each}
     </Line>
   {/if}
-  {#each alerts?.recent_firing ?? [] as row (row.id)}
+  {#each alerts?.recent_firing ?? [] as row, index (row.id + "-" + index)}
     <Card compact mark={row.severity === "high" ? "danger" : "warn"}>
       <Line flow="fold" justify="space-between" gap="0.5rem"
         >{@render firinghead(row)}<Text kind="muted">{age(row)}</Text></Line

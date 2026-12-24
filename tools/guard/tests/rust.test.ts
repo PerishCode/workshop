@@ -67,4 +67,31 @@ describe("rust-layers", () => {
       "crates/store/Cargo.toml",
     ]);
   });
+
+  it("isolates apps/lathe from workspace crates", async () => {
+    const rules = {
+      "^apps/(api|cli)$": "^crates/[^/]+$",
+      "^apps/lathe$": "(?!)",
+      "^crates/core$": "(?!)",
+      "^crates/[^/]+$": "^crates/core$",
+    };
+    const layered = {
+      ...config,
+      layers: { ...config.layers, rust: rules },
+    };
+    const files: Record<string, string> = {
+      "Cargo.toml":
+        '[workspace]\nmembers = ["apps/lathe", "crates/*"]\n[workspace.dependencies]\nworkshop-core = { path = "crates/core" }\n',
+      "crates/core/src/lib.rs": "",
+      "crates/core/Cargo.toml": '[package]\nname = "workshop-core"\nversion = "0.1.0"\n',
+      "crates/runtime/src/lib.rs": "",
+      "crates/runtime/Cargo.toml":
+        '[package]\nname = "workshop-runtime"\nversion = "0.1.0"\n[dependencies]\nworkshop-core.workspace = true\n',
+      "apps/lathe/src/lib.rs": "",
+      "apps/lathe/Cargo.toml":
+        '[package]\nname = "lathe"\nversion = "0.1.0"\n[dependencies]\nworkshop-runtime = { path = "../../crates/runtime" }\n',
+    };
+    const issues = await rust(await scratch(files, "guard-"), Object.keys(files), layered);
+    expect(issues.map(({ file, rule }) => [file, rule])).toEqual([["apps/lathe/Cargo.toml", "rust-layers"]]);
+  });
 });

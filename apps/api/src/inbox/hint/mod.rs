@@ -39,6 +39,77 @@ fn hint_message(cfg: &HintConfig, group: &Group) -> String {
     )
 }
 
+fn is_watcher_tag(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|t| matches!(t.as_str(), "watch-pr" | "watch-ci" | "scout"))
+}
+
+fn is_active_dispatch(dispatch: &Dispatch) -> bool {
+    dispatch.status == DispatchStatus::Queued
+        || (dispatch.status == DispatchStatus::Delivered && dispatch.completed_at.is_none())
+}
+
+fn is_actionable_local_task(task: &Task) -> bool {
+    matches!(
+        task.status,
+        TaskStatus::Open | TaskStatus::Repairing | TaskStatus::Rejected
+    ) && task.phase != TaskPhase::Blocked
+        && task.kind != TaskKind::Decide
+}
+
+fn is_actionable_local_item(item: &Item) -> bool {
+    matches!(item.lane, ItemLane::Ready | ItemLane::InProgress)
+}
+
+fn has_pending_interaction(db: &Store, group_id: GroupId) -> bool {
+    db.list_interactions(Some(InteractionStatus::Pending), None, Some(group_id), 10)
+        .map(|items| !items.is_empty())
+        .unwrap_or(false)
+}
+
+fn suppression_reason(db: &Store, group_id: GroupId) -> Option<&'static str> {
+    if db.count_active_timers(group_id).unwrap_or(0) > 0 {
+        return Some("active_timer");
+    }
+    let has_dispatch = db
+        .list_dispatches(None, None, 200)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|d| {
+            is_active_dispatch(&d)
+                && (d.issuer_group_id == Some(group_id) || d.target_group_id == group_id)
+        });
+    if has_dispatch {
+        return Some("waiting_on_dispatch");
+    }
+    let has_watcher = db
+        .list_agents(group_id)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|a| !a.is_retired() && is_watcher_tag(&a.tags));
+    if has_watcher {
+        return Some("active_watcher");
+    }
+    let tasks = db.list_tasks(group_id).unwrap_or_default();
+    let has_local_task = tasks.iter().any(is_actionable_local_task);
+    let items = db.list_items(group_id).unwrap_or_default();
+    let has_local_item = items.iter().any(is_actionable_local_item);
+    if has_local_task || has_local_item {
+        return None;
+    }
+    if has_pending_interaction(db, group_id) {
+        return Some("pending_interaction");
+    }
+    let has_review_backlog = tasks
+        .iter()
+        .any(|t| matches!(t.status, TaskStatus::Submitted | TaskStatus::Verified))
+        || items.iter().any(|i| i.lane == ItemLane::InReview);
+    if has_review_backlog {
+        return Some("review_backlog_only");
+    }
+    Some("no_unblocked_local_work")
+}
+
 fn group_eligible(
     cfg: &HintConfig,
     group: &Group,
@@ -113,7 +184,7 @@ fn check_group(
         HintCondition::Always => true,
     };
     let baseline = db.group_last_activity(group).unwrap_or(group.created_at);
-    group_eligible(
+    if !group_eligible(
         cfg,
         group,
         &leader,
@@ -121,8 +192,19 @@ fn check_group(
         baseline,
         now,
         override_ms,
-    )
-    .then_some((group.id, leader_id))
+    ) {
+        return None;
+    }
+    if let Some(reason) = suppression_reason(db, group.id) {
+        tracing::debug!(
+            group_id = %group.id,
+            agent_id = %leader_id,
+            reason,
+            "idle_hint suppressed"
+        );
+        return None;
+    }
+    Some((group.id, leader_id))
 }
 
 async fn deliver_hint(app: &App, group_id: GroupId, agent_id: AgentId, message: String) {
@@ -174,127 +256,4 @@ pub async fn tick(app: &App) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture(now: time::OffsetDateTime) -> (HintConfig, Group, Agent) {
-        let gid = GroupId::new();
-        let aid = AgentId::new();
-        let cfg = HintConfig::default();
-        let group = Group {
-            id: gid,
-            parent_group_id: None,
-            title: "Test".into(),
-            goal: None,
-            scope: None,
-            bylaws_rev: 0,
-            labels: Vec::new(),
-            leader_agent_id: Some(aid),
-            status: GroupStatus::Active,
-            sort_order: None,
-            hint_muted: false,
-            hint_snoozed_until: None,
-            hint_until_human: false,
-            hint_interval_mins: None,
-            hint_consecutive: 0,
-            last_hint_at: None,
-            retired_at: None,
-            retire_reason: None,
-            created_at: now - time::Duration::hours(2),
-            updated_at: now - time::Duration::hours(2),
-        };
-        let leader = Agent {
-            id: aid,
-            group_id: gid,
-            template_id: None,
-            provider_id: None,
-            name: "Leader".into(),
-            tags: vec![SYSTEM_LEADER.into()],
-            harness: HarnessKind::Codex,
-            tier: Tier::Heavy,
-            model: "gpt".into(),
-            effort: Effort::Medium,
-            context: None,
-            cwd: None,
-            repo_root: None,
-            base_branch: None,
-            worktree_path: None,
-            branch: None,
-            active_lease: Some(LeaseId::new()),
-            turn_state: TurnState::Completed,
-            created_at: now - time::Duration::hours(2),
-            retired_at: None,
-            retire_reason: None,
-        };
-        (cfg, group, leader)
-    }
-
-    #[test]
-    fn eligibility_respects_kill_switch_silencers_open_work_and_cap() {
-        let now = Clock::now_utc();
-        let old = now - time::Duration::minutes(35);
-        let (mut cfg, mut group, mut leader) = fixture(now);
-
-        assert!(group_eligible(&cfg, &group, &leader, true, old, now, None));
-
-        cfg.enabled = false;
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        cfg.enabled = true;
-
-        assert!(!group_eligible(
-            &cfg, &group, &leader, false, old, now, None
-        ));
-        cfg.condition = HintCondition::Always;
-        assert!(group_eligible(&cfg, &group, &leader, false, old, now, None));
-        cfg.condition = HintCondition::OpenWork;
-
-        group.hint_muted = true;
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        group.hint_muted = false;
-
-        group.hint_until_human = true;
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        group.hint_until_human = false;
-
-        group.hint_snoozed_until = Some(now + time::Duration::minutes(5));
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        group.hint_snoozed_until = Some(now - time::Duration::minutes(1));
-        assert!(group_eligible(&cfg, &group, &leader, true, old, now, None));
-
-        group.hint_consecutive = cfg.max_consecutive;
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        group.hint_consecutive = 0;
-
-        leader.turn_state = TurnState::Streaming;
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-        leader.turn_state = TurnState::Completed;
-
-        let recent = now - time::Duration::minutes(20);
-        assert!(!group_eligible(
-            &cfg, &group, &leader, true, recent, now, None
-        ));
-        group.hint_interval_mins = Some(5);
-        assert_eq!(
-            effective_interval(&cfg, &group, None),
-            time::Duration::minutes(15)
-        );
-        assert!(group_eligible(
-            &cfg, &group, &leader, true, recent, now, None
-        ));
-        group.last_hint_at = Some(now - time::Duration::minutes(10));
-        assert!(!group_eligible(
-            &cfg, &group, &leader, true, recent, now, None
-        ));
-        group.last_hint_at = Some(now - time::Duration::minutes(16));
-        assert!(group_eligible(
-            &cfg, &group, &leader, true, recent, now, None
-        ));
-
-        let msg = hint_message(&cfg, &group);
-        assert!(msg.contains("cadence: 15m"));
-        assert!(msg.contains("workshop group hint cadence <15m|30m|1h|2h|6h|24h|off|until-human>"));
-
-        group.retired_at = Some(now);
-        assert!(!group_eligible(&cfg, &group, &leader, true, old, now, None));
-    }
-}
+mod tests;

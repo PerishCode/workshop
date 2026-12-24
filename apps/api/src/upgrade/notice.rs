@@ -32,68 +32,33 @@ pub async fn clear(app: &App) {
 }
 
 pub async fn notify_completed(app: &App) {
-    let prepared = {
-        let mut db = app.db.lock().await;
-        let Ok(Some(notice)) = db.take_upgrade_notice() else {
-            return;
-        };
-        let Ok(Some(group)) = db.get_group(notice.group_id) else {
-            return;
-        };
-        if group.is_retired() {
-            return;
-        }
-        let target = db
-            .get_agent(notice.agent_id)
-            .ok()
-            .flatten()
-            .filter(|a| !a.is_retired());
-        let Some(agent) = target else {
-            return;
-        };
-        let sha = build_sha()
-            .or(notice.target_sha)
-            .unwrap_or_else(|| "unknown".into());
-        let body = format!(
-            "Daemon upgrade completed (boot_id={}, sha={sha})",
-            app.upgrade.boot
-        );
-        let woke = if agent.active_lease.is_some() {
-            vec![agent.id]
-        } else {
-            Vec::new()
-        };
-        let mentions = vec![agent.name.clone()];
-        let Ok(post) = routes::board::system_post(
-            app,
-            &mut db,
-            group.id,
-            "upgrade_completed",
-            body,
-            mentions,
-            woke.clone(),
-            Vec::new(),
-        ) else {
-            return;
-        };
-        (!woke.is_empty()).then_some((group.id, agent.id, post))
-    };
-    let Some((group_id, agent_id, post)) = prepared else {
+    let mut db = app.db.lock().await;
+    let Ok(Some(notice)) = db.take_upgrade_notice() else {
         return;
     };
-    app.inbox.enqueue(
-        agent_id,
-        inbox::Item {
-            group_id,
-            seq: post.seq,
-            author: post.author_label,
-            body: post.body,
-            queued_at: std::time::Instant::now(),
-            task: None,
-        },
+    let Ok(Some(group)) = db.get_group(notice.group_id) else {
+        return;
+    };
+    if group.is_retired() {
+        return;
+    }
+    let sha = build_sha()
+        .or(notice.target_sha)
+        .unwrap_or_else(|| "unknown".into());
+    let body = format!(
+        "Daemon upgrade completed (boot_id={}, sha={sha})",
+        app.upgrade.boot
+    );
+    let _ = routes::board::system_post(
+        app,
+        &mut db,
+        group.id,
+        "upgrade_completed",
+        body,
+        Vec::new(),
+        Vec::new(),
         Vec::new(),
     );
-    inbox::flush(app, agent_id).await;
 }
 
 #[cfg(test)]
@@ -102,7 +67,7 @@ mod tests {
     use crate::bridge::log::tests::{seed_started_turn, test_app};
 
     #[tokio::test]
-    async fn upgrade_notice_posts_wakes_and_clears_atomically() {
+    async fn upgrade_notice_posts_silently_and_clears_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let app = test_app(dir.path());
         let (agent_id, _) = seed_started_turn(&app);
@@ -133,7 +98,8 @@ mod tests {
                 .contains(&format!("boot_id={}", app.upgrade.boot))
         );
         assert!(notices[0].body.contains("sha="));
-        assert_eq!(notices[0].woke_agent_ids, vec![agent_id]);
+        assert!(notices[0].woke_agent_ids.is_empty());
+        assert!(!app.inbox.has_items(agent_id));
         assert!(db.take_upgrade_notice().unwrap().is_none());
     }
 }

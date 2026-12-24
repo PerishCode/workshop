@@ -2,6 +2,8 @@ use super::*;
 
 mod alert;
 mod p2p;
+mod taxcut;
+mod templates;
 mod timer;
 
 #[tokio::test]

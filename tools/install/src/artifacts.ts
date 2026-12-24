@@ -58,7 +58,7 @@ async function collectpending(
   const binaries: string[] = [];
   const pending: Pending[] = [];
   const runner = options.signdeps?.run ?? defaultrun;
-  for (const name of ["workshopd", "workshop"]) {
+  for (const name of ["workshopd", "workshop", "lathe"]) {
     const source = path.join(release, name);
     if (!(await present(source, options.build))) continue;
     const target = path.join(bin, name);
@@ -133,7 +133,8 @@ export async function artifacts(options: Options) {
       registerapp(targetapp, options.signdeps);
     return { binaries: [], app: false, macos: packaged.installed, web: false, chrome: false };
   }
-  if (build && (bin || app)) run(root, "cargo", ["build", "--release", "-p", "workshopd", "-p", "workshop"]);
+  if (build && (bin || app))
+    run(root, "cargo", ["build", "--release", "-p", "workshopd", "-p", "workshop", "-p", "lathe"]);
   if (build && web) run(root, "pnpm", ["--filter", "@workshop/web", "build"]);
   if (build && chrome) run(root, "pnpm", ["--filter", "@workshop/chrome", "build"]);
   const dist = path.join(root, "apps", "web", "dist");

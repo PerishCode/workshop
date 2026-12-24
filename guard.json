@@ -45,6 +45,9 @@
       "apps/cli/Cargo.toml",
       "apps/cli/src/**/*.rs",
       "apps/cli/tests/**/*.rs",
+      "apps/lathe/Cargo.toml",
+      "apps/lathe/src/**/*.rs",
+      "apps/lathe/tests/**/*.rs",
       "crates/{pkg}/Cargo.toml",
       "crates/{pkg}/src/**/*.rs",
       "crates/{pkg}/tests/**/*.rs",
@@ -103,6 +106,9 @@
       "apps/cli/Cargo.toml",
       "apps/cli/src/**/*.rs",
       "apps/cli/tests/**/*.rs",
+      "apps/lathe/Cargo.toml",
+      "apps/lathe/src/**/*.rs",
+      "apps/lathe/tests/**/*.rs",
       "crates/{pkg}/Cargo.toml",
       "crates/{pkg}/src/**/*.rs",
       "crates/{pkg}/tests/**/*.rs",
@@ -155,6 +161,7 @@
   "layers": {
     "rust": {
       "^apps/(api|cli)$": "^crates/[^/]+$",
+      "^apps/lathe$": "(?!)",
       "^crates/core$": "(?!)",
       "^crates/[^/]+$": "^crates/core$"
     },

@@ -45,6 +45,7 @@ it("removes only installed artifacts and tolerates repeated removal", async () =
     ...keep,
     "bin/workshop",
     "bin/workshopd",
+    "bin/lathe",
     "web/index.html",
     "WorkshopDaemon.app/Contents/MacOS/workshopd",
     "install.json",
@@ -53,7 +54,15 @@ it("removes only installed artifacts and tolerates repeated removal", async () =
   }
   for (let i = 0; i < 2; i++) {
     await uninstall({ state, bin, app, web, agents: [] });
-    for (const target of [state, web, app, manifest, path.join(bin, "workshop"), path.join(bin, "workshopd")]) {
+    for (const target of [
+      state,
+      web,
+      app,
+      manifest,
+      path.join(bin, "workshop"),
+      path.join(bin, "workshopd"),
+      path.join(bin, "lathe"),
+    ]) {
       await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" });
     }
     for (const file of keep) expect(await readFile(path.join(base, file), "utf8")).toBe(file);

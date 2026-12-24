@@ -115,3 +115,34 @@ fn alert_upsert_escalation_resolve_and_pagination() {
     assert!(db.get_firing_by_fingerprint("pref:b_1").unwrap().is_some());
     assert!(db.get_firing_by_fingerprint("pref:a_1").unwrap().is_none());
 }
+
+#[test]
+fn alert_inherits_last_notified_at_across_resolve() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().join("state")).unwrap();
+    let base = OffsetDateTime::now_utc();
+    let fp = "tool_call_repeated_prefix:agent1:git status";
+    let mut first = sample(
+        fp,
+        AlertKind::ToolCallRepeatedPrefix,
+        AlertSeverity::Warn,
+        base,
+    );
+    first.last_notified_at = Some(base);
+    db.upsert_firing_alert(&first).unwrap();
+    db.resolve_alert_by_fingerprint(fp, base + Duration::seconds(30), Some("turn_end"))
+        .unwrap();
+    let second = sample(
+        fp,
+        AlertKind::ToolCallRepeatedPrefix,
+        AlertSeverity::Warn,
+        base + Duration::seconds(60),
+    );
+    let (stored, escalated) = db.upsert_firing_alert(&second).unwrap();
+    assert!(!escalated);
+    assert_eq!(stored.last_notified_at, Some(base));
+    assert_eq!(
+        db.get_latest_by_fingerprint(fp).unwrap().unwrap().id,
+        stored.id
+    );
+}

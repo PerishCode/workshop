@@ -116,7 +116,7 @@ let remaininglabel = $derived(velocity ? `${velocity.remaining.toFixed(0)}% rema
 let prefixlabel = $derived(`Prefix alerts 24h ${dashboard.operations?.repeated_prefix_alerts_24h ?? 0}`);
 let firinglabel = $derived(`Firing ${dashboard.operations?.firing_prefix_alerts ?? 0}`);
 let billablelabel = $derived(
-  `Billable ${percent(share(dashboard.usage.billable_tokens ?? dashboard.usage.total.input - dashboard.usage.total.cached + dashboard.usage.total.output, dashboard.usage.total.total))}`,
+  `Billable ${percent(share(dashboard.usage.billable_tokens ?? dashboard.usage.total.input - dashboard.usage.total.cached + dashboard.usage.total.output, dashboard.usage.total.total) / 100)}`,
 );
 </script>
 
@@ -293,7 +293,7 @@ let billablelabel = $derived(
 {#snippet spendmeta()}
   <Stack gap="0.3rem">
     <Line flow="fold" gap="0.3rem">
-      {#each harnessrows(dashboard) as row (row.key)}
+      {#each harnessrows(dashboard) as row, index (row.key + "-" + index)}
         {@render spendtagitem(row)}
       {/each}
     </Line>
@@ -319,7 +319,7 @@ let billablelabel = $derived(
         <Tag tone={velocity && velocity.remaining < 25 ? "danger" : "accent"}>{remaininglabel}</Tag>
       </Line>
       <Chart
-        option={spendoption(dashboard, mode, billing, metric)}
+        option={spendoption(dashboard, "tokens", billing, metric)}
         height="14rem"
         empty={!dashboard.usage.by_model.length && !dashboard.usage.by_harness.length}
         emptytext="No harness or model turns recorded yet"
@@ -341,7 +341,7 @@ let billablelabel = $derived(
 
 {#snippet modelitems()}
   <Stack gap="0.25rem">
-    {#each modelrows as row (row.key)}
+    {#each modelrows as row, index (row.key + "-" + index)}
       {@render modelitem(row)}
     {/each}
   </Stack>
@@ -354,13 +354,13 @@ let billablelabel = $derived(
   <Line flow="fold" justify="space-between" gap="0.3rem">
     <Text>{row.label}</Text>
     <Line flow="fold" gap="0.25rem">
-      <Tag>{percent(share(value, modeltotal))}</Tag>
+      <Tag>{percent(share(value, modeltotal) / 100)}</Tag>
       <Tag>Raw {tokens(row.usage.total)}</Tag>
       <Tag>Cache {percent(cachepct(row) / 100)}</Tag>
-      <Tag>Billable {percent(share(billable(row), modelbillable))}</Tag>
-      <Tag>Quota {percent(share(quotaunits(row), modelquota))}</Tag>
+      <Tag>Billable {percent(share(billable(row), modelbillable) / 100)}</Tag>
+      <Tag>Quota {percent(share(quotaunits(row), modelquota) / 100)}</Tag>
       {#if coord + exec > 0}
-        <Tag>C {percent(share(coord, coord + exec))} / E {percent(share(exec, coord + exec))}</Tag>
+        <Tag>C {percent(share(coord, coord + exec) / 100)} / E {percent(share(exec, coord + exec) / 100)}</Tag>
       {/if}
     </Line>
   </Line>
@@ -384,9 +384,9 @@ let billablelabel = $derived(
       tone={rolemeter(row.key)}
     />
     <Line flow="fold" gap="0.25rem">
-      <Tag>Turns {percent(share(row.turns, totalturns))}</Tag>
-      <Tag>Physical {percent(share(billable(row), totalphysical))}</Tag>
-      <Tag>Exact QU {percent(share(quotaunits(row), totalquota))}</Tag>
+      <Tag>Turns {percent(share(row.turns, totalturns) / 100)}</Tag>
+      <Tag>Physical {percent(share(billable(row), totalphysical) / 100)}</Tag>
+      <Tag>Exact QU {percent(share(quotaunits(row), totalquota) / 100)}</Tag>
       <Tag>Cache {percent(cachepct(row) / 100)}</Tag>
       {#if quota}
         <Tag tone="accent">{effectiveweight(row).toFixed(1)}x</Tag>
@@ -403,7 +403,7 @@ let billablelabel = $derived(
     badge={roletag}
   >
     <Grid columns={Math.min(4, Math.max(1, byrole.length))}>
-      {#each byrole as row (row.key)}
+      {#each byrole as row, index (row.key + "-" + index)}
         {@render roleitem(row)}
       {/each}
     </Grid>

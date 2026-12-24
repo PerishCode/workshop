@@ -66,7 +66,7 @@ pub(crate) fn enforce_leaf_template(
     };
     if tpl.name == "agy-neon-standard" {
         return Err(bad_request(
-            "agy-neon-standard is reserved for Group Leaders and Secretary Deputies; use --template agy-standard or --template codex-standard for leaf workers",
+            "agy-neon-standard is reserved for Group Leaders and Secretary Deputies; use --template agy-standard, --template codex-sol-standard, or --template codex-standard (with --tier-reason) for leaf workers",
         ));
     }
     Ok(())
@@ -101,6 +101,7 @@ pub(crate) fn parse_parent(value: &str) -> Api<GroupId> {
 pub(crate) fn parent_label((_, group): &(Agent, Group)) -> String {
     format!("Parent · {}", group.title)
 }
+
 pub(crate) fn fork_prompt(
     boundary: Option<&str>,
     mode: Option<&str>,
@@ -156,16 +157,11 @@ pub(super) fn resolve_template(
         input.task_kind,
         Some(TaskKind::Investigate | TaskKind::Verify)
     ) {
-        ["pi-light", "agy-light", "codex-light"]
+        ["pi-check", "pi-light", "agy-light"]
     } else if input.tier == Some(Tier::Light) {
         guidance::light_pool(quota)
     } else {
-        let remaining = |id: &str| guidance::weekly_remaining(quota, id);
-        if remaining("antigravity") >= remaining("codex") {
-            ["agy-standard", "codex-standard", "agy-standard"]
-        } else {
-            ["codex-standard", "agy-standard", "codex-standard"]
-        }
+        guidance::standard_pool(quota)
     };
     preferred
         .into_iter()
@@ -180,12 +176,32 @@ pub(crate) fn spawn_contract(quota: &QuotaSnapshot) -> String {
             .unwrap_or_else(|| "?".into())
     };
     let next = guidance::light_pool(quota)[0];
+    let next_std = guidance::standard_pool(quota)[0];
     let hint = guidance::routing_hint(quota, 0, 0);
     format!(
-        "micro: pi-light (1x, single-hop grep/watch) | light: codex-light (gpt-6.2-sol, ~3x) ⇄ agy-light (gemini-helium-medium, ~3x) [bounded edits/verify/reasoning investigate; live 7d remaining: Codex {}% vs AGY {}%; next light: {next}] | standard: agy-standard (gemini-helium-high, ~8x, multi-module) | heavy: codex-standard (gpt-6.3-astra, ~25x, heavy surgery — requires --tier-reason) | {hint}",
+        "micro: pi-light (1x, blind grep/watch) | pi-check (1x, read-only check/verify/synthesis) | light: codex-light (gpt-6.2-sol, ~3x) ⇄ agy-light (gemini-helium-medium, ~3x) [bounded edits/verify/reasoning investigate; live 7d remaining: Codex {}% vs AGY {}%; next light: {next}] | standard: agy-standard (gemini-helium-high, ~8x) ⇄ codex-sol-standard (gpt-6.2-sol, high, ~8x) [multi-module; next standard: {next_std}] | heavy: codex-standard (gpt-6.3-astra, ~25x, heavy surgery — requires --tier-reason) | {hint}",
         weekly("codex"),
         weekly("antigravity")
     )
+}
+
+fn resolve_input_template(db: &Store, input: &Spawn) -> Option<Template> {
+    if let Some(tid) = input.template_id {
+        return db.get_template(tid).ok().flatten();
+    }
+    let key = input.template.as_deref()?;
+    if let Ok(tid) = key.parse::<TemplateId>() {
+        return db.get_template(tid).ok().flatten();
+    }
+    db.find_template(key).ok().flatten()
+}
+
+fn is_read_only_spawn(input: &Spawn) -> bool {
+    !input.worktree
+        && input.branch.is_none()
+        && input.worktree_item.is_none()
+        && input.worktree_target.is_none()
+        && input.checkout_id.is_none()
 }
 
 pub(crate) fn validate_spawn_contract(db: &Store, input: &Spawn, quota: &QuotaSnapshot) -> Api<()> {
@@ -220,30 +236,38 @@ pub(crate) fn validate_spawn_contract(db: &Store, input: &Spawn, quota: &QuotaSn
         .tier_reason
         .as_deref()
         .is_some_and(|value| value.trim().chars().count() >= 12);
-    let codex_standard = input.template.as_deref() == Some("codex-standard")
-        || input.model.as_deref() == Some("gpt-6.3-astra");
+    let resolved = resolve_input_template(db, input);
+    let tpl_name = resolved
+        .as_ref()
+        .map(|tpl| tpl.name.as_str())
+        .or(input.template.as_deref());
+    let resolved_tier = resolved.as_ref().map(|tpl| tpl.tier);
+    let codex_standard =
+        tpl_name == Some("codex-standard") || input.model.as_deref() == Some("gpt-6.3-astra");
     if codex_standard && !reason_ok {
         return Err(bad_request(
-            "codex-standard requires --tier-reason with at least 12 trimmed characters explaining why 3x sol / 8x helium cannot handle it",
+            "codex-standard requires --tier-reason with at least 12 trimmed characters explaining why 3x sol / 8x helium or codex-sol-standard cannot handle it",
         ));
     }
-    let resolved_tier = input
-        .template
-        .as_deref()
-        .and_then(|name| db.find_template(name).ok().flatten())
-        .map(|template| template.tier);
-    let micro = input.template.as_deref() == Some("pi-light")
+    let is_pi_check = tpl_name == Some("pi-check");
+    let micro = matches!(tpl_name, Some("pi-light" | "pi-check"))
         || input.model.as_deref() == Some("deepseek-flash")
         || input.tier == Some(Tier::Micro)
         || resolved_tier == Some(Tier::Micro);
-    let light = input.tier == Some(Tier::Light)
-        || matches!(input.template.as_deref(), Some("codex-light" | "agy-light"))
-        || matches!(
+    let light_model_only = input.template_id.is_none()
+        && input.template.is_none()
+        && matches!(
             input.model.as_deref(),
             Some("gpt-6.2-sol" | "gemini-helium-medium")
-        )
+        );
+    let light = input.tier == Some(Tier::Light)
+        || matches!(tpl_name, Some("codex-light" | "agy-light"))
+        || light_model_only
         || resolved_tier == Some(Tier::Light);
+    let pi_check_verify =
+        is_pi_check && input.task_kind == Some(TaskKind::Verify) && is_read_only_spawn(input);
     if micro
+        && !pi_check_verify
         && matches!(
             input.task_kind,
             Some(TaskKind::Implement | TaskKind::Repair | TaskKind::Verify)
@@ -251,12 +275,12 @@ pub(crate) fn validate_spawn_contract(db: &Store, input: &Spawn, quota: &QuotaSn
         && !reason_ok
     {
         return Err(bad_request(
-            "micro pi-light is limited to single-hop grep/watch and status polling. Use ~3x codex-light (gpt-6.2-sol) or agy-light (gemini-helium-medium), or provide --tier-reason with at least 12 trimmed characters explaining the pure single-command poll",
+            "micro pi-light is limited to blind grep/watch and status polling (pi-check also allows read-only verify). Use ~3x codex-light (gpt-6.2-sol) or agy-light (gemini-helium-medium), or provide --tier-reason with at least 12 trimmed characters",
         ));
     }
     if input.task_kind == Some(TaskKind::Investigate) && !micro && !light && !reason_ok {
         return Err(bad_request(
-            "standard or heavy investigate requires --tier-reason with at least 12 trimmed characters. Prefer workshop scout (1x pi-light) or a light worker",
+            "standard or heavy investigate requires --tier-reason with at least 12 trimmed characters. Prefer workshop scout (1x pi-light), pi-check (1x read-only check/synthesis), or a light worker",
         ));
     }
     Ok(())
@@ -303,185 +327,4 @@ pub(crate) fn leader_template(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-    use crate::bridge::log::tests::test_app;
-
-    fn seed_tpl(db: &Store, name: &str, harness: HarnessKind, tier: Tier, model: &str) {
-        if db.find_template(name).unwrap().is_some() {
-            return;
-        }
-        db.create_template(&Template {
-            id: TemplateId::new(),
-            name: name.into(),
-            description: name.into(),
-            provider_id: None,
-            harness,
-            tier,
-            model: model.into(),
-            effort: Effort::Medium,
-            context: String::new(),
-            builtin: false,
-            created_at: Clock::now_utc(),
-            updated_at: Clock::now_utc(),
-        })
-        .unwrap();
-    }
-
-    pub(in crate::routes::agent) fn test_group(labels: Vec<&str>) -> Group {
-        let now = Clock::now_utc();
-        Group {
-            id: GroupId::new(),
-            parent_group_id: None,
-            title: "Route".into(),
-            goal: None,
-            scope: None,
-            bylaws_rev: 0,
-            labels: labels.into_iter().map(str::to_string).collect(),
-            leader_agent_id: None,
-            status: GroupStatus::Active,
-            sort_order: None,
-            retired_at: None,
-            retire_reason: None,
-            hint_muted: false,
-            hint_until_human: false,
-            hint_snoozed_until: None,
-            hint_interval_mins: None,
-            hint_consecutive: 0,
-            last_hint_at: None,
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    fn provider(id: &str, bucket_id: &str, window: &str, pct: f64) -> QuotaProvider {
-        QuotaProvider {
-            id: id.into(),
-            label: id.into(),
-            status: "ok".into(),
-            buckets: vec![QuotaBucket {
-                id: bucket_id.into(),
-                label: window.into(),
-                window: window.into(),
-                remaining_pct: pct,
-                used_pct: 100.0 - pct,
-                reset_at: None,
-                detail: None,
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn quota(codex_7d: f64, agy_7d: f64) -> QuotaSnapshot {
-        QuotaSnapshot {
-            providers: vec![
-                provider("codex", "c-7d", "7d", codex_7d),
-                provider("antigravity", "gemini-weekly", "weekly", agy_7d),
-            ],
-            refreshed_at: None,
-            refreshing: false,
-        }
-    }
-
-    fn spawn_input(tier: Option<Tier>, kind: Option<TaskKind>) -> Spawn {
-        Spawn {
-            template_id: None,
-            template: None,
-            provider_id: None,
-            provider: None,
-            name: "w".into(),
-            tags: Vec::new(),
-            harness: None,
-            tier,
-            model: None,
-            effort: None,
-            context: None,
-            cwd: None,
-            repo_root: None,
-            base_branch: None,
-            worktree: false,
-            branch: None,
-            worktree_item: None,
-            worktree_target: None,
-            item_id: None,
-            checkout_id: None,
-            task_kind: kind,
-            tier_reason: None,
-        }
-    }
-
-    #[test]
-    fn dual_pool_light_routing_balances_and_never_downgrades_standard() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = test_app(dir.path());
-        let db = app.db.blocking_lock();
-        seed_tpl(
-            &db,
-            "codex-light",
-            HarnessKind::Codex,
-            Tier::Light,
-            "gpt-6.2-sol",
-        );
-        seed_tpl(
-            &db,
-            "agy-light",
-            HarnessKind::Antigravity,
-            Tier::Light,
-            "gemini-helium-medium",
-        );
-        seed_tpl(
-            &db,
-            "codex-standard",
-            HarnessKind::Codex,
-            Tier::Standard,
-            "gpt-6.3-astra",
-        );
-        seed_tpl(
-            &db,
-            "agy-standard",
-            HarnessKind::Antigravity,
-            Tier::Standard,
-            "gemini-helium-high",
-        );
-        let plain = test_group(vec![]);
-        let canary = test_group(vec!["routing:light-canary"]);
-        let core = test_group(vec!["routing:light-canary", "core-business"]);
-
-        let light = spawn_input(Some(Tier::Light), Some(TaskKind::Implement));
-        assert_eq!(
-            resolve_template(&db, &plain, &light, &quota(50.0, 50.0)).as_deref(),
-            Some("codex-light")
-        );
-        assert_eq!(
-            resolve_template(&db, &plain, &light, &quota(60.0, 40.0)).as_deref(),
-            Some("codex-light")
-        );
-        assert_eq!(
-            resolve_template(&db, &plain, &light, &quota(30.0, 70.0)).as_deref(),
-            Some("agy-light")
-        );
-
-        let impl_auto = spawn_input(None, Some(TaskKind::Implement));
-        assert_eq!(
-            resolve_template(&db, &canary, &impl_auto, &quota(30.0, 70.0)).as_deref(),
-            Some("agy-standard")
-        );
-        assert_eq!(
-            resolve_template(&db, &canary, &impl_auto, &quota(70.0, 30.0)).as_deref(),
-            Some("codex-standard")
-        );
-        assert_eq!(
-            resolve_template(&db, &core, &impl_auto, &quota(70.0, 30.0)).as_deref(),
-            Some("codex-standard")
-        );
-        let explicit_std = spawn_input(Some(Tier::Standard), Some(TaskKind::Implement));
-        assert_eq!(
-            resolve_template(&db, &canary, &explicit_std, &quota(70.0, 30.0)).as_deref(),
-            Some("codex-standard")
-        );
-
-        let mut with_harness = spawn_input(Some(Tier::Light), Some(TaskKind::Implement));
-        with_harness.harness = Some(HarnessKind::Codex);
-        assert!(resolve_template(&db, &plain, &with_harness, &quota(70.0, 30.0)).is_none());
-    }
-}
+pub(super) mod tests;
