@@ -6,6 +6,8 @@ import Testing
 struct TelemetryBreakdownTests {
     @Test func p119BFallbackQuotaWeights() {
         #expect(TelemetryMath.fallbackQuotaWeight("pi-check") == 1.0)
+        #expect(TelemetryMath.fallbackQuotaWeight("lathe-gemini-light") == 3.0)
+        #expect(TelemetryMath.fallbackQuotaWeight("lathe-gemini-standard") == 8.0)
         #expect(TelemetryMath.fallbackQuotaWeight("codex-sol-standard") == 8.0)
         #expect(TelemetryMath.fallbackQuotaWeight("gpt-6.2-sol:standard") == 8.0)
         #expect(TelemetryMath.fallbackQuotaWeight("codex-light") == 3.0)

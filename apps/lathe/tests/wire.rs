@@ -249,7 +249,7 @@ async fn chat_dialect_streams_reasoning_tools_and_usage() {
         })
         .unwrap();
     assert!(last_usage.cached <= last_usage.input);
-    assert_eq!(last_usage.output, 30);
+    assert_eq!(last_usage.output, 10);
 
     let captured = state.lock().unwrap();
     assert_eq!(captured.calls, 2);
@@ -298,9 +298,9 @@ async fn responses_dialect_streams_reasoning_tools_and_usage() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(usage.input, 200);
-    assert_eq!(usage.cached, 110);
-    assert_eq!(usage.output, 23);
+    assert_eq!(usage.input, 120);
+    assert_eq!(usage.cached, 80);
+    assert_eq!(usage.output, 8);
     assert!(usage.cached <= usage.input);
     let captured = state.lock().unwrap();
     assert_eq!(captured.calls, 2);
@@ -340,9 +340,9 @@ async fn anthropic_dialect_sets_cache_control_and_normalizes_usage() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(usage.input, 200);
-    assert_eq!(usage.cached, 140);
-    assert_eq!(usage.output, 37);
+    assert_eq!(usage.input, 100);
+    assert_eq!(usage.cached, 90);
+    assert_eq!(usage.output, 12);
     assert!(usage.cached <= usage.input);
 
     let captured = state.lock().unwrap();

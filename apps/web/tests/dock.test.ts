@@ -40,13 +40,13 @@ it("filters Antigravity Claude/3p quota buckets and shows only active 3-track po
     { id: "codex-primary", label: "Codex · 7d", window: "7d", remaining_pct: 8, used_pct: 92 },
     { id: "codex-secondary", label: "Codex · 5h", window: "5h", remaining_pct: 4, used_pct: 96 },
   ];
-  const pi = [{ id: "pi-weekly", label: "Pi · Weekly", window: "weekly", remaining_pct: 52, used_pct: 48 }];
+  const pi = [{ id: "pi-weekly", label: "Lathe · Weekly", window: "weekly", remaining_pct: 52, used_pct: 48 }];
   const live: Quotasnapshot = {
     refreshing: false,
     providers: [
       { id: "antigravity", label: "Antigravity", status: "ok", updated_at: "2026-12-19T06:00:00Z", buckets: agy },
       { id: "codex", label: "Codex", status: "ok", updated_at: "2026-12-19T06:00:00Z", buckets: codex },
-      { id: "pi", label: "Pi", status: "ok", updated_at: "2026-12-19T06:00:00Z", buckets: pi },
+      { id: "pi", label: "Lathe", status: "ok", updated_at: "2026-12-19T06:00:00Z", buckets: pi },
     ],
   };
   expect([agy[0], agy[2], agy[3], agy[4]].map((row) => h.visiblebucket(live.providers[0], row))).toEqual([
@@ -58,11 +58,11 @@ it("filters Antigravity Claude/3p quota buckets and shows only active 3-track po
   expect(h.filterquota(live).providers[0].buckets.map((row) => row.id)).toEqual(["gemini-weekly", "gemini-5h"]);
 
   const picked = h.pills(live);
-  expect(picked.map((row) => row.label + " " + row.pct + "%")).toEqual(["Gemini 5%", "Codex 8%", "Pi 52%"]);
+  expect(picked.map((row) => row.label + " " + row.pct + "%")).toEqual(["Gemini 5%", "Codex 8%", "Lathe 52%"]);
   expect(picked.map((row) => row.aria)).toEqual([
     "Gemini weekly 5% · 5h 87%",
     "Codex weekly 8% · 5h 4%",
-    "Pi weekly 52%",
+    "Lathe weekly 52%",
   ]);
   expect(picked.map((row) => row.icon)).toEqual(["gemini", "codex", "pi"]);
   expect(picked[0].tone).toBe("danger");

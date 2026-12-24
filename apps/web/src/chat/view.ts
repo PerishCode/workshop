@@ -3,7 +3,10 @@ import { isleader } from "../lib/format";
 import { querygroups } from "../lib/query";
 
 export function options(...values: string[]) {
-  return values.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1).replace("_", " ") }));
+  return values.map((value) => ({
+    value,
+    label: value === "pi" ? "Lathe" : value[0].toUpperCase() + value.slice(1).replace("_", " "),
+  }));
 }
 
 export function filter(data: Snapshot, query = "") {

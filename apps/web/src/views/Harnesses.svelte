@@ -11,7 +11,7 @@ let {
   busy?: boolean;
   reprobe: () => void;
 } = $props();
-import { harnessicon } from "../lib/format";
+import { harnessicon, harnesslabel } from "../lib/format";
 telemetryscope({ surface: "harnesses", group_id: null });
 </script>
 
@@ -54,7 +54,7 @@ telemetryscope({ surface: "harnesses", group_id: null });
     <Line flow="fold" justify="space-between" gap="0.5rem">
       <Line gap="0.5rem">
         <Icon name={harnessicon(row.kind)} size={18} />
-        <Text kind="heading" as="span">{row.kind}</Text>
+        <Text kind="heading" as="span">{harnesslabel(row.kind)}</Text>
       </Line>
       <Tag tone={row.available ? "ok" : "danger"} dot>{row.available ? "Available" : "Missing"}</Tag>
     </Line>

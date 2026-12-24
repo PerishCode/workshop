@@ -105,7 +105,7 @@ public struct UsageBarCardView: View {
 
     private var headerRow: some View {
         HStack(spacing: WorkshopTokens.Spacing.sm) {
-            CompactBadge(item.harness, tone: .neutral, monospaced: true)
+            CompactBadge(harnessLabel, tone: .neutral, monospaced: true)
             Text(item.model)
                 .font(WorkshopTokens.Typography.bodyMedium)
                 .foregroundStyle(WorkshopTokens.Surface.textPrimary)
@@ -246,6 +246,10 @@ public struct UsageBarCardView: View {
     }
 
     private var tooltipText: String {
-        "\(item.harness):\(item.model) — Uncached \(item.uncachedLabel), Output \(item.outputLabel), Cached \(item.cachedLabel), Cache hit \(item.cacheHitLabel), Turns \(item.turns)"
+        "\(harnessLabel):\(item.model) — Uncached \(item.uncachedLabel), Output \(item.outputLabel), Cached \(item.cachedLabel), Cache hit \(item.cacheHitLabel), Turns \(item.turns)"
+    }
+
+    private var harnessLabel: String {
+        item.harness.lowercased() == "pi" ? "Lathe" : item.harness
     }
 }

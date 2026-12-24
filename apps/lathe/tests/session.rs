@@ -85,6 +85,7 @@ fn split_index_preserves_tool_use_and_result_pairing() {
                 id: "c1".into(),
                 name: "read_files".into(),
                 arguments: json!({ "path": "a.rs" }),
+                extra_content: None,
             }],
         )),
         Entry::new(Message::tool(ToolResult {
@@ -98,6 +99,23 @@ fn split_index_preserves_tool_use_and_result_pairing() {
     let split = compact::split_index(&entries, 2);
     assert_eq!(split, 1);
     assert_eq!(entries[split].message.tool_calls[0].id, "c1");
+}
+
+#[test]
+fn tool_call_extra_content_round_trips() {
+    let message = Message::assistant(
+        String::new(),
+        Some("thinking".into()),
+        vec![ToolCall {
+            id: "c1".into(),
+            name: "bash".into(),
+            arguments: json!({"command":"pwd"}),
+            extra_content: Some(json!({"google": {"thought_signature": "sig"}})),
+        }],
+    );
+    let encoded = serde_json::to_string(&message).unwrap();
+    let decoded: Message = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, message);
 }
 
 #[test]

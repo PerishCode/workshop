@@ -494,6 +494,6 @@ it("maps quota weights and converts usage totals", () => {
   for (const [input, expected] of cases) expect(quotaweight(input)).toBe(expected);
   expect([quotavalue(200, 25), quotavalue(-5, 8)]).toEqual([5000, 0]);
   expect([formatcost(1500, "tokens"), formatcost(1500, "quota")]).toEqual(["1.5K", "1.5Ku"]);
-  expect(quotalegend).toContain("1x micro (pi-light/pi-check)");
+  expect(quotalegend).toContain("1x micro (Lathe light/check)");
   expect(Telemetry).toBeTruthy();
 });

@@ -56,7 +56,18 @@ fn pi_bin(exe: Option<&PathBuf>) -> PathBuf {
     {
         return local;
     }
-    "lathe".into()
+    if command_exists("lathe") {
+        "lathe".into()
+    } else {
+        "pi".into()
+    }
+}
+
+fn command_exists(name: &str) -> bool {
+    let Some(path) = env::var_os("PATH") else {
+        return false;
+    };
+    env::split_paths(&path).any(|dir| dir.join(name).is_file())
 }
 fn parse_inbox_timeout() -> Duration {
     if let Some(ms) = env::var("WORKSHOP_INBOX_TIMEOUT_MS")

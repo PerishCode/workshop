@@ -3,7 +3,7 @@ import { untrack } from "svelte";
 import { Modal, Form, Field, Pick, Grid, Line, Button, Note, Text } from "@workshop/components";
 import type { Agent, Effort, Harness, Harnessinfo, Template, Tier } from "@workshop/client";
 import { options, type Store } from "../store";
-import { defaultmodel, harnessmodels, modelerror } from "../format";
+import { defaultmodel, harnesslabel, harnessmodels, modelerror } from "../format";
 
 let {
   store,
@@ -32,7 +32,10 @@ let live = $derived(!!agent.active_lease);
 let selected = $derived(templates.find((row) => row.id === templateid));
 let presets = $derived([
   { value: "", label: "Keep current / Custom" },
-  ...templates.map((row) => ({ value: row.id, label: row.name + " · " + row.harness + " / " + row.model })),
+  ...templates.map((row) => ({
+    value: row.id,
+    label: row.name + " · " + harnesslabel(row.harness) + " / " + row.model,
+  })),
 ]);
 let providers = $derived(store.data.providers.filter((row) => row.harness === harness));
 let catalog = $derived(harnesses.length ? harnesses : (store.data.harnesses ?? []));

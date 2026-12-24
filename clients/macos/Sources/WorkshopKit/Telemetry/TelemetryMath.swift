@@ -1,7 +1,7 @@
 import Foundation
 
 public enum TelemetryMath {
-    public static let quotaLegend = "1x micro (pi-light/pi-check) · 3x light · 8x standard (agy/sol) · 25x heavy"
+    public static let quotaLegend = "1x micro (Lathe light/check) · 3x light · 8x standard (agy/sol) · 25x heavy"
     private static let coordinationRoles: Set<String> = [
         "root_leader", "root", "secretary", "deputy", "group_leader", "leader", "coordinator",
     ]
@@ -18,7 +18,13 @@ public enum TelemetryMath {
     }
     public static func fallbackQuotaWeight(_ key: String) -> Double {
         let lower = key.lowercased()
-        if lower.contains("pi-check") { return 1.0 }
+        if lower.contains("lathe-gemini-standard") { return 8.0 }
+        if lower.contains("lathe-gemini-light") { return 3.0 }
+        if lower.contains("pi-check") || lower.contains("pi-light") || lower.contains("lathe-check")
+            || lower.contains("lathe-light")
+        {
+            return 1.0
+        }
         if lower.contains("codex-sol-standard") || lower.contains("gpt-6.2-sol") && lower.contains("standard") {
             return 8.0
         }

@@ -24,10 +24,12 @@ pub fn request(client: &Client, req: &WireRequest<'_>) -> RequestBuilder {
     if let Some(effort) = req.effort {
         body["reasoning"] = json!({ "effort": effort.slug() });
     }
-    client
-        .post(url)
-        .bearer_auth(&req.provider.api_key)
-        .json(&body)
+    let mut request = client.post(url).bearer_auth(&req.provider.api_key);
+    if let Some(session) = req.session_id.filter(|value| !value.is_empty()) {
+        request = request.header("x-session-id", session);
+        body["prompt_cache_key"] = json!(session);
+    }
+    request.json(&body)
 }
 
 fn encode_tools(tools: &[ToolSpec]) -> Value {
@@ -274,6 +276,7 @@ fn build_call(key: &str, entry: &PendingCall) -> ToolCall {
         id,
         name: entry.name.clone(),
         arguments,
+        extra_content: None,
     }
 }
 
@@ -302,5 +305,40 @@ fn failed_error(payload: &Value) -> HarnessError {
     HarnessError::Transient {
         status: None,
         message: msg.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{ProviderConfig, WireApi};
+
+    #[test]
+    fn session_affinity_sets_header_and_cache_key() {
+        let provider = ProviderConfig {
+            base_url: "https://example.test/v1".into(),
+            wire_api: WireApi::Responses,
+            api_key: "key".into(),
+        };
+        let messages = [Message::user("hello")];
+        let request = request(
+            &Client::new(),
+            &WireRequest {
+                provider: &provider,
+                model: "model",
+                system: "",
+                tools: &[],
+                messages: &messages,
+                max_tokens: 32,
+                effort: None,
+                session_id: Some("session-1"),
+            },
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.headers()["x-session-id"], "session-1");
+        let body: Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["prompt_cache_key"], "session-1");
     }
 }

@@ -10,7 +10,7 @@ import {
   type Costmode,
 } from "../../dashboard/quota";
 import { billable, effectiveweight, exactquota, quotaunits, share } from "../../dashboard/telemetry";
-import { duration, percent, tokens } from "../../lib/format";
+import { displaylabel, duration, percent, tokens } from "../../lib/format";
 import { metricvalue, type Metricmode } from "../../dashboard/telemetry";
 
 function metricname(metric: Metricmode): string {
@@ -102,7 +102,7 @@ function modelmeta(rows: Bucket[], mode: Costmode): string[] {
     const sep = row.key.indexOf(":");
     const harness = sep > 0 ? `${row.key.slice(0, sep)} · ` : "";
     const weight = mode === "quota" ? `${weighttag(bucketweight(row))} · ` : "";
-    return `${weight}${harness}${row.turns} turns · ${duration(row.duration_ms)}`;
+    return `${weight}${displaylabel(harness)}${row.turns} turns · ${duration(row.duration_ms)}`;
   });
 }
 
@@ -139,7 +139,7 @@ export function spendoption(
   const meta = modelmeta(rows, mode);
   if (metric === "quota" || metric === "turns" || metric === "raw") {
     return baroption({
-      categories: rows.map((row) => row.label),
+      categories: rows.map((row) => displaylabel(row.label)),
       horizontal: true,
       stacked: false,
       unit: metric === "quota" || metric === "turns" ? "count" : "tokens",
@@ -150,7 +150,7 @@ export function spendoption(
   const usages = rows.map((row) => (mode === "quota" ? weightedusage(row.usage, bucketweight(row)) : row.usage));
   const details = tooltipmeta(dash, rows);
   return baroption({
-    categories: rows.map((row) => row.label),
+    categories: rows.map((row) => displaylabel(row.label)),
     horizontal: true,
     stacked: true,
     unit: mode === "quota" ? "count" : "tokens",
@@ -187,7 +187,7 @@ export function groupoption(dash: Dashboard, mode: Costmode = "tokens"): Option 
   });
   const usages = rows.map((row) => (mode === "quota" ? weightedparts(row) : row.usage));
   return baroption({
-    categories: rows.map((row) => row.label),
+    categories: rows.map((row) => displaylabel(row.label)),
     horizontal: true,
     stacked: true,
     unit: mode === "quota" ? "count" : "tokens",
@@ -246,7 +246,7 @@ export function reliabilityoption(dash: Dashboard): Option {
     return `${done}/${ended} completed · ${tokens(row.usage.total)} tok`;
   });
   return baroption({
-    categories: rows.map((row) => row.label),
+    categories: rows.map((row) => displaylabel(row.label)),
     horizontal: true,
     stacked: false,
     unit: "percent",
@@ -295,5 +295,5 @@ export function reliabilitytone(dash: Dashboard): Tone {
 export function harnesssummary(dash: Dashboard): string {
   const rows = dash.usage.by_harness;
   if (!rows.length) return "No harness runs yet";
-  return rows.map((row) => `${row.label} ${percent(row.success_rate ?? 0)}`).join(" · ");
+  return rows.map((row) => `${displaylabel(row.label)} ${percent(row.success_rate ?? 0)}`).join(" · ");
 }

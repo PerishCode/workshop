@@ -80,6 +80,7 @@ async fn retries_429_and_503_then_succeeds() {
         messages: &messages,
         max_tokens: 128,
         effort: None,
+        session_id: None,
     };
     let mut retries = Vec::new();
     let reply = retry::stream_with_retry(
@@ -136,6 +137,7 @@ async fn fails_fast_on_401_and_400() {
         messages: &messages,
         max_tokens: 128,
         effort: None,
+        session_id: None,
     };
     let err1 = retry::stream_with_retry(
         &client,
@@ -189,6 +191,7 @@ async fn cancel_aborts_in_flight_stream_immediately() {
         messages: &messages,
         max_tokens: 128,
         effort: None,
+        session_id: None,
     };
     let cancel = Cancel::new();
     let trigger = cancel.clone();

@@ -121,6 +121,7 @@ pub struct WireRequest<'a> {
     pub messages: &'a [Message],
     pub max_tokens: u32,
     pub effort: Option<Effort>,
+    pub session_id: Option<&'a str>,
 }
 
 pub async fn stream_once(

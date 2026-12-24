@@ -14,6 +14,7 @@ import type {
   Taskphase,
 } from "@workshop/client";
 import type { Provenance, Sign } from "@workshop/components";
+import { displaylabel } from "../lib/format";
 import type { Tone } from "../lib/format";
 
 export interface Pill {
@@ -139,8 +140,8 @@ function source(provider: Quotaprovider) {
   const id = provider.id.trim().toLowerCase();
   if (id === "antigravity" || id === "agy") return "Gemini";
   if (id === "codex") return "Codex";
-  if (id === "pi") return "Pi";
-  return provider.label.trim() || id;
+  if (id === "pi") return "Lathe";
+  return displaylabel(provider.label.trim() || id);
 }
 
 export function range(window: string) {
@@ -151,7 +152,7 @@ export function range(window: string) {
 
 function pool(provider: Quotaprovider, bucket: Quotabucket) {
   const raw = bucket.label.split("·")[0].trim().toLowerCase();
-  const stripped = raw.replace(/^(antigravity|agy|gemini|codex|pi)\s*/i, "").trim();
+  const stripped = raw.replace(/^(antigravity|agy|gemini|codex|lathe|pi)\s*/i, "").trim();
   if (!stripped || windowlike.test(stripped) || stripped === bucket.window.trim().toLowerCase()) return "";
   return stripped;
 }

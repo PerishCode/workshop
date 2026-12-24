@@ -199,12 +199,14 @@ impl Engine {
         events: &mpsc::UnboundedSender<HarnessEvent>,
     ) -> Result<(), HarnessError> {
         let _ = events.send(HarnessEvent::CompactStarted { manual });
+        let session_id = self.session_id();
         let outcome = compact::compact_with_model(
             &self.client,
             &self.config,
             &self.history,
             instructions,
             manual,
+            &session_id,
             cancel,
         )
         .await;
@@ -300,6 +302,7 @@ impl Engine {
     ) -> Result<crate::types::TurnReply, HarnessError> {
         let msgs = self.messages();
         let layout = prompt::build(self.registry.specs(), &self.config.system_prompt, &msgs);
+        let session_id = self.session_id();
         let req = WireRequest {
             provider: &self.config.provider,
             model: &self.config.model,
@@ -308,6 +311,7 @@ impl Engine {
             messages: layout.history,
             max_tokens: self.config.max_output_tokens,
             effort: self.config.effort,
+            session_id: Some(&session_id),
         };
         retry::stream_with_retry(
             &self.client,
@@ -368,11 +372,9 @@ impl Engine {
         let step_ctx = if step.context_used > 0 {
             step.context_used
         } else {
-            step.input
+            step.input.saturating_add(step.output)
         };
-        if step_ctx > 0 {
-            self.reported_context = step_ctx;
-        }
+        self.reported_context = step_ctx;
         cumulative.input = cumulative.input.saturating_add(step.input);
         cumulative.cached = cumulative
             .cached
@@ -385,7 +387,15 @@ impl Engine {
             .max(cumulative.input.saturating_add(cumulative.output));
         cumulative.context_used = self.reported_context;
         cumulative.context_limit = self.config.context_limit;
-        let _ = events.send(HarnessEvent::Usage(cumulative.clone()));
+        let delta = TokenUsage {
+            input: step.input,
+            output: step.output,
+            cached: step.cached.min(step.input),
+            total: step.total.max(step.input.saturating_add(step.output)),
+            context_used: self.reported_context,
+            context_limit: self.config.context_limit,
+        };
+        let _ = events.send(HarnessEvent::Usage(delta));
     }
 }
 
@@ -412,3 +422,7 @@ fn clip(raw: &str, max: usize) -> String {
     let prefix: String = trimmed.chars().take(max).collect();
     format!("{prefix}…")
 }
+
+#[cfg(test)]
+#[path = "test.rs"]
+mod tests;

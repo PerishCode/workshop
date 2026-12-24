@@ -22,18 +22,41 @@ pub async fn refresh(State(app): State<App>, _mode: Mode) -> Api {
 }
 
 pub async fn harnesses(State(app): State<App>, _mode: Mode) -> Api {
-    let counts = {
+    let (counts, providers) = {
         let db = app.db.lock().await;
         let mut map: HashMap<HarnessKind, usize> = HashMap::new();
+        let mut active_by_provider: HashMap<ProviderId, usize> = HashMap::new();
         for agent in db.all_agents()? {
-            if agent.active_lease.is_some() {
-                *map.entry(agent.harness).or_default() += 1;
+            if agent.active_lease.is_none() {
+                continue;
             }
+            *map.entry(agent.harness).or_default() += 1;
+            let Some(provider) = agent.provider_id else {
+                continue;
+            };
+            *active_by_provider.entry(provider).or_default() += 1;
         }
-        map
+        let providers = db
+            .list_providers()?
+            .into_iter()
+            .map(|provider| {
+                let active = active_by_provider.get(&provider.id).copied().unwrap_or(0);
+                provider_summary(provider, active)
+            })
+            .collect::<Vec<_>>();
+        (map, providers)
     };
     let list = app.bridge.probe_harnesses(counts).await;
-    Ok(Json(json!({"harnesses": list})))
+    Ok(Json(json!({"harnesses": list, "providers": providers})))
+}
+
+fn provider_summary(provider: Provider, active_agents: usize) -> Value {
+    json!({
+        "id": provider.id,
+        "name": provider.name,
+        "harness": provider.harness,
+        "active_agents": active_agents,
+    })
 }
 
 pub async fn dashboard(State(app): State<App>, mode: Mode, Query(q): Query<Filter>) -> Api {
@@ -312,5 +335,23 @@ mod tests {
         let (st, ui) = get_json(app, "/api/v1/telemetry", None).await;
         assert_eq!(st, StatusCode::OK);
         assert!(ui.get("events").is_some());
+    }
+
+    #[test]
+    fn lathe_provider_summary_preserves_kind_and_active_count() {
+        let provider = Provider {
+            id: ProviderId::new(),
+            name: "Local Lathe".into(),
+            harness: HarnessKind::Pi,
+            base_url: "https://example.test".into(),
+            wire_api: WireApi::Chat,
+            has_api_key: false,
+            api_key_hint: String::new(),
+            created_at: Clock::now_utc(),
+            updated_at: Clock::now_utc(),
+        };
+        let summary = provider_summary(provider, 3);
+        assert_eq!(summary["harness"], "pi");
+        assert_eq!(summary["active_agents"], 3);
     }
 }

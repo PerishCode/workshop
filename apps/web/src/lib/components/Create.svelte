@@ -4,7 +4,7 @@ import { Modal, Form, Field, Pick, Button, Grid, Note, Line, Text } from "@works
 import type { Agent, Effort, Group, Harness, Harnessinfo, Tier } from "@workshop/client";
 import { options, type Store } from "../store";
 import { blankproject, loadproject } from "../project";
-import { defaultmodel, harnessmodels, modelerror, parsetags } from "../format";
+import { defaultmodel, harnesslabel, harnessmodels, modelerror, parsetags } from "../format";
 import { at } from "../fixture";
 
 let {
@@ -66,7 +66,10 @@ let checkoutoptions = $derived([
 ]);
 let templates = $derived([
   { value: "", label: creating ? "Default built-in template" : "Custom (no template)" },
-  ...store.data.templates.map((row) => ({ value: row.id, label: row.name + " · " + row.harness + " / " + row.model })),
+  ...store.data.templates.map((row) => ({
+    value: row.id,
+    label: row.name + " · " + harnesslabel(row.harness) + " / " + row.model,
+  })),
 ]);
 let providers = $derived(store.data.providers.filter((row) => row.harness === harness));
 let catalog = $derived(harnesses.length ? harnesses : (store.data.harnesses ?? []));

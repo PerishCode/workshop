@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Button, Card, Grid, Line, Meter, Rule, Stack, Tag, Text } from "@workshop/components";
 import type { Dashboard, Tieralert } from "@workshop/client";
-import { duration, percent, tokens } from "../../lib/format";
+import { displaylabel, duration, percent, tokens } from "../../lib/format";
 import { buildmix, type Lanerow, type Lightcompare, type Providerrow, type Tierrow } from "./sub/trackmix";
 
 let {
@@ -41,7 +41,7 @@ function tierlabel(row: Tierrow) {
 
 function providerlabel(row: Providerrow) {
   const rate = row.rate === null ? "— first-pass" : percent(row.rate) + " first-pass";
-  return row.label + " · " + row.turns + " turns · " + row.settled + " settled (" + rate + ")";
+  return displaylabel(row.label) + " · " + row.turns + " turns · " + row.settled + " settled (" + rate + ")";
 }
 
 function ratetone(row: Tierrow) {

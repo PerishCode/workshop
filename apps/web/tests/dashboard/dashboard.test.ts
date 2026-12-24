@@ -102,31 +102,31 @@ it("renders providers section and bound template provider tags", () => {
   }
 });
 
-it("renders Pi provider and template bindings", () => {
+it("renders Lathe provider and template bindings", () => {
   const store = new Store();
   const data = store.data;
   const provider = {
     ...data.providers[0],
     id: "prv-pi",
-    name: "Pi Endpoint",
+    name: "Lathe Endpoint",
     harness: "pi" as const,
     wire_api: "anthropic" as const,
   };
   const bound = {
     ...data.templates[3],
     id: "tpl-pi-bound",
-    name: "pi-bound",
+    name: "lathe-bound",
     harness: "pi" as const,
     provider_id: provider.id,
   };
-  const unbound = { ...bound, id: "tpl-pi-unbound", name: "pi-unbound", provider_id: null };
+  const unbound = { ...bound, id: "tpl-pi-unbound", name: "lathe-unbound", provider_id: null };
   const body = render(Templates, {
     props: {
       store,
       data: { ...data, providers: [...data.providers, provider], templates: [...data.templates, bound, unbound] },
     },
   }).body;
-  for (const label of ["Pi Endpoint", "pi", "anthropic", "pi-bound", "Pi Endpoint", "pi-unbound", "Default (pi)"]) {
+  for (const label of ["Lathe Endpoint", "Lathe", "anthropic", "lathe-bound", "lathe-unbound", "Default (lathe)"]) {
     expect(body).toContain(label);
   }
 });

@@ -176,6 +176,7 @@ pub async fn compact_with_model(
     entries: &[Entry],
     custom_instructions: &str,
     manual: bool,
+    session_id: &str,
     cancel: &Cancel,
 ) -> Result<Option<(Compaction, Vec<Entry>)>, HarnessError> {
     let keep = if manual { 2 } else { KEEP_RECENT };
@@ -205,6 +206,7 @@ pub async fn compact_with_model(
         messages: &messages,
         max_tokens: config.max_output_tokens.min(4096).max(512),
         effort: None,
+        session_id: Some(session_id),
     };
     let reply = retry::stream_with_retry(
         client,

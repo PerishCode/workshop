@@ -423,10 +423,10 @@ it.each(["ws", "sse"] as const)("reconnects %s with backoff and resumes once per
   vi.runAllTimers();
   expect(channels).toHaveLength(3);
 });
-it("accepts Pi providers across supported wire APIs", () => {
+it("accepts Lathe providers across supported wire APIs", () => {
   const providers: Provider[] = (["chat", "responses", "anthropic"] as Wireapi[]).map((wireapi) => ({
     id: "prv-" + wireapi,
-    name: "Pi " + wireapi,
+    name: "Lathe " + wireapi,
     harness: "pi",
     base_url: "https://api.example.com",
     "wire_api": wireapi,

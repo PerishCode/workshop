@@ -158,8 +158,14 @@ fn probe_one(kind: HarnessKind, binary: &Path, active_agents: usize) -> HarnessS
         models.insert(0, model.clone());
     }
     let (profile_path, env) = workshop_runtime::profile::redacted(kind);
+    let label = match kind {
+        HarnessKind::Codex => "Codex",
+        HarnessKind::Antigravity => "Antigravity",
+        HarnessKind::Pi => "Lathe",
+    };
     HarnessStatus {
         kind,
+        label: label.into(),
         binary: binary.to_string_lossy().to_string(),
         available,
         version,
@@ -458,6 +464,12 @@ fn stub_harnesses(codex_active: usize, agy_active: usize, pi_active: usize) -> V
         let (profile_path, env) = workshop_runtime::profile::redacted(kind);
         HarnessStatus {
             kind,
+            label: match kind {
+                HarnessKind::Codex => "Codex",
+                HarnessKind::Antigravity => "Antigravity",
+                HarnessKind::Pi => "Lathe",
+            }
+            .into(),
             binary: binary.into(),
             available: true,
             version: Some("stub".into()),

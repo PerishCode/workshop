@@ -164,6 +164,8 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,7 +380,7 @@ pub fn normalize_usage(raw_input: u64, cached: u64, output: u64, raw_total: u64)
         output,
         cached: clamped_cached,
         total,
-        context_used: input,
+        context_used: input.saturating_add(output),
         context_limit: 0,
     }
 }

@@ -40,11 +40,14 @@ pub fn request(client: &Client, req: &WireRequest<'_>) -> RequestBuilder {
             body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
         }
     }
-    client
+    let mut request = client
         .post(url)
         .header("x-api-key", &req.provider.api_key)
-        .header("anthropic-version", VERSION)
-        .json(&body)
+        .header("anthropic-version", VERSION);
+    if let Some(session) = req.session_id.filter(|value| !value.is_empty()) {
+        request = request.header("x-session-id", session);
+    }
+    request.json(&body)
 }
 
 fn encode_tools(tools: &[ToolSpec]) -> Value {
@@ -310,6 +313,39 @@ fn finalize_block(idx: usize, block: Block) -> ToolCall {
         id,
         name: block.name,
         arguments,
+        extra_content: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::WireApi;
+
+    #[test]
+    fn session_affinity_sets_header() {
+        let provider = crate::types::ProviderConfig {
+            base_url: "https://example.test".into(),
+            wire_api: WireApi::Anthropic,
+            api_key: "key".into(),
+        };
+        let messages = [Message::user("hello")];
+        let request = request(
+            &Client::new(),
+            &WireRequest {
+                provider: &provider,
+                model: "model",
+                system: "",
+                tools: &[],
+                messages: &messages,
+                max_tokens: 32,
+                effort: None,
+                session_id: Some("session-1"),
+            },
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.headers()["x-session-id"], "session-1");
     }
 }
 

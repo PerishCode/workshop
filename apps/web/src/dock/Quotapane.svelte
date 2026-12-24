@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Button, Card, Icon, Line, Meter, Rule, Stack, Tag, Text } from "@workshop/components";
 import type { Provider, Providerprobe, Quotabucket, Quotaprovider, Quotasnapshot } from "@workshop/client";
-import { clock } from "../lib/format";
+import { clock, displaylabel } from "../lib/format";
 import {
   bucketlabel,
   failedprobe,
@@ -100,7 +100,7 @@ function externalmark(item: Provider, result?: Providerprobe) {
     <Line flow="fold" justify="space-between" gap="0.4rem">
       <Line gap="0.35rem">
         <Icon name={providericon(provider)} size={15} />
-        <Text kind="heading" as="span">{provider.label}</Text>
+        <Text kind="heading" as="span">{displaylabel(provider.label)}</Text>
       </Line>
       {@render badges(provider)}
     </Line>
@@ -146,7 +146,7 @@ function externalmark(item: Provider, result?: Providerprobe) {
     <Line flow="fold" justify="space-between" gap="0.4rem">
       <Line flow="fold" gap="0.35rem">
         <Icon name={item.harness === "pi" ? "pi" : "codex"} size={14} />
-        <Text kind="heading" as="span">{item.name}</Text>
+        <Text kind="heading" as="span">{displaylabel(item.name)}</Text>
         <Tag tone="accent">{item.wire_api}</Tag>
       </Line>
       {@render testbtn(item)}

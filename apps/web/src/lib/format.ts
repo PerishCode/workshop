@@ -325,6 +325,18 @@ export function harnessicon(harness: Harness) {
   return harness === "codex" ? "codex" : harness === "pi" ? "pi" : "agy";
 }
 
+export function harnesslabel(harness: string) {
+  return harness.trim().toLowerCase() === "pi" ? "Lathe" : harness;
+}
+
+export function displaylabel(value: string) {
+  return value.replace(/\bpi\b/gi, (match) => {
+    if (match === "PI") return "LATHE";
+    if (match === "Pi") return "Lathe";
+    return "lathe";
+  });
+}
+
 export function tagtone(tag: string): Tone {
   const key = tag.trim().toLowerCase();
   if (key === "system:leader") return "accent";

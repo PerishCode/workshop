@@ -15,6 +15,7 @@ import {
   active as running,
   groupretired,
   harnessicon,
+  harnesslabel,
   isleader,
   liveness,
   pulse,
@@ -67,7 +68,7 @@ function agentnode(
   const signal = (known ? tagsign(known) : null) ?? (lead ? "leader" : "worker");
   const meta = tags.find((tag) => !tagsign(tag));
   const info = lead && !retired ? liveness(row, item, undefined, globalmins) : undefined;
-  const detail = [item.name, lead ? "leader" : "worker", item.harness, item.turn_state, ...tags]
+  const detail = [item.name, lead ? "leader" : "worker", harnesslabel(item.harness), item.turn_state, ...tags]
     .filter(Boolean)
     .join(" · ");
   return {

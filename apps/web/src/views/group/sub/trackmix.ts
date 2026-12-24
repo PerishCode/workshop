@@ -1,4 +1,5 @@
 import type { Bucket, Usagemetrics } from "@workshop/client";
+import { displaylabel } from "../../../lib/format";
 
 export interface Lanerow {
   key: string;
@@ -125,12 +126,12 @@ export function guardrailwarn(bucket: Bucket): boolean {
 export function lanelabel(key: string, label?: string): string {
   if (key === "subscription") return "Subscription";
   if (key === "external_api") return "External API";
-  return label?.trim() || key;
+  return displaylabel(label?.trim() || key);
 }
 
 export function lanetierlabel(bucket: Bucket): string {
   const index = bucket.key.indexOf(":");
-  if (index <= 0) return bucket.label || bucket.key;
+  if (index <= 0) return displaylabel(bucket.label || bucket.key);
   const lane = bucket.key.slice(0, index);
   const tier = bucket.key.slice(index + 1);
   const head = lanelabel(lane);
@@ -173,7 +174,7 @@ export function fallbacklanes(harnesses: Bucket[]): Bucket[] {
   const sub = emptybucket("subscription");
   const ext = emptybucket("external_api");
   for (const row of harnesses) {
-    mergebucket(row.key.trim().toLowerCase() === "pi" ? ext : sub, row);
+    mergebucket(["pi", "lathe"].includes(row.key.trim().toLowerCase()) ? ext : sub, row);
   }
   return [sub, ext].filter((row) => row.turns > 0 || (row.settled_tasks ?? 0) > 0);
 }
@@ -253,7 +254,7 @@ export function buildmix(usage: Usagemetrics): Mixsummary {
   const providers: Providerrow[] = (usage.by_provider ?? [])
     .map((row) => ({
       key: row.key,
-      label: row.label || row.key,
+      label: displaylabel(row.label || row.key),
       turns: row.turns,
       settled: row.settled_tasks ?? 0,
       rate: firstpassrate(row),

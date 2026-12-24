@@ -13,6 +13,7 @@ pub enum HarnessKind {
     Codex,
     #[serde(alias = "agy", alias = "gemini")]
     Antigravity,
+    #[serde(alias = "lathe")]
     Pi,
 }
 
@@ -142,6 +143,8 @@ pub struct EnvEntry {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HarnessStatus {
     pub kind: HarnessKind,
+    #[serde(default)]
+    pub label: String,
     pub binary: String,
     pub available: bool,
     pub version: Option<String>,

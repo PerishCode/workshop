@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Button, Card, Grid, Line, Meter, Rule, Stack, Tag, Text } from "@workshop/components";
 import type { Bucket, Dashboard, Stalledturn } from "@workshop/client";
-import { duration, percent, tokens } from "../../lib/format";
+import { displaylabel, duration, percent, tokens } from "../../lib/format";
 import { rolemeter, rolename, roletone, sortroles } from "./sub/metrics";
 
 let {
@@ -37,7 +37,7 @@ function tierlabel(row: Bucket) {
 function harnesslabel(row: Bucket) {
   const done = row.completed_turns ?? 0;
   const ended = row.ended_turns ?? row.turns;
-  return row.label + " · " + done + "/" + ended + " completed (" + percent(row.success_rate ?? 0) + ")";
+  return displaylabel(row.label) + " · " + done + "/" + ended + " completed (" + percent(row.success_rate ?? 0) + ")";
 }
 </script>
 

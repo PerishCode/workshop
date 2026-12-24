@@ -205,7 +205,7 @@ fn from_models_json(
         .ok_or_else(|| HarnessError::Protocol("provider missing model id".into()))?;
     let context_limit = picked
         .and_then(|m| m["contextWindow"].as_u64())
-        .unwrap_or(128_000);
+        .unwrap_or_else(|| default_context_limit(&model));
     let max_output_tokens = picked
         .and_then(|m| m["maxTokens"].as_u64())
         .map(|n| n as u32)
@@ -220,6 +220,15 @@ fn from_models_json(
         context_limit,
         max_output_tokens,
     ))
+}
+
+fn default_context_limit(model: &str) -> u64 {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("gemini-3") || lower.contains("gemini-4") {
+        1_000_000
+    } else {
+        128_000
+    }
 }
 
 fn parse_wire_api(raw: &str) -> WireApi {
@@ -268,6 +277,19 @@ fn env_compact_threshold() -> u64 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_context_limit;
+
+    #[test]
+    fn gemini_models_default_to_one_million_tokens() {
+        assert_eq!(default_context_limit("gemini-4-neon"), 1_000_000);
+        assert_eq!(default_context_limit("gemini-4-hydrogen"), 1_000_000);
+        assert_eq!(default_context_limit("GEMINI-3-pro"), 1_000_000);
+        assert_eq!(default_context_limit("deepseek-chat"), 128_000);
+    }
 }
 
 pub fn parse_tokens(raw: &str) -> Option<u64> {

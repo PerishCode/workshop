@@ -31,7 +31,7 @@ import type {
   Wireapi,
 } from "@workshop/client";
 import { options, type Store } from "../lib/store";
-import { defaultmodel, harnessicon, harnessmodels, modelerror } from "../lib/format";
+import { defaultmodel, harnessicon, harnesslabel, harnessmodels, modelerror } from "../lib/format";
 
 let {
   store,
@@ -67,7 +67,7 @@ let previousharness = $state<"codex" | "pi">("codex");
 let papikey = $state("");
 
 let provideroptions = $derived([
-  { value: "", label: harness === "pi" ? "Default (pi)" : "Default (~/.codex)" },
+  { value: "", label: harness === "pi" ? "Default (lathe)" : "Default (~/.codex)" },
   ...data.providers.filter((row) => row.harness === harness).map((row) => ({ value: row.id, label: row.name })),
 ]);
 let providerwireoptions = $derived(
@@ -100,7 +100,7 @@ function providername(id?: string | null) {
 }
 
 function providerlabel(kind: Harness, name: string) {
-  return name || (kind === "pi" ? "Default (pi)" : "Default (~/.codex)");
+  return name || (kind === "pi" ? "Default (lathe)" : "Default (~/.codex)");
 }
 
 function refcount(id: string) {
@@ -243,7 +243,7 @@ async function submitprovider() {
       {@render cardactions(row)}
     </Line>
     <Line flow="fold" gap="0.4rem">
-      <Tag><Text kind="mono">{row.harness}</Text></Tag>
+      <Tag><Text kind="mono">{harnesslabel(row.harness)}</Text></Tag>
       <Tag><Text kind="mono">{row.model}</Text></Tag>
       <Tag>{row.tier} · {row.effort}</Tag>
       {#if row.harness === "codex" || row.harness === "pi"}
@@ -283,7 +283,7 @@ async function submitprovider() {
       <Line gap="0.45rem">
         <Icon name={harnessicon(row.harness)} size={16} />
         <Text kind="heading" as="span">{row.name}</Text>
-        <Tag>{row.harness}</Tag>
+        <Tag>{harnesslabel(row.harness)}</Tag>
         <Tag>{row.wire_api}</Tag>
       </Line>
       {@render provideractions(row, refs)}
@@ -387,7 +387,7 @@ async function submitprovider() {
       {/each}
     </Grid>
   {:else}
-    <Empty icon="lock" title="No providers" hint="Configure custom endpoints and API keys for Codex and Pi agents.">
+    <Empty icon="lock" title="No providers" hint="Configure custom endpoints and API keys for Codex and Lathe agents.">
       <Button label="New Provider" icon="plus" kind="secondary" onclick={startprovider} />
     </Empty>
   {/if}

@@ -15,7 +15,7 @@ export const costmodes: { label: string; value: Costmode }[] = [
   { label: "Est. Quota Units", value: "quota" },
 ];
 
-export const quotalegend = "1x micro (pi-light/pi-check) · 3x light · 8x standard (agy/sol) · 25x heavy";
+export const quotalegend = "1x micro (Lathe light/check) · 3x light · 8x standard (agy/sol) · 25x heavy";
 
 export interface Quotavelocity {
   remaining: number;
@@ -52,7 +52,7 @@ export function quotavelocity(snapshot?: Quotasnapshot, history: Quotasnapshot[]
   };
 }
 
-const piword = /(^|[\s:/-])pi([\s:/-]|$)/;
+const piword = /(^|[\s:/-])(pi|lathe)([\s:/-]|$)/;
 
 function normalize(value?: string): string {
   return (value ?? "").trim().toLowerCase();
@@ -72,10 +72,18 @@ export function quotaweight(input: Weightinput): number {
   const tier = normalize(input.tier);
   const text = [harness, model, raw].filter(Boolean).join(" ");
 
+  if (text.includes("lathe-gemini-standard") || (text.includes("gemini-standard") && tier === "standard")) {
+    return 8;
+  }
+  if (text.includes("lathe-gemini-light") || (text.includes("gemini-light") && tier === "light")) {
+    return 3;
+  }
   if (
     harness === "pi" ||
     text.includes("pi-light") ||
     text.includes("pi-check") ||
+    text.includes("lathe-light") ||
+    text.includes("lathe-check") ||
     text.includes("deepseek-flash") ||
     (text.includes("deepseek") && (tier === "micro" || tier === "light"))
   ) {

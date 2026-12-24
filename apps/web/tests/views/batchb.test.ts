@@ -488,7 +488,7 @@ it("renders codex, pi and antigravity tracks without alphabetical truncation or 
     ["Output", 45],
   ]);
   const html = render(Telemetry, { props: { dashboard: rich } }).body;
-  for (const text of ["codex · 398 turns", "antigravity · 1800 turns", "pi · 75 turns", "deepseek"]) {
+  for (const text of ["codex · 398 turns", "antigravity · 1800 turns", "lathe · 75 turns", "deepseek"]) {
     expect(html).toContain(text);
   }
 });

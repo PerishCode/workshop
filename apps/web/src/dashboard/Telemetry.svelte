@@ -2,7 +2,7 @@
 import { Chart, Dashgrid, Panel } from "@workshop/chart";
 import type { Dashboard, Quotasnapshot, Dashboardwindow } from "@workshop/client";
 import { Empty, Grid, Line, Meter, Segment, Stack, Tag, Text } from "@workshop/components";
-import { duration, percent, tokens } from "../lib/format";
+import { displaylabel, duration, percent, tokens } from "../lib/format";
 import Trackmix from "../views/group/Trackmix.svelte";
 import Fleetstrip from "./sub/Fleetstrip.svelte";
 import Breakdown from "./sub/Breakdown.svelte";
@@ -285,8 +285,9 @@ let billablelabel = $derived(
 
 {#snippet spendtagitem(row: Harnessrow)}
   {@const cost = harnesscost(dashboard, row, mode)}
-  <Tag tone={row.key === "pi" ? "ok" : row.key === "codex" ? "accent" : "neutral"}>
-    {row.label}{cost.weight ? " (" + cost.weight + ")" : ""} · {row.turns} turns · {formatcost(cost.total, mode)}
+  <Tag tone={row.key === "pi" || row.key === "lathe" ? "ok" : row.key === "codex" ? "accent" : "neutral"}>
+    {displaylabel(row.label)}{cost.weight ? " (" + cost.weight + ")" : ""} · {row.turns} turns ·
+    {formatcost(cost.total, mode)}
   </Tag>
 {/snippet}
 
@@ -352,7 +353,7 @@ let billablelabel = $derived(
   {@const coord = row.coord_turns ?? 0}
   {@const exec = row.exec_turns ?? 0}
   <Line flow="fold" justify="space-between" gap="0.3rem">
-    <Text>{row.label}</Text>
+    <Text>{displaylabel(row.label)}</Text>
     <Line flow="fold" gap="0.25rem">
       <Tag>{percent(share(value, modeltotal) / 100)}</Tag>
       <Tag>Raw {tokens(row.usage.total)}</Tag>

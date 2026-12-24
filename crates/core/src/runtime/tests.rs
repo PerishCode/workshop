@@ -35,6 +35,10 @@ fn harness_model_validation() {
     );
     assert!(HarnessKind::Codex.validate_model(" ").is_err());
     assert!(HarnessKind::Pi.validate_model("deepseek-chat").is_ok());
+    assert_eq!(
+        serde_json::from_value::<HarnessKind>(serde_json::json!("lathe")).unwrap(),
+        HarnessKind::Pi
+    );
 }
 
 #[test]
